@@ -210,6 +210,10 @@ class OpenAICompatibleLLMService(
             from distr.core.agent.tool_intents import forced_tool_names_for_text
 
             forced = set(forced_tool_names_for_text(user_message))
+            if "image_generator" not in forced:
+                from distr.core.agent.tools.vision.image_generator import has_recent_image_context
+                if has_recent_image_context():
+                    forced.add("image_generator")
         except Exception:
             forced = set()
         prioritized = [tool for tool in candidates if getattr(tool, "name", "") in forced]
@@ -462,6 +466,19 @@ class OpenAICompatibleLLMService(
             else:
                 tools_list = self._tools_list_for_message(last_user_msg)
                 validated_messages = self._prepare_api_messages()
+                validated_messages, _ifb_plan = OpenAICompatibleLLMService._apply_split_brain_plan(
+                    self, validated_messages, current_chat_id, last_user_msg
+                )
+                from distr.core.agent.blackboard_workers import is_ifb_auto_bridge_enabled
+
+                if (
+                    _ifb_plan is not None
+                    and _ifb_plan.async_dispatched
+                    and _ifb_plan.immediate_bridge
+                    and is_ifb_auto_bridge_enabled()
+                    and self._speaker_enabled
+                ):
+                    await self._push_pipeline_frame(TextFrame(text=_ifb_plan.immediate_bridge))
                 waterfall.mark_context_ready()
                 from distr.core.agent.services.llm.kv_prompt_compiler import compute_kv_prefix_hash
 
@@ -612,8 +629,17 @@ class OpenAICompatibleLLMService(
                 # is recognized as a new response by the transport/pipeline.
                 await self._push_pipeline_frame(LLMFullResponseStartFrame())
             elif tool_calls and full_content.strip():
+                from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
                 from distr.core.agent.tool_audio_timing import wait_before_tool_side_effects
 
+                pre_tool_text = clean_model_text_for_chat(full_content.strip())
+                if pre_tool_text and current_chat_id:
+                    try:
+                        from distr.core.chat_turns import record_pre_tool_message
+
+                        record_pre_tool_message(int(current_chat_id), pre_tool_text)
+                    except Exception:
+                        logger.debug("Could not persist pre-tool spoken message", exc_info=True)
                 await wait_before_tool_side_effects(self, full_content.strip())
 
             while tool_calls and round_num < max_tool_rounds:
@@ -672,7 +698,9 @@ class OpenAICompatibleLLMService(
                     if not full_content.strip() and not ack_spoken:
                         self._speak_acknowledgment(last_user_msg, unwrapped_round_calls)
                     dispatched = await self._dispatch_chain_to_background(
-                        full_content, tools_list, current_chat_id, max_tool_rounds=max_tool_rounds,
+                        full_content, tools_list, current_chat_id,
+                        max_tool_rounds=max_tool_rounds,
+                        read_guard=read_guard,
                     )
                     if dispatched:
                         # Main generation is done — background chain takes over
@@ -937,13 +965,19 @@ class OpenAICompatibleLLMService(
 
     def _prepare_api_messages(self):
         """Return a validated, turn-safe request copy without mutating history."""
-        from distr.core.agent.services.llm.context_selection import select_messages_for_context
+        from distr.core.agent.services.llm.context_selection import (
+            _estimated_tokens,
+            select_messages_for_context,
+        )
+        from datetime import datetime
         from distr.core.agent.services.llm.kv_prompt_compiler import (
+            build_live_time_context,
             compile_openai_messages_for_kv_cache,
             is_kv_static_system_enabled,
         )
         from distr.core.agent.services.llm.voice_turn_policy import (
             voice_max_context_tokens,
+            voice_min_history_tokens,
             voice_prosody_instruction,
             window_messages_for_voice_turn,
         )
@@ -977,9 +1011,19 @@ class OpenAICompatibleLLMService(
                 if "Voice delivery:" not in current:
                     messages[0] = {**messages[0], "content": f"{current}\n\n{prosody_hint}"}
 
-        context_window = context_window_for_model(self._get_provider_name(), self._model_name)
+        model_context_window = context_window_for_model(self._get_provider_name(), self._model_name)
+        context_window = model_context_window
         if is_voice_turn:
-            context_window = min(context_window, voice_max_context_tokens())
+            base_voice_cap = voice_max_context_tokens()
+            system_tokens = _estimated_tokens(
+                [m for m in messages if m.get("role") == "system"]
+            )
+            reserve_hint = max(2048, min(16384, base_voice_cap // 8))
+            effective_voice_cap = max(
+                base_voice_cap,
+                system_tokens + reserve_hint + voice_min_history_tokens(),
+            )
+            context_window = min(model_context_window, effective_voice_cap)
         selected = select_messages_for_context(
             messages,
             max_tokens=context_window,
@@ -993,10 +1037,14 @@ class OpenAICompatibleLLMService(
                 len(messages),
             )
         validated = self._validate_messages(selected)
+        now_local = datetime.now().astimezone()
+        prev_turn_at = getattr(self, "_last_turn_clock_at", None)
+        self._last_turn_clock_at = now_local
         compiled, static_prefix = compile_openai_messages_for_kv_cache(
             validated,
             domain_tool_hints=str(getattr(self, "_pending_domain_tool_hints", "") or ""),
             brevity_instruction=brevity_instruction,
+            time_context=build_live_time_context(now=now_local, last_turn_at=prev_turn_at),
         )
         self._last_compiled_static_prefix = static_prefix
         return compiled
@@ -1425,14 +1473,57 @@ class OpenAICompatibleLLMService(
 
         log_skipped_tool(chat_id, func_name, func_args, reason, guard, getattr(self, "event_queue", None))
 
+    def _apply_split_brain_plan(self, validated_messages, chat_id, last_user_msg):
+        """Inject Flight Envelope + Live Linked Skills + Shared Blackboard whispers into the turn."""
+        if not last_user_msg or not isinstance(validated_messages, list):
+            return validated_messages, None
+        try:
+            from distr.core.agent.blackboard_workers import attach_default_workers
+            from distr.core.agent.ifb_split_brain import plan_voice_turn
+            from distr.core.agent.shared_blackboard import get_shared_blackboard
+
+            attach_default_workers(get_shared_blackboard(chat_id or "default"))
+            plan = plan_voice_turn(
+                chat_id or "default",
+                last_user_msg,
+                is_voice=bool(getattr(self, "_speaker_enabled", False)),
+            )
+            self._last_split_brain_plan = plan
+            if plan.prompt_injection:
+                msgs = list(validated_messages)
+                insert_at = max(0, len(msgs) - 1)
+                msgs.insert(insert_at, {"role": "system", "content": plan.prompt_injection})
+                return msgs, plan
+            return validated_messages, plan
+        except Exception:
+            logger.debug("Split-brain plan skipped", exc_info=True)
+            return validated_messages, None
+
     def _apply_read_loop_guard(self, guard, tool_calls, tools_list):
-        """Nudge after many reads in a row; withhold tools so the model must answer."""
-        from distr.core.agent.loop_guard import observe_tool_calls, stop_instruction
+        """Nudge after many reads in a row; withhold tools on entropy stall or silent budget."""
+        from distr.core.agent.loop_guard import (
+            observe_tool_calls,
+            observe_tool_results,
+            silent_budget_instruction,
+            stop_instruction,
+        )
 
         verdict = observe_tool_calls(guard, tool_calls)
+        if verdict != "stop":
+            result_verdict = observe_tool_results(
+                guard, getattr(self, "_messages", None), last_n=max(1, len(tool_calls or []))
+            )
+            if result_verdict in ("stop", "silent_budget"):
+                verdict = result_verdict
+
         if verdict == "nudge":
             logger.info("%s: read-loop guard nudge after %d reads", self.SERVICE_NAME, guard.consecutive_reads)
             self._messages.append({"role": "user", "content": guard.nudge_message()})
+        elif verdict == "silent_budget":
+            logger.warning("%s: silent work budget reached: %s", self.SERVICE_NAME, guard.reason)
+            self._messages.append({"role": "user", "content": silent_budget_instruction(guard)})
+            self._read_loop_stopped = guard.reason
+            return None
         elif verdict == "stop":
             logger.warning("%s: read-loop guard stopped tool use: %s", self.SERVICE_NAME, guard.reason)
             self._messages.append({"role": "user", "content": stop_instruction(guard)})
@@ -1940,7 +2031,8 @@ class OpenAICompatibleLLMService(
 
     async def _dispatch_chain_to_background(self, initial_content: str,
                                              tools_list: list,
-                                             chat_id: int = None, *, max_tool_rounds: int | None = None) -> bool:
+                                             chat_id: int = None, *, max_tool_rounds: int | None = None,
+                                             read_guard=None) -> bool:
         """Dispatch the remaining tool chain to a background task.
 
         Takes a snapshot of current messages so the background chain works
@@ -1966,6 +2058,7 @@ class OpenAICompatibleLLMService(
             event_queue=self.event_queue,
             max_tool_rounds=max_tool_rounds,
             progress_watch=getattr(self, "_run_progress_watch", None),
+            read_guard=read_guard,
         )
         self._background_chain = runner
 
@@ -2074,7 +2167,7 @@ class OpenAICompatibleLLMService(
         # after tool calls (e.g. "Here's the transcription summary...") should be spoken.
         if not should_suppress and self._speaker_enabled and not getattr(self, '_is_telegram_request', False):
             import asyncio
-            cleaned = clean_text_for_tts(content)
+            cleaned = clean_text_for_tts(content, preserve_prosody_tags=True)
             if cleaned and cleaned.strip():
                 try:
                     asyncio.ensure_future(self._push_pipeline_frame(LLMFullResponseStartFrame()))
@@ -2293,6 +2386,62 @@ class OpenAICompatibleLLMService(
         if user_messages:
             return f"We were talking about {user_messages[-1][:100].lower()}."
         return "We were having a conversation, but I can't provide a summary right now."
+
+    async def _generate_welcome_greeting(self, prompt: str) -> str:
+        """Generate a unique startup greeting via the OpenAI-compatible client, returning '' on any error."""
+        client = getattr(self, "client", None)
+        model_name = getattr(self, "_model_name", None)
+        if not client or not model_name:
+            return ""
+        extra_kwargs = {}
+        try:
+            compat = self._chat_completion_compatibility_kwargs(None)
+            if isinstance(compat, dict) and "extra_body" in compat:
+                extra_kwargs["extra_body"] = compat["extra_body"]
+        except Exception:
+            pass
+        try:
+            used_max_completion_tokens = True
+            try:
+                response = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_completion_tokens=120,
+                    temperature=0.95,
+                    **extra_kwargs,
+                )
+            except Exception as e:
+                if "max_completion_tokens" in str(e) or "unsupported_parameter" in str(e):
+                    used_max_completion_tokens = False
+                    response = await client.chat.completions.create(
+                        model=model_name,
+                        messages=[{"role": "user", "content": prompt}],
+                        max_tokens=120,
+                        temperature=0.95,
+                        **extra_kwargs,
+                    )
+                else:
+                    raise
+            greeting = self._extract_chat_completion_text(
+                response, log_context="Welcome greeting"
+            )
+            if not greeting and used_max_completion_tokens:
+                response = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=120,
+                    temperature=0.95,
+                    **extra_kwargs,
+                )
+                greeting = self._extract_chat_completion_text(response)
+            return greeting or ""
+        except Exception as e:
+            logger.warning(
+                "Dynamic welcome greeting failed via %s (%s); falling back to local greeting",
+                self.SERVICE_NAME,
+                e,
+            )
+            return ""
 
     async def _generate_welcome_summary(self, conversation_text: str, agent_name: str) -> str:
         """Generate welcome summary using the OpenAI-compatible client."""

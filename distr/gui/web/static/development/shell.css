@@ -1018,6 +1018,7 @@ kbd {
 }
 
 @media (max-width: 980px) {
+    html, body { overflow-x: clip; }
     :root { --studio-inspector: 0px; }
     .studio-shell { grid-template-columns: var(--studio-sidebar) minmax(0, 1fr); }
     .task-inspector { position: fixed; top: 4.75rem; right: .75rem; bottom: .75rem; width: min(360px, calc(92vw - .75rem)); transform: translateX(calc(100% + 1rem)); visibility: hidden; pointer-events: none; transition: transform .18s ease, visibility 0s linear .18s; box-shadow: -20px 0 50px rgba(0,0,0,.45); }

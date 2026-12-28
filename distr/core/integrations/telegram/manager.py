@@ -222,6 +222,7 @@ class TelegramWebSocketManager(
     )  # Signal to request screen info update on main thread
     _ws_token_ready_signal = Signal(int, object)
     _group_links_ready = Signal(object, object)
+    _telegram_file_download_done = Signal(object)
 
     def __init__(self, server_url: str = "wss://decisions.tensology.com/ws/telegram"):
         super().__init__()
@@ -283,6 +284,7 @@ class TelegramWebSocketManager(
         self._request_screen_update_signal.connect(self._refresh_qt_screens)
         self._ws_token_ready_signal.connect(self._finish_ws_token_request)
         self._group_links_ready.connect(self._publish_group_links)
+        self._telegram_file_download_done.connect(self._finish_telegram_file_download)
 
         # Identity / State
         self.short_code: Optional[str] = None

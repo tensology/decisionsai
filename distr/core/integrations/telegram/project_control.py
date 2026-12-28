@@ -36,14 +36,38 @@ _STATUS_PATTERNS = (
 )
 
 
-def parse_project_control_command(text: str) -> TelegramProjectCommand | None:
+def resolve_topic_project_hint(
+    chat_id: Any,
+    topic_id: Any = None,
+    *,
+    topic_router: Any = None,
+) -> str:
+    """Return the bound project slug for a Telegram Forum Topic, or '' if unbound."""
+    if chat_id is None:
+        return ""
+    try:
+        from distr.core.integrations.telegram.topic_project_router import topic_project_router
+
+        router = topic_router if topic_router is not None else topic_project_router
+        binding = router.resolve_binding(chat_id, topic_id)
+        return binding.project_slug if binding is not None else ""
+    except Exception:
+        return ""
+
+
+def parse_project_control_command(
+    text: str,
+    *,
+    default_project_hint: str = "",
+) -> TelegramProjectCommand | None:
     raw = (text or "").strip()
     if not raw:
         return None
     lowered = raw.lower().strip()
+    fallback_hint = _clean_project_hint(default_project_hint)
 
     if any(re.search(pattern, lowered) for pattern in _STATUS_PATTERNS):
-        return TelegramProjectCommand(kind="status")
+        return TelegramProjectCommand(kind="status", project_hint=fallback_hint)
 
     try:
         from distr.core.agent.ticket_intent import classify_ticket_intent
@@ -53,7 +77,7 @@ def parse_project_control_command(text: str) -> TelegramProjectCommand | None:
     except Exception:
         pass
 
-    project_hint = _extract_project_hint(raw)
+    project_hint = _extract_project_hint(raw) or fallback_hint
     natural = _parse_natural_dispatch(raw, project_hint=project_hint)
     if natural:
         return natural

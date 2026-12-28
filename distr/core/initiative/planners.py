@@ -150,7 +150,7 @@ def _ticket_why(ticket: dict[str, Any]) -> str:
     normalized = _normalize_ticket_title(text).lower()
     if normalized == title or normalized.startswith(title[:40]) or title.startswith(normalized[:40]):
         return ""
-    return f" — {_clip_text(text, 90)}"
+    return f" - {_clip_text(text, 90)}"
 
 
 def _append_period_phrase(title: str, period: str) -> str:
@@ -840,22 +840,31 @@ def format_pending_proposals_markdown(proposals: list, *, max_items: int = 6) ->
 
     Kept out of the LLM path so the names, urgency flags and choices are always exact.
     """
+    from distr.core.comms import bound_complete_sentences, sanitize_owner_text
+
     items = [p for p in (proposals or []) if isinstance(p, dict)]
     if not items:
         return ""
     lines = ["", "## Proposals needing your call"]
     for proposal in items[:max_items]:
-        project = str((proposal.get("project") or {}).get("name") or "").strip()
-        title = " ".join(str(proposal.get("title") or "").split()) or f"Proposal {proposal.get('id')}"
+        project = sanitize_owner_text(
+            str((proposal.get("project") or {}).get("name") or ""), max_chars=80
+        ).rstrip(".!?: ")
+        raw_title = " ".join(str(proposal.get("title") or "").split())
+        title = sanitize_owner_text(raw_title, max_chars=160).rstrip(".") or f"Proposal {proposal.get('id')}"
         priority = str(proposal.get("priority") or "").strip().lower()
         flag = " **(urgent)**" if priority in {"urgent", "high", "critical", "immediate"} else ""
-        where = f" — {project}" if project else ""
-        reference = str(proposal.get('id') or '')
+        where = f" - {project}" if project else ""
+        reference = str(proposal.get("id") or "")
         label = f"#{reference} " if reference.isascii() and reference.isdecimal() else ""
         lines.append(f"- {label}{title}{where}{flag}")
-        rationale = " ".join(str(proposal.get("rationale") or "").split())
-        if rationale:
-            lines.append(f"   {rationale[:160]}")
+        raw_rationale = " ".join(str(proposal.get("rationale") or "").split())
+        if raw_rationale:
+            rationale = bound_complete_sentences(
+                sanitize_owner_text(raw_rationale, max_chars=200), max_chars=200
+            )
+            if rationale:
+                lines.append(f"   {rationale}")
     lines.append("")
     lines.append(
         "Ask for **proposals** to review and act in Telegram, or open Tensology."

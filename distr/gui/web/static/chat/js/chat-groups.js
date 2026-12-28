@@ -46,9 +46,10 @@
         span.textContent = (name || 'A').slice(0, 1);
         const skin = (state.skins || []).find(s => s.folder_name === skinName);
         const file = skin && (skin.preview_image || skin.idle_animation);
-        if (file && !file.endsWith('.webm')) {
+        if (file) {
             const img = document.createElement('img');
-            img.src = `/api/skins/${encodeURIComponent(skin.folder_name)}/preview/${encodeURIComponent(file)}`;
+            const thumb = String(file).toLowerCase().endsWith('.webm') ? '?thumb=1' : '';
+            img.src = `/api/skins/${encodeURIComponent(skin.folder_name)}/preview/${encodeURIComponent(file)}${thumb}`;
             img.alt = '';
             img.addEventListener('error', () => img.remove());
             span.append(img);

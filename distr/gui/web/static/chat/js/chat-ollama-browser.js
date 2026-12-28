@@ -15,7 +15,7 @@
     function modalEl() { return document.getElementById('ollama_browser_modal'); }
 
     function setChipState() {
-        document.querySelectorAll('#ollama_cap_filters .ollama-filter-chip').forEach(function (chip) {
+        document.querySelectorAll('#ollama_cap_filters .ollama-filter-chip[data-cap]').forEach(function (chip) {
             const active = (chip.dataset.cap || 'all') === capability;
             chip.classList.toggle('is-active', active);
             chip.setAttribute('aria-pressed', String(active));
@@ -209,7 +209,7 @@
             fetch('/api/ollama/refresh-library', { method: 'POST' }).catch(function () {}).finally(loadLibrary);
         });
         if (filters) filters.addEventListener('click', function (ev) {
-            const chip = ev.target.closest('.ollama-filter-chip');
+            const chip = ev.target.closest('.ollama-filter-chip[data-cap]');
             if (!chip) return;
             capability = chip.dataset.cap || 'all';
             setChipState();

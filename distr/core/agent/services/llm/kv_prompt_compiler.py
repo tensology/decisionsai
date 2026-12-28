@@ -17,6 +17,7 @@ Anthropic, OpenAI, OpenRouter, Gemini, Groq, and local Ollama/MLX by:
 from __future__ import annotations
 
 import copy
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -194,6 +195,88 @@ def _append_turn_context_to_content(content: Any, turn_context_body: str) -> Any
     return content
 
 
+def _human_daypart(hour: int) -> str:
+    if 0 <= hour < 5:
+        return "late night"
+    if 5 <= hour < 8:
+        return "early morning"
+    if 8 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 14:
+        return "midday"
+    if 14 <= hour < 17:
+        return "afternoon"
+    if 17 <= hour < 21:
+        return "evening"
+    return "late evening"
+
+
+def _format_elapsed_gap(delta_seconds: float) -> str:
+    seconds = max(0, int(delta_seconds))
+    if seconds < 45:
+        return "just now"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+    hours, rem_min = divmod(minutes, 60)
+    if hours < 24:
+        if rem_min:
+            return f"{hours}h {rem_min}m ago"
+        return f"{hours} hour{'s' if hours != 1 else ''} ago"
+    days = hours // 24
+    if days == 1:
+        return "yesterday"
+    return f"{days} days ago"
+
+
+def build_live_time_context(
+    now: datetime | None = None,
+    last_turn_at: datetime | None = None,
+) -> str:
+    """Build a compact, human-grounded per-turn local clock & temporal perspective block.
+
+    Injected inside the volatile ``<turn_context>`` tail so the static system
+    prompt prefix remains 100% KV-cacheable while every turn knows the exact
+    local time, daypart, weekday/weekend, time remaining today, and gap since
+    the previous turn.
+    """
+    current = now if now is not None else datetime.now().astimezone()
+    if current.tzinfo is None:
+        current = current.astimezone()
+    daypart = _human_daypart(current.hour)
+    day_kind = "Weekend" if current.weekday() >= 5 else "Weekday"
+    clock_24 = current.strftime("%H:%M")
+    hour_12 = current.hour % 12 or 12
+    ampm = "AM" if current.hour < 12 else "PM"
+    clock_12 = f"{hour_12}:{current.minute:02d} {ampm}"
+    tz_name = current.tzname() or ""
+    utc_off = current.strftime("%z")
+    utc_label = f"UTC{utc_off[:3]}:{utc_off[3:]}" if len(utc_off) == 5 else ""
+    tz_part = f"{tz_name} / {utc_label}" if (tz_name and utc_label and tz_name != utc_label) else (tz_name or utc_label)
+    mins_left = max(0, (24 * 60) - (current.hour * 60 + current.minute))
+    rem_h, rem_m = divmod(mins_left, 60)
+    if rem_h and rem_m:
+        until_midnight = f"~{rem_h}h {rem_m}m until midnight"
+    elif rem_h:
+        until_midnight = f"~{rem_h}h until midnight"
+    else:
+        until_midnight = f"~{rem_m}m until midnight"
+
+    lines = [
+        "[Current local time]",
+        f"{current.strftime('%A, %d %b %Y')}, {clock_24} ({clock_12}, {daypart}{', ' + tz_part if tz_part else ''}) · {day_kind} · {until_midnight}.",
+    ]
+    if last_turn_at is not None:
+        prev = last_turn_at if last_turn_at.tzinfo is not None else last_turn_at.astimezone()
+        gap = (current - prev).total_seconds()
+        if gap >= 0:
+            lines.append(f"Time since previous message: {_format_elapsed_gap(gap)}.")
+    lines.append(
+        "Use this naturally for time-of-day perspective, pacing, deadlines, and scheduling (do not announce the clock unless relevant)."
+    )
+    return "\n".join(lines)
+
+
 def build_turn_context_body(*sections: str) -> str:
     cleaned = [str(s).strip() for s in sections if str(s or "").strip()]
     return "\n\n".join(cleaned)
@@ -204,6 +287,7 @@ def compile_openai_messages_for_kv_cache(
     *,
     domain_tool_hints: str = "",
     brevity_instruction: str = "",
+    time_context: str = "",
 ) -> tuple[list[dict[str, Any]], str]:
     """Freeze ``messages[0]`` to ``static_prefix`` and move volatile context to the final user turn.
 
@@ -233,7 +317,7 @@ def compile_openai_messages_for_kv_cache(
             static_prefix = raw_content if isinstance(raw_content, str) else json.dumps(raw_content, sort_keys=True)
             out[0] = {"role": "system", "content": raw_content}
 
-    turn_ctx = build_turn_context_body(dynamic_suffix, brevity_instruction, domain_tool_hints)
+    turn_ctx = build_turn_context_body(time_context, dynamic_suffix, brevity_instruction, domain_tool_hints)
     if turn_ctx:
         for idx in range(len(out) - 1, -1, -1):
             if out[idx].get("role") == "user":
@@ -265,6 +349,8 @@ def compile_anthropic_turn_for_kv_cache(
     anthropic_tools: Sequence[dict[str, Any]] | None,
     *,
     domain_tool_hints: str = "",
+    brevity_instruction: str = "",
+    time_context: str = "",
     cache_control: dict[str, Any],
     inject_turn_context: bool = True,
 ) -> tuple[list[dict[str, Any]] | str, list[dict[str, Any]], list[dict[str, Any]] | None, str]:
@@ -310,7 +396,9 @@ def compile_anthropic_turn_for_kv_cache(
     compiled_msgs = [copy.copy(m) for m in anthropic_messages]
     if inject_turn_context:
         turn_ctx = build_turn_context_body(
+            time_context,
             dynamic_suffix if is_kv_static_system_enabled() else "",
+            brevity_instruction,
             domain_tool_hints,
         )
         if turn_ctx:

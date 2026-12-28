@@ -487,8 +487,33 @@ def _route_receipt(
         reason = f"This thread is pinned to {selected['backend']}."
     elif (studio_preview and preview_backend != backend) or (not reason and assessment.get("decision_engine")):
         reason = f"The current routing policy selected {selected['backend']} for {complexity} complexity."
+    execution_tier: dict[str, Any] = {}
+    try:
+        from distr.core.laya_runtime import classify_execution_tier
+
+        trust_profile: dict[str, Any] | None = None
+        project_key = str(metadata.get("project_name") or metadata.get("project_id") or "").strip()
+        if project_key:
+            try:
+                from distr.core.trust.earned_autonomy import EarnedAutonomyStore
+
+                with EarnedAutonomyStore() as store:
+                    trust_profile = store.trust_profile(project_key, str(laya.get("domain") or "general"))
+            except Exception:
+                trust_profile = None
+
+        execution_tier = classify_execution_tier(
+            laya if laya.get("used") else assessment,
+            complexity=complexity,
+            file_count_hint=int(assessment.get("file_count_hint") or 0),
+            trust_profile=trust_profile,
+        )
+    except Exception:
+        execution_tier = {}
+
     return {
         "complexity": complexity,
+        "execution_tier": execution_tier,
         "decision_engine": str(assessment.get("decision_engine") or "heuristic"),
         "decision_reason": reason,
         "laya": {

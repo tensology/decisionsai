@@ -395,7 +395,15 @@ def generate_draft(proposal, source, response, *, previous='', instruction='', c
         revised = str((complete or _default_complete)(provider, model, prompt, settings) or '').strip()
         if revised:
             text = revised.replace('\u2014', ',').replace('\u2013', '-')
-    return apply_client_voice(text), {'provider': provider, 'model': model}
+    final_text = apply_client_voice(text)
+    channel = str(source.get('channel') or '').strip().lower()
+    if channel in {'whatsapp', 'gmail', 'mailshot', 'email'}:
+        from distr.core.comms import format_client_message
+
+        names = source.get('recipient_names') or []
+        contact = str(names[0] if names else source.get('label') or '').strip()
+        final_text = format_client_message(final_text, contact=contact, channel=channel) or final_text
+    return final_text, {'provider': provider, 'model': model}
 
 
 def _decode_reply(row):

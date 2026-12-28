@@ -18,19 +18,45 @@ mkdir -p "$RUN_DIR" "$LOG_DIR"
 # shellcheck source=decisions-sidecar.sh
 source "$SCRIPT_DIR/bin/decisions-sidecar.sh"
 
-_on_exit() {
-    decisions_stop_sidecar
-    rm -f "$RUN_DIR/decisions.pid" "$RUN_DIR/decisions-run.pid"
-}
-trap _on_exit EXIT
+APP_PID=""
+_CLEANED_UP=0
 
-decisions_start_sidecar "$SCRIPT_DIR"
+_on_exit() {
+    if [ "$_CLEANED_UP" -eq 1 ]; then
+        return 0
+    fi
+    _CLEANED_UP=1
+    if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
+        kill "$APP_PID" 2>/dev/null || true
+    fi
+    if [ -x "$SCRIPT_DIR/bin/decisions-cleanup.sh" ]; then
+        "$SCRIPT_DIR/bin/decisions-cleanup.sh" --main-pid "${APP_PID:-0}" --project-root "$SCRIPT_DIR" >>"$LOG_DIR/cleanup.log" 2>&1 || true
+    else
+        decisions_stop_sidecar
+        rm -f "$RUN_DIR/decisions.pid" "$RUN_DIR/decisions-run.pid"
+    fi
+}
+trap _on_exit EXIT INT TERM
+
 echo $$ > "$RUN_DIR/decisions-run.pid"
 
 export DECISIONS_PYTHON="$VENV_DIR/bin/python"
 
-# Do not exec: keep this shell alive so the EXIT trap stops the sidecar when Python exits.
-"$VENV_DIR/bin/python" bin/start.py
+APP_EXEC="$VENV_DIR/bin/python"
+if [[ "$OSTYPE" == darwin* ]] && [ -x "$SCRIPT_DIR/decisions.app/Contents/MacOS/DecisionsAI" ]; then
+    APP_EXEC="$SCRIPT_DIR/decisions.app/Contents/MacOS/DecisionsAI"
+    export DECISIONS_APP_BUNDLE="${DECISIONS_APP_BUNDLE:-$SCRIPT_DIR/decisions.app}"
+fi
+
+# Start DecisionsAI first so we can bind the sidecar to its PID via --parent-pid.
+# Keep this shell alive so the EXIT trap sweeps workers and sidecar if DecisionsAI is killed.
+"$APP_EXEC" bin/start.py &
+APP_PID=$!
+echo "$APP_PID" > "$RUN_DIR/decisions.pid"
+
+decisions_start_sidecar "$SCRIPT_DIR" "$APP_PID"
+
+wait "$APP_PID"
 exit_code=$?
 _on_exit
 exit "$exit_code"

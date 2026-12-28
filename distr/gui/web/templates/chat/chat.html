@@ -85,12 +85,6 @@
         </div>
 
         <div class="chat-stage">
-            <div id="magicMomentBar" class="hidden mx-3 mt-2 rounded-lg border border-white/15 bg-[#1b2140] px-3 py-2 text-xs text-[#ececf1]" role="region" aria-label="60-second voice check">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <div class="flex items-center gap-3 flex-wrap" id="magicMomentSteps"></div>
-                    <button type="button" id="magicMomentSkip" class="text-xs text-[#a5acc5] hover:text-white">Skip</button>
-                </div>
-            </div>
             <div id="turnXrayBar" class="hidden mx-3 mt-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#10162f]/90 px-2.5 py-1 text-[11px] font-mono text-[#a5acc5]" role="status" aria-live="polite">
                 <span id="turnXrayPill"></span>
                 <span id="turnXrayWarn" class="text-[#fbbf24] hidden"></span>
@@ -534,13 +528,13 @@
             <div class="p-5 border-b border-[#565869] flex items-center justify-between flex-shrink-0">
                 <div>
                     <h2 id="ollama_browser_modal_title" class="text-lg font-semibold text-white">Download Ollama models</h2>
-                    <p class="text-[#9ca3af] text-xs mt-1">Browse local models by capability, pick a size, and download — no restart needed.</p>
+                    <p class="text-[#9ca3af] text-xs mt-1">Browse Ollama models by capability, pick a size, and download — no restart needed.</p>
                 </div>
                 <button type="button" id="ollama_browser_modal_close" class="p-2 rounded-md text-[#ececf1] hover:bg-[#565869] transition-colors" title="Close">&times;</button>
             </div>
             <div class="p-5 flex-shrink-0 flex flex-col gap-3">
                 <div class="flex gap-2">
-                    <input type="text" id="ollama_browser_search" placeholder="Search local models (e.g. qwen, llama, gemma)..." class="flex-1 bg-[#40414f] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#10a37f]">
+                    <input type="text" id="ollama_browser_search" placeholder="Search Ollama models (e.g. qwen, llama, gemma)..." class="flex-1 bg-[#40414f] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#10a37f]">
                     <button type="button" id="ollama_browser_refresh" class="px-4 py-2 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded-md text-sm font-medium transition-colors">Refresh</button>
                 </div>
                 <div id="ollama_cap_filters" class="flex flex-wrap gap-2">
@@ -550,6 +544,7 @@
                     <button type="button" class="ollama-filter-chip" data-cap="thinking">Thinking</button>
                     <button type="button" class="ollama-filter-chip" data-cap="code">Code</button>
                     <button type="button" class="ollama-filter-chip" data-cap="cloud">Cloud</button>
+                    <a class="ollama-filter-chip ollama-filter-chip--link" href="https://ollama.com/pricing" target="_blank" rel="noopener noreferrer" title="Open Ollama pricing">Pricing ↗</a>
                 </div>
             </div>
             <div class="flex-1 overflow-y-auto p-5 pt-0">
@@ -608,60 +603,10 @@
 <script src="/static/shared/js/provider_model_info.js"></script>
 <script>
 (function () {
-    const mmBar = document.getElementById('magicMomentBar');
-    const mmSteps = document.getElementById('magicMomentSteps');
-    const mmSkip = document.getElementById('magicMomentSkip');
     const xrayBar = document.getElementById('turnXrayBar');
     const xrayPill = document.getElementById('turnXrayPill');
     const xrayWarn = document.getElementById('turnXrayWarn');
 
-    function renderMagicMoment(data) {
-        if (!mmBar || !mmSteps) return;
-        if (!data || !data.show) {
-            mmBar.classList.add('hidden');
-            return;
-        }
-        mmBar.classList.remove('hidden');
-        mmSteps.innerHTML = (data.steps || []).map(function (s, idx) {
-            const cls = s.done ? 'text-[#4ade80] line-through' : 'text-[#ececf1] hover:text-[#fb923c]';
-            return '<button type="button" data-mm-step="' + String(s.id) + '" class="inline-flex items-center gap-1 text-xs ' + cls + '">'
-                + '<span>' + (s.done ? '[ok]' : (idx + 1) + '.') + '</span>'
-                + '<span>' + String(s.title) + '</span>'
-                + '</button>';
-        }).join('');
-    }
-    async function loadMagicMoment() {
-        try {
-            const res = await fetch('/api/onboarding/magic-moment');
-            if (res.ok) renderMagicMoment(await res.json());
-        } catch (_err) {}
-    }
-    if (mmSteps) {
-        mmSteps.addEventListener('click', async function (ev) {
-            const btn = ev.target && ev.target.closest('[data-mm-step]');
-            if (!btn) return;
-            try {
-                const res = await fetch('/api/onboarding/magic-moment/step', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ step: btn.getAttribute('data-mm-step') })
-                });
-                if (res.ok) renderMagicMoment(await res.json());
-            } catch (_err) {}
-        });
-    }
-    if (mmSkip) {
-        mmSkip.addEventListener('click', async function () {
-            try {
-                const res = await fetch('/api/onboarding/magic-moment/complete', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ skipped: true })
-                });
-                if (res.ok) renderMagicMoment(await res.json());
-            } catch (_err) {}
-        });
-    }
     async function refreshTurnXray() {
         if (!xrayBar || !xrayPill) return;
         try {
@@ -684,7 +629,6 @@
             xrayBar.classList.remove('hidden');
         } catch (_err) {}
     }
-    loadMagicMoment();
     refreshTurnXray();
     setInterval(refreshTurnXray, 8000);
 })();

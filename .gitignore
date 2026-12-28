@@ -105,6 +105,8 @@ distr/core/agent/models/
 # --- Dev scratch & utility scripts (local only) ---
 playground/
 scripts/*
+!scripts/page_inventory.py
+!scripts/inventory_cards.mjs
 !scripts/
 !scripts/enforce_1_ancestry.py
 !scripts/enforce_2_literals.py

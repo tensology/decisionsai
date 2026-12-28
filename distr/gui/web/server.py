@@ -3,6 +3,7 @@ Unified FastAPI server for GUI components (Board, Settings, Chat)
 
 This server runs once when the app starts and serves all web UIs.
 """
+import asyncio
 import threading
 import re
 import os

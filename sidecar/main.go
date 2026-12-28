@@ -74,6 +74,7 @@ func main() {
 	token := flag.String("token", os.Getenv("DECISIONSAI_SIDECAR_TOKEN"), "Auth token")
 	appUserID := flag.String("user", os.Getenv("DECISIONSAI_APP_USER_ID"), "App user ID")
 	local := flag.Bool("local", false, "Run in local-only mode (HTTP tool API only, no relay WebSocket)")
+	parentPID := flag.Int("parent-pid", 0, "Exit automatically when this parent PID terminates")
 	install := flag.Bool("install", false, "Install as a system service (launchd/Task Scheduler) and exit")
 	uninstall := flag.Bool("uninstall", false, "Remove the system service and exit")
 	status := flag.Bool("status", false, "Print service status and exit")
@@ -139,6 +140,8 @@ func main() {
 	defer stopUDSServer()
 	defer globalFrameRing.Close()
 
+	parentDied := watchParentProcess(*parentPID)
+
 	// Local-only mode: serve UDS + HTTP, no relay WebSocket
 	if *local {
 		log.Printf("[sidecar] Local mode — HTTP tool API on port %s", func() string {
@@ -150,8 +153,12 @@ func main() {
 		}())
 		interrupt := make(chan os.Signal, 1)
 		signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
-		<-interrupt
-		log.Println("[sidecar] Shutting down")
+		select {
+		case <-interrupt:
+			log.Println("[sidecar] Shutting down")
+		case <-parentDied:
+			log.Printf("[sidecar] Parent PID %d exited; shutting down", *parentPID)
+		}
 		return
 	}
 
@@ -160,6 +167,16 @@ func main() {
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
 
+	if *parentPID > 0 {
+		go func() {
+			<-parentDied
+			log.Printf("[sidecar] Parent PID %d exited; shutting down", *parentPID)
+			stopUDSServer()
+			globalFrameRing.Close()
+			os.Exit(0)
+		}()
+	}
+
 	for {
 		if err := runLoop(relayURL.String(), handlers); err != nil {
 			log.Printf("[sidecar] Disconnected: %v — reconnecting in %v", err, sidecarReconnectBackoff)
@@ -167,6 +184,9 @@ func main() {
 		select {
 		case <-interrupt:
 			log.Println("[sidecar] Shutting down")
+			return
+		case <-parentDied:
+			log.Printf("[sidecar] Parent PID %d exited; shutting down", *parentPID)
 			return
 		case <-time.After(sidecarReconnectBackoff):
 		}

@@ -7,9 +7,9 @@ def test_digest_empty_and_multi():
         {"id": 11, "external_id": "ACME-1", "title": "ACME-1: Fix checkout"},
         {"id": 12, "key": "ACME-2", "title": "Add invoice PDF"},
     ])
-    assert "2 new Jira ticket(s)" in text
-    assert "1. ACME-1: Fix checkout (#11)" in text
-    assert "ACME-2" in text
+    assert "2 new Jira tickets" in text
+    assert "1. ACME-1: Fix checkout" in text
+    assert "ACME-2: Add invoice PDF" in text
     assert "Run them" in text
 
 

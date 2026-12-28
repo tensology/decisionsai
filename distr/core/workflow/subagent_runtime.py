@@ -29,7 +29,8 @@ from distr.core.workflow.dev_delegate_tools import _DISALLOWED_DELEGATION_TARGET
 logger = logging.getLogger(__name__)
 
 MAX_SUBAGENT_DEPTH = 2
-MAX_CONCURRENT_SUBAGENTS = 3
+MAX_CONCURRENT_SUBAGENTS = max(1, int(os.environ.get("DECISIONS_MAX_CONCURRENT_SUBAGENTS", "3") or 3))
+MAX_SWARM_SUBAGENTS = max(6, int(os.environ.get("DECISIONS_MAX_SWARM_SUBAGENTS", "8") or 8))
 DEFAULT_SUBAGENT_MAX_ITERATIONS = 15
 ACTIVE_SUBAGENT_STATUSES = frozenset({"queued", "running", "waiting"})
 ALLOWED_SUBAGENT_STATUSES = frozenset({"queued", "running", "waiting", "completed", "stopped", "failed"})
@@ -250,6 +251,53 @@ def _is_git_repo(folder: str) -> bool:
         return False
 
 
+_worktree_pools: dict[str, Any] = {}
+_worktree_pools_lock = threading.Lock()
+_pooled_worktree_owners: dict[str, str] = {}
+
+
+def _get_worktree_pool(project_folder: str):
+    """Return a per-repository WarmWorktreePool instance (lazy, thread-safe)."""
+    from distr.core.trust.worktree_pool import WarmWorktreePool
+
+    key = str(Path(project_folder).expanduser().resolve())
+    with _worktree_pools_lock:
+        pool = _worktree_pools.get(key)
+        if pool is None:
+            pool_size = max(1, int(os.environ.get("DECISIONS_WORKTREE_POOL_SIZE", "2") or 2))
+            pool = WarmWorktreePool(
+                key,
+                pool_size=pool_size,
+                base_dir=_worktrees_root() / "pool" / uuid.uuid4().hex[:8],
+            )
+            _worktree_pools[key] = pool
+        return pool
+
+
+def warm_project_worktree_pool(project_folder: str) -> int:
+    """Pre-warm detached git worktrees for *project_folder* so subagents acquire in ms."""
+    if not _is_git_repo(project_folder):
+        return 0
+    try:
+        return int(_get_worktree_pool(project_folder).warm())
+    except Exception:
+        logger.debug("WarmWorktreePool warmup skipped for %s", project_folder, exc_info=True)
+        return 0
+
+
+def shutdown_worktree_pools() -> None:
+    """Cleanly remove all pooled worktrees on shutdown."""
+    with _worktree_pools_lock:
+        pools = list(_worktree_pools.values())
+        _worktree_pools.clear()
+        _pooled_worktree_owners.clear()
+    for pool in pools:
+        try:
+            pool.shutdown()
+        except Exception:
+            pass
+
+
 def _maybe_create_worktree(
     project_folder: str,
     chat_id: int,
@@ -273,6 +321,26 @@ def _maybe_create_worktree(
             return "inherit", None
     elif mode != "worktree":
         return "inherit", None
+
+    # Fast path: acquire from per-repo WarmWorktreePool when pre-warmed (ms checkout).
+    repo_key = str(Path(project_folder).expanduser().resolve())
+    with _worktree_pools_lock:
+        existing_pool = _worktree_pools.get(repo_key)
+    if existing_pool is not None:
+        try:
+            lease = existing_pool.acquire()
+            wt_str = str(lease["path"])
+            with _worktree_pools_lock:
+                _pooled_worktree_owners[wt_str] = repo_key
+            logger.debug(
+                "Subagent %s acquired pooled worktree (pool_hit=%s, acquire_ms=%s)",
+                subagent_id,
+                lease.get("pool_hit"),
+                lease.get("acquire_ms"),
+            )
+            return "worktree", wt_str
+        except Exception:
+            logger.debug("WarmWorktreePool acquire failed for %s; falling back to direct worktree add", subagent_id, exc_info=True)
 
     wt_path = _worktrees_root() / str(int(chat_id)) / str(subagent_id)
     try:
@@ -321,6 +389,20 @@ def _cleanup_worktree(project_folder: str, worktree_path: str | None) -> str:
                 diff_parts.append(df.stdout.strip())
         except Exception:
             logger.debug("Failed to collect worktree diff summary for %s", worktree_path, exc_info=True)
+
+    wt_str = str(wt.expanduser().resolve()) if wt.exists() else str(worktree_path)
+    pool_owner = None
+    with _worktree_pools_lock:
+        pool_owner = _pooled_worktree_owners.pop(str(worktree_path), None) or _pooled_worktree_owners.pop(wt_str, None)
+        pool = _worktree_pools.get(pool_owner) if pool_owner else None
+
+    if pool is not None:
+        try:
+            pool.release(wt, reuse=not bool(diff_parts))
+            return "\n".join(diff_parts)[:2000]
+        except Exception:
+            logger.debug("WarmWorktreePool release failed for %s; falling back to git remove", worktree_path, exc_info=True)
+
     if project_folder and Path(project_folder).is_dir():
         try:
             subprocess.run(

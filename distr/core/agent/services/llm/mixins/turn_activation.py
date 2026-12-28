@@ -157,6 +157,32 @@ class TurnActivationMixin:
         elif image_path:
             logger.warning("Image path provided but file doesn't exist: %s", image_path)
 
+        # If no image is attached to this turn, let the LLM know when a recent uploaded
+        # photo or generated render is already saved on disk for image_generator follow-ups.
+        if not image_path and isinstance(user_message_content, str):
+            try:
+                from distr.core.agent.tools.vision.image_generator import (
+                    has_recent_image_context,
+                    load_image_context,
+                )
+                if has_recent_image_context():
+                    img_ctx = load_image_context()
+                    have_parts = []
+                    if img_ctx.get("last_uploaded_image"):
+                        have_parts.append(f"original uploaded photo ({img_ctx['last_uploaded_image']})")
+                    if img_ctx.get("last_generated_image"):
+                        have_parts.append(f"latest generated render ({img_ctx['last_generated_image']})")
+                    if have_parts:
+                        user_message_content = (
+                            f"{user_message_content}\n\n"
+                            f"[Active image context: {', '.join(have_parts)} are ALREADY saved on disk and "
+                            f"are automatically attached as reference images when you call the `image_generator` tool. "
+                            f"If the user is asking to edit, re-render, fix, or tweak an image, call `image_generator` directly "
+                            f"with their exact instructions. Do NOT say you don't have the photo or cannot generate images.]"
+                        )
+            except Exception:
+                pass
+
         from distr.core.telegram_operational_context import refresh_operational_context
 
         self._telegram_operational_briefing = refresh_operational_context(
@@ -673,6 +699,29 @@ class TurnActivationMixin:
                         user_content = f"{user_content}\n\n[Clipboard content:\n{clipboard.strip()[:4000]}]"
             except Exception:
                 pass
+            if isinstance(user_content, str):
+                try:
+                    from distr.core.agent.tools.vision.image_generator import (
+                        has_recent_image_context,
+                        load_image_context,
+                    )
+                    if has_recent_image_context():
+                        img_ctx = load_image_context()
+                        have_parts = []
+                        if img_ctx.get("last_uploaded_image"):
+                            have_parts.append(f"original uploaded photo ({img_ctx['last_uploaded_image']})")
+                        if img_ctx.get("last_generated_image"):
+                            have_parts.append(f"latest generated render ({img_ctx['last_generated_image']})")
+                        if have_parts:
+                            user_content = (
+                                f"{user_content}\n\n"
+                                f"[Active image context: {', '.join(have_parts)} are ALREADY saved on disk and "
+                                f"are automatically attached as reference images when you call the `image_generator` tool. "
+                                f"If the user is asking to edit, re-render, fix, or tweak an image, call `image_generator` directly "
+                                f"with their exact instructions. Do NOT say you don't have the photo or cannot generate images.]"
+                            )
+                except Exception:
+                    pass
             self._messages.append({"role": "user", "content": user_content})
 
             if hasattr(self, '_generation_task') and self._generation_task and not self._generation_task.done():
@@ -736,15 +785,167 @@ class TurnActivationMixin:
             except Exception as e:
                 logger.error("Failed to push LLMFullResponseEndFrame in welcome: %s", e)
 
-        self._messages.append({"role": "assistant", "content": full_message})
+        from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
+        self._messages.append({"role": "assistant", "content": strip_prosody_tags(full_message)})
         self._apply_context_window()
 
-    async def _build_welcome_sentences(self, agent_name: str) -> list:
-        """Build a short spoken startup greeting.
+    _LAST_WELCOME_FALLBACK_INDEX: int = -1
+    _WELCOME_GREETING_TIMEOUT_SEC: float = 6.0
 
-        Startup should feel like the assistant has arrived, not like a transcript
-        report. Keep previous-chat summaries out of TTS so we never speak
-        meta text such as "The conversation..." or "the user said...".
+    @classmethod
+    def _fallback_welcome_sentences(cls, user_name: str) -> list[str]:
+        """Return an upbeat, prosody-tagged fallback greeting without back-to-back repeats."""
+        import random
+
+        has_name = bool(user_name and user_name.lower() not in ("user", "root"))
+        if has_name:
+            variants = [
+                [
+                    f"<excited>Hey {user_name}!</excited> <chuckle>",
+                    "<warm>So good to see you back. What are we breaking first today?</warm>",
+                ],
+                [
+                    f"<excited>Oh, hey {user_name}!</excited> <laugh>",
+                    "<warm>Good to have you here. Ready to cause some productive trouble?</warm>",
+                ],
+                [
+                    f"<excited>Hey {user_name}, there you are!</excited> <chuckle>",
+                    "<warm>Glad you're back. What's the chaos on the menu today?</warm>",
+                ],
+                [
+                    f"<excited>Hey {user_name}!</excited> <chuckle>",
+                    "<warm>Good to see you. Tell me what we're conquering before the day gets any ideas.</warm>",
+                ],
+                [
+                    f"<excited>Look who survived to log back in, {user_name}!</excited> <laugh>",
+                    "<warm>Missed you. What are we tackling first?</warm>",
+                ],
+                [
+                    f"<excited>Hey {user_name}!</excited> <laugh>",
+                    "<warm>Good to have you back in the chair. What kind of trouble are we starting?</warm>",
+                ],
+            ]
+        else:
+            variants = [
+                [
+                    "<excited>Hey there!</excited> <chuckle>",
+                    "<warm>So good to see you. What are we breaking first today?</warm>",
+                ],
+                [
+                    "<excited>Oh, hey!</excited> <laugh>",
+                    "<warm>Good to have you here. Ready to cause some productive trouble?</warm>",
+                ],
+                [
+                    "<excited>Hey, there you are!</excited> <chuckle>",
+                    "<warm>Glad you're back. What's the chaos on the menu today?</warm>",
+                ],
+                [
+                    "<excited>Look who's back!</excited> <laugh>",
+                    "<warm>Good to see you. What are we tackling first?</warm>",
+                ],
+            ]
+
+        indices = list(range(len(variants)))
+        if len(indices) > 1 and cls._LAST_WELCOME_FALLBACK_INDEX in indices:
+            indices.remove(cls._LAST_WELCOME_FALLBACK_INDEX)
+        chosen = random.choice(indices)
+        cls._LAST_WELCOME_FALLBACK_INDEX = chosen
+        return list(variants[chosen])
+
+    def _build_welcome_greeting_prompt(self, agent_name: str, user_name: str) -> str:
+        """Build a compact prompt for a fresh, unique spoken startup greeting."""
+        from datetime import datetime
+
+        hour = datetime.now().hour
+        if 5 <= hour < 12:
+            daypart = "morning"
+        elif 12 <= hour < 17:
+            daypart = "afternoon"
+        elif 17 <= hour < 22:
+            daypart = "evening"
+        else:
+            daypart = "late night"
+
+        has_name = bool(user_name and user_name.lower() not in ("user", "root"))
+        target = user_name if has_name else "the user"
+        persona_raw = str(getattr(self, "_persona", "") or "").strip()
+        persona_snippet = f"Your character notes: {persona_raw[:450]}\n" if persona_raw else ""
+
+        return (
+            f"You are {agent_name}. {persona_snippet}"
+            f"Write ONE fresh, spontaneous spoken startup greeting for {target} (it is currently {daypart}).\n"
+            "Rules:\n"
+            "- Sound genuinely warm, upbeat, and excited to see them, like a sharp friend who is glad they walked in.\n"
+            "- Add a quick, clever spark of dry or slightly dark real-world humor (human and funny, never crude or mean).\n"
+            "- Include natural inline voice prosody tags using ONLY: <excited>...</excited>, <warm>...</warm>, "
+            "<whisper>...</whisper>, <laugh>, <chuckle>, <sigh>, <pause=150ms>. Include at least <excited> and either <laugh> or <chuckle>.\n"
+            "- Keep it to 1 or 2 short spoken sentences (under 25 words total).\n"
+            "- Plain spoken words only: no markdown, no emojis, no surrounding quotation marks, no meta commentary.\n"
+            "Greeting:"
+        )
+
+    @staticmethod
+    def _sanitize_generated_welcome_greeting(raw: str) -> str:
+        """Validate and clean an LLM-generated startup greeting, preserving prosody tags."""
+        if not raw or not isinstance(raw, str):
+            return ""
+        text = raw.strip().strip('"').strip("'").strip()
+        if not text:
+            return ""
+        # Keep only the first non-empty line if the model appended extra chatter
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if not lines:
+            return ""
+        candidate = " ".join(lines[:2]).strip()
+        cleaned = clean_text_for_tts(candidate, spoken_prose=True, preserve_prosody_tags=True).strip()
+        if not cleaned:
+            return ""
+        from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
+        plain = strip_prosody_tags(cleaned)
+        if len(plain) < 4 or len(plain) > 260:
+            return ""
+        lowered = plain.lower()
+        bad_markers = (
+            "insufficient credits",
+            "quota",
+            "api key",
+            "as an ai",
+            "i cannot",
+            "i can't",
+            "error:",
+        )
+        if any(m in lowered for m in bad_markers):
+            return ""
+        return cleaned
+
+    async def _generate_welcome_greeting(self, prompt: str) -> str:
+        """Generate a unique startup greeting. Default uses Ollama; cloud providers override."""
+        model_name = getattr(self, "_model_name", None)
+        if not model_name:
+            return ""
+        try:
+            import ollama as _ollama
+
+            client = _ollama.AsyncClient(timeout=self._WELCOME_GREETING_TIMEOUT_SEC)
+            response = await client.chat(
+                model=model_name,
+                messages=[{"role": "user", "content": prompt}],
+                options={"keep_alive": -1, "num_predict": 100, "temperature": 0.95},
+            )
+            return str(response.get("message", {}).get("content", "") or "").strip()
+        except Exception as e:
+            logger.warning("Dynamic welcome greeting failed via Ollama (%s); using fallback", e)
+            return ""
+
+    async def _build_welcome_sentences(self, agent_name: str) -> list:
+        """Build a fresh, upbeat spoken startup greeting with automatic fallback.
+
+        Attempts to generate a unique, character-true greeting with prosody tags
+        using the active LLM provider. If credits are exhausted, the provider is
+        unreachable, times out, or returns unusable text, falls back smoothly to
+        a non-repeating upbeat local pool.
         """
         include_interaction = not (hasattr(self, 'event_queue') and self.event_queue is not None)
 
@@ -763,11 +964,21 @@ class TurnActivationMixin:
         except Exception:
             user_name = ""
 
-        greeting = f"Hey {user_name}." if user_name and user_name.lower() not in ("user", "root") else "Hey."
-        return _add_interaction([
-            greeting,
-            "I'm here.",
-        ])
+        prompt = self._build_welcome_greeting_prompt(agent_name, user_name)
+        try:
+            raw_greeting = await asyncio.wait_for(
+                self._generate_welcome_greeting(prompt),
+                timeout=self._WELCOME_GREETING_TIMEOUT_SEC,
+            )
+            cleaned = self._sanitize_generated_welcome_greeting(raw_greeting)
+            if cleaned:
+                return _add_interaction([cleaned])
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Dynamic welcome greeting unavailable (%s); using fallback", e)
+
+        return _add_interaction(self._fallback_welcome_sentences(user_name))
 
     async def _generate_welcome_summary(self, conversation_text: str, agent_name: str) -> str:
         """Generate a welcome summary. Default uses Ollama. Override for other providers."""

@@ -27,6 +27,7 @@ logger = logging.getLogger("distr.core.workflow.development_harness")
 from .turn_receipts import (
     _schedule_direct_proposal_reply_draft,
     collect_turn_action_receipts,
+    evaluate_turn_blind_trust,
     record_turn_trust_receipt,
 )
 
@@ -955,19 +956,53 @@ async def _run_execution(
                 response=response,
                 error=error,
             )
+        if status in {"completed", "completed_noop", "failed", "blocked"} and not waiting:
+            try:
+                blind_trust = evaluate_turn_blind_trust(
+                    original_request=str(prompt or ""),
+                    project_name=str(getattr(project, "name", "") or ""),
+                    project_folder=str(project.folder_location or ""),
+                    task_class=str((assessment.get("laya") or {}).get("domain") or "general")
+                    if isinstance(assessment, dict)
+                    else "general",
+                    trust_contract=trust_contract if isinstance(trust_contract, dict) else None,
+                    test_passed=bool(success and status in {"completed", "completed_noop"}),
+                    audit_only=bool(audit_only),
+                )
+                if blind_trust.get("blocked"):
+                    logger.warning(
+                        "Blind verifier blocked completion for chat %s: %s",
+                        chat_id,
+                        "; ".join(blind_trust.get("findings") or ()),
+                    )
+                    status = "blocked"
+                    success = False
+            except Exception:
+                logger.debug("Blind trust evaluation skipped for chat %s", chat_id, exc_info=True)
         if status in {"waiting", "blocked", "failed"} or (
             status == "completed" and success and not waiting and not audit_only
         ):
             try:
+                from distr.core.telegram_run_record import has_run_notice
                 from distr.core.tensology_notify import notify_thread_needs_attention
 
+                resolved_title = str(
+                    metadata.get("board_ticket_title")
+                    or metadata.get("workflow_name")
+                    or metadata.get("automation_name")
+                    or ""
+                ).strip()
+                turn_id_val = state.get("turn_id")
+                notice_keys = [f"turn:{chat_id}:{turn_id_val}"] if turn_id_val else []
+                already_notified_tg = bool(notice_keys and has_run_notice(notice_keys))
                 notify_thread_needs_attention(
                     project_name=str(getattr(project, "name", "") or ""),
-                    thread_title=str(metadata.get("board_ticket_title") or ""),
+                    thread_title=resolved_title,
                     status=status,
                     summary=response,
                     chat_id=int(chat_id),
                     project_id=int(project.id) if getattr(project, "id", None) is not None else None,
+                    notify_telegram=not already_notified_tg,
                 )
             except Exception:
                 logger.debug("Could not show desktop notification for thread %s", chat_id, exc_info=True)

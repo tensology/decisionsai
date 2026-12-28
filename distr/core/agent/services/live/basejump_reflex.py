@@ -22,6 +22,11 @@ from PIL import Image
 
 from distr.core.capture.change_gate import diff_score, make_thumbnail
 
+try:
+    import decisions_native as _decisions_native
+except Exception:
+    _decisions_native = None
+
 
 class RefusedTurnTracker:
     """Stops a Basejump / computer-use run after N consecutive all-refused turns (Freefall #1226)."""
@@ -105,8 +110,17 @@ def verified_instant_scroll(
     *,
     min_diff: float = 0.8,
     settle_s: float = 0.02,
+    x_norm: float | None = None,
+    y_norm: float | None = None,
+    dy: int | None = None,
+    cursor_norm: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
-    """Execute instant scroll and mark `moved=True` only if pixels actually changed (Freefall 7b05b12)."""
+    """Execute instant scroll and mark `moved=True` only if pixels actually moved.
+
+    When `(x_norm, y_norm, dy)` are provided, uses Opensky-style directional local-pane
+    column voting (`detect_local_pane_scroll`) so unrelated screen changes (clocks, carets,
+    spinners) cannot fake `moved=True`. Falls back to thumbnail `diff_score` otherwise.
+    """
     before_img = capture_image_fn()
     before_thumb = make_thumbnail(before_img) if before_img is not None else None
     raw_res = scroll_fn()
@@ -114,6 +128,27 @@ def verified_instant_scroll(
         time.sleep(settle_s)
     after_img = capture_image_fn()
     after_thumb = make_thumbnail(after_img) if after_img is not None else None
+
+    if before_img is not None and after_img is not None and x_norm is not None and y_norm is not None and dy:
+        motion = detect_local_pane_scroll(
+            before_img,
+            after_img,
+            x_norm=float(x_norm),
+            y_norm=float(y_norm),
+            dy=int(dy),
+            cursor_norm=cursor_norm,
+        )
+        score = float(diff_score(before_thumb, after_thumb)) if (before_thumb and after_thumb) else 0.0
+        return {
+            "ok": motion.moved,
+            "moved": motion.moved,
+            "direction_matched": motion.direction_matched,
+            "estimated_delta_px": motion.estimated_delta_px,
+            "vote_confidence": motion.confidence,
+            "diff_score": round(score, 3),
+            "reason": "" if motion.moved else (motion.reason or "pane_did_not_scroll"),
+            "result": raw_res,
+        }
 
     if before_thumb is None or after_thumb is None:
         return {"ok": True, "moved": True, "diff_score": None, "result": raw_res}
@@ -127,6 +162,281 @@ def verified_instant_scroll(
         "reason": "" if moved else "screen_did_not_move",
         "result": raw_res,
     }
+
+
+@dataclass(frozen=True)
+class ScrollMotionResult:
+    moved: bool
+    direction_matched: bool
+    estimated_delta_px: int
+    confidence: float
+    reason: str = ""
+
+
+def detect_local_pane_scroll_bytes(
+    before_rgb: bytes,
+    after_rgb: bytes,
+    width: int,
+    height: int,
+    *,
+    x_norm: float,
+    y_norm: float,
+    dy: int,
+) -> ScrollMotionResult:
+    """Zero-copy raw RGB24 directional local-pane scroll detector (Rust fast path when available)."""
+    if not before_rgb or not after_rgb or width < 32 or height < 32 or not dy:
+        return ScrollMotionResult(False, False, 0, 0.0, "invalid_input")
+    if not (0.0 <= x_norm <= 1000.0 and 0.0 <= y_norm <= 1000.0):
+        return ScrollMotionResult(False, False, 0, 0.0, "out_of_bounds")
+    cx = round((x_norm * (width - 1)) / 1000.0)
+    cy = round((y_norm * (height - 1)) / 1000.0)
+    if _decisions_native is not None and hasattr(_decisions_native, "detect_local_pane_scroll_rgb"):
+        moved, dir_ok, delta_px, conf = _decisions_native.detect_local_pane_scroll_rgb(
+            before_rgb, after_rgb, width, height, cx, cy, int(dy)
+        )
+        reason = "" if moved else ("wrong_scroll_direction" if not dir_ok else "no_local_pane_shift")
+        return ScrollMotionResult(bool(moved), bool(dir_ok), int(delta_px), float(conf), reason)
+    b_img = Image.frombytes("RGB", (width, height), before_rgb)
+    a_img = Image.frombytes("RGB", (width, height), after_rgb)
+    return detect_local_pane_scroll(b_img, a_img, x_norm=x_norm, y_norm=y_norm, dy=dy)
+
+
+def detect_local_pane_scroll(
+    before_img: Image.Image,
+    after_img: Image.Image,
+    *,
+    x_norm: float,
+    y_norm: float,
+    dy: int,
+    cursor_norm: tuple[float, float] | None = None,
+) -> ScrollMotionResult:
+    """Directional local-pane scroll detector adapted from Opensky's `app/controls/outcome.js` (MIT).
+
+    Samples narrow vertical columns near `(x_norm, y_norm)`, masks out the pointer box,
+    ignores static pane headers/footers and flat divider lines, and votes on vertical row
+    displacement so a ticking clock or blinking caret elsewhere on screen cannot fake scroll.
+    `dy > 0` means scrolling down (content shifts UP, negative row delta).
+    `dy < 0` means scrolling up (content shifts DOWN, positive row delta).
+    """
+    if before_img is None or after_img is None or not dy:
+        return ScrollMotionResult(False, False, 0, 0.0, "invalid_input")
+    if not (0.0 <= x_norm <= 1000.0 and 0.0 <= y_norm <= 1000.0):
+        return ScrollMotionResult(False, False, 0, 0.0, "out_of_bounds")
+
+    b_rgb = before_img.convert("RGB")
+    a_rgb = after_img.convert("RGB")
+    if a_rgb.size != b_rgb.size:
+        return ScrollMotionResult(False, False, 0, 0.0, "size_mismatch")
+    orig_w, orig_h = b_rgb.size
+    if orig_w < 32 or orig_h < 32:
+        return ScrollMotionResult(False, False, 0, 0.0, "image_too_small")
+
+    # Downsample very large frames for sub-ms Rust / fast Python speed while keeping vertical resolution crisp.
+    scale = 1.0
+    if max(orig_w, orig_h) > 640:
+        scale = 640.0 / float(max(orig_w, orig_h))
+        w = max(32, round(orig_w * scale))
+        h = max(32, round(orig_h * scale))
+        b_rgb = b_rgb.resize((w, h), Image.Resampling.BILINEAR)
+        a_rgb = a_rgb.resize((w, h), Image.Resampling.BILINEAR)
+    else:
+        w, h = orig_w, orig_h
+
+    cx = round((x_norm * (w - 1)) / 1000.0)
+    cy = round((y_norm * (h - 1)) / 1000.0)
+    b_bytes = b_rgb.tobytes()
+    a_bytes = a_rgb.tobytes()
+
+    if cursor_norm is None and _decisions_native is not None and hasattr(_decisions_native, "detect_local_pane_scroll_rgb"):
+        moved, dir_ok, delta_px, conf = _decisions_native.detect_local_pane_scroll_rgb(
+            b_bytes, a_bytes, w, h, cx, cy, int(dy)
+        )
+        orig_delta = int(round(delta_px / scale))
+        reason = "" if moved else ("wrong_scroll_direction" if not dir_ok else "no_local_pane_shift")
+        return ScrollMotionResult(bool(moved), bool(dir_ok), orig_delta, float(conf), reason)
+    cursors = [(cx, cy)]
+    if cursor_norm is not None:
+        cursors.append(
+            (
+                round((cursor_norm[0] * (w - 1)) / 1000.0),
+                round((cursor_norm[1] * (h - 1)) / 1000.0),
+            )
+        )
+
+    b_bytes = b_rgb.tobytes()
+    a_bytes = a_rgb.tobytes()
+    stride = w * 3
+
+    # Define local vertical band around pointer (up to +/-38% of height, +/-18% width).
+    half_h = max(16, int(h * 0.38))
+    half_w = max(12, int(w * 0.18))
+    col_step = max(2, half_w // 6)
+    xs = [
+        x
+        for x in range(max(2, cx - half_w), min(w - 2, cx + half_w), col_step)
+        if not any(abs(x - px) <= 10 and abs(cy - py) <= 14 for px, py in cursors)
+    ]
+    if not xs:
+        xs = [max(2, min(w - 3, cx + 14))]
+
+    y_top = max(2, cy - half_h)
+    y_bot = min(h - 2, cy + half_h)
+    max_shift = max(4, min(int((y_bot - y_top) * 0.65), 140))
+    row_step = max(1, (y_bot - y_top) // 70)
+
+    def _row_sig(buf: bytes, y: int) -> tuple[int, ...]:
+        base = y * stride
+        return tuple(buf[base + x * 3 + (i % 3)] for i, x in enumerate(xs))
+
+    def _is_flat(sig: tuple[int, ...]) -> bool:
+        if len(sig) < 2:
+            return True
+        return (max(sig) - min(sig)) <= 6
+
+    n_pts = len(xs)
+    votes: dict[int, float] = {}
+    changed_rows = 0
+
+    for y in range(y_top, y_bot, row_step):
+        sb = _row_sig(b_bytes, y)
+        sa = _row_sig(a_bytes, y)
+        # Skip cursor rows near pointer
+        if any(abs(y - py) <= 14 for _, py in cursors) and abs(y - cy) <= 14:
+            continue
+        self_diff = sum(abs(u - v) for u, v in zip(sb, sa))
+        if self_diff < n_pts * 3:
+            continue
+        changed_rows += 1
+        # Search for where `sb` moved in `after`
+        limit = max(n_pts * 2, int(self_diff * 0.35))
+        fits: list[int] = []
+        lo = max(1, y - max_shift)
+        hi = min(h - 1, y + max_shift + 1)
+        for other_y in range(lo, hi):
+            if abs(other_y - y) < 2:
+                continue
+            so = _row_sig(a_bytes, other_y)
+            d = sum(abs(u - v) for u, v in zip(sb, so))
+            if d <= limit:
+                fits.append(other_y - y)
+                if len(fits) > 25:
+                    break
+        if not fits or len(fits) > 25:
+            continue
+        weight = (0.1 if _is_flat(sb) else 1.0) / float(len(fits))
+        for shift in fits:
+            votes[shift] = votes.get(shift, 0.0) + weight
+
+    if changed_rows < 2 or not votes:
+        return ScrollMotionResult(False, False, 0, 0.0, "no_local_pane_shift")
+
+    # Group neighboring +/-1px shifts to absorb subpixel text antialiasing
+    best_shift = 0
+    best_score = 0.0
+    for shift in list(votes.keys()):
+        clustered = votes.get(shift - 1, 0.0) + votes.get(shift, 0.0) + votes.get(shift + 1, 0.0)
+        if clustered > best_score:
+            best_score = clustered
+            best_shift = shift
+
+    total_votes = sum(votes.values()) or 1.0
+    confidence = round(min(1.0, best_score / max(2.0, total_votes * 0.45)), 3)
+    # Scrolling down (dy > 0) moves content UP (best_shift < 0); scrolling up (dy < 0) moves content DOWN (best_shift > 0).
+    expected_sign = -1 if dy > 0 else 1
+    direction_matched = (best_shift * expected_sign) > 0
+    orig_delta_px = int(round(best_shift / scale))
+    moved = bool(direction_matched and best_score >= 1.5 and abs(orig_delta_px) >= 2)
+    reason = "" if moved else ("wrong_scroll_direction" if not direction_matched else "weak_scroll_signal")
+    return ScrollMotionResult(
+        moved=moved,
+        direction_matched=direction_matched,
+        estimated_delta_px=orig_delta_px,
+        confidence=confidence,
+        reason=reason,
+    )
+
+
+@dataclass(frozen=True)
+class RepeatActionVerdict:
+    stopped: bool
+    repeat_count: int
+    limit: int
+    reason: str = ""
+
+
+class RepeatActionGuard:
+    """Stops runaway identical actions while allowing intentional stepping.
+
+    Adapted from Opensky commits `2de0e0c`, `8a88b24`, `101cb0e` (MIT), enhanced with
+    DecisionsAI's `scene_revision` awareness:
+    - Blind repeats (same action signature) halt on the 6th consecutive attempt (`max_blind_repeats=5`).
+    - Intentional stepping (e.g., clicking a single calendar/pager button, or typing + Tab/Down/Right
+      across spreadsheet cells) allows up to `max_stepper_repeats=12` consecutive attempts.
+    - If `scene_revision` did not advance for `max_unchanged_repeats=3` consecutive identical actions,
+      halts early regardless of stepper mode.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_blind_repeats: int = 5,
+        max_stepper_repeats: int = 12,
+        max_unchanged_repeats: int = 3,
+    ) -> None:
+        self.max_blind_repeats = max(1, int(max_blind_repeats))
+        self.max_stepper_repeats = max(self.max_blind_repeats, int(max_stepper_repeats))
+        self.max_unchanged_repeats = max(1, int(max_unchanged_repeats))
+        self._last_sig: str = ""
+        self._count: int = 0
+        self._unchanged_count: int = 0
+
+    def reset(self) -> None:
+        self._last_sig = ""
+        self._count = 0
+        self._unchanged_count = 0
+
+    def record(
+        self,
+        action_signature: str,
+        *,
+        is_stepper: bool = False,
+        scene_changed: bool = True,
+    ) -> RepeatActionVerdict:
+        sig = str(action_signature or "").strip()
+        if not sig:
+            self.reset()
+            return RepeatActionVerdict(False, 0, self.max_blind_repeats)
+        if sig == self._last_sig:
+            self._count += 1
+            self._unchanged_count = 0 if scene_changed else (self._unchanged_count + 1)
+        else:
+            self._last_sig = sig
+            self._count = 1
+            self._unchanged_count = 0 if scene_changed else 1
+
+        if self._count >= 2 and self._unchanged_count >= self.max_unchanged_repeats:
+            return RepeatActionVerdict(
+                stopped=True,
+                repeat_count=self._count,
+                limit=self.max_unchanged_repeats,
+                reason=(
+                    f"Stopped repeating '{sig}' after {self._unchanged_count} consecutive attempts "
+                    "with no screen change (scene_revision unchanged)."
+                ),
+            )
+
+        limit = self.max_stepper_repeats if is_stepper else self.max_blind_repeats
+        if self._count > limit:
+            return RepeatActionVerdict(
+                stopped=True,
+                repeat_count=self._count,
+                limit=limit,
+                reason=(
+                    f"Stopped after repeating '{sig}' {self._count} times in a row "
+                    f"(limit {limit}); cannot confirm task progress."
+                ),
+            )
+        return RepeatActionVerdict(False, self._count, limit)
 
 
 class ZeroIdleFrameScheduler:

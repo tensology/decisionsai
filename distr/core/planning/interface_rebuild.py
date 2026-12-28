@@ -248,6 +248,93 @@ def screen_states(text: str) -> dict[str, str]:
     return out
 
 
+def partition_screens(text: str) -> dict[str, Any]:
+    """Separate active screens from stale/orphan screens for clean UI quarantine."""
+    parsed = _blocks(text)
+    active: list[dict[str, Any]] = []
+    stale: list[dict[str, Any]] = []
+    for block in parsed["blocks"]:
+        line = block["lines"][0] if block["lines"] else ""
+        ident = ID_RE.search(line)
+        raw = ident.group(0) if ident else ""
+        screen_id = raw.split("=", 1)[-1].strip() if raw else ""
+        label_m = re.match(r'^\s*screen\s+"([^"]*)"', line)
+        label = label_m.group(1) if label_m else (screen_id or block.get("key") or "Screen")
+        route = _route(line) or ""
+        is_stale = bool(block.get("stale_marker") or STALE in line)
+        entry = {
+            "id": screen_id or (block.get("key") or ""),
+            "key": block.get("key") or screen_id or route,
+            "label": label,
+            "route": route,
+            "reality": "stale" if is_stale else "code",
+            "stale": is_stale,
+        }
+        (stale if is_stale else active).append(entry)
+    return {
+        "active": active,
+        "stale": stale,
+        "counts": {"active": len(active), "stale": len(stale)},
+    }
+
+
+def prune_stale_screens(text: str, keys: list[str] | None = None) -> tuple[str, int]:
+    """Remove stale screen blocks (all stale blocks, or only those matching `keys`)."""
+    parsed = _blocks(text)
+    wanted = set(keys) if keys is not None else None
+    out: list[list[str]] = []
+    pruned = 0
+    for block in parsed["blocks"]:
+        line = block["lines"][0] if block["lines"] else ""
+        is_stale = bool(block.get("stale_marker") or STALE in line)
+        ident = ID_RE.search(line)
+        screen_id = ident.group(0).split("=", 1)[-1].strip() if ident else ""
+        key = block.get("key") or screen_id or ""
+        if is_stale and (wanted is None or key in wanted or screen_id in wanted):
+            pruned += 1
+            continue
+        prefix: list[str] = []
+        if block.get("stale_marker"):
+            prefix.append(block["stale_marker"].group(0))
+        elif block.get("marker"):
+            prefix.append(block["marker"].group(0))
+        out.append([*prefix, *block["lines"]])
+    head = "\n".join(parsed["head"]).strip("\n")
+    chunks = ["\n".join(lines) for lines in out]
+    content = ((head + "\n\n") if head else "") + "\n\n".join(chunks)
+    if parsed["sidecar"]:
+        content = content.rstrip("\n") + "\n" + parsed["sidecar"]
+    return (content.rstrip("\n") + "\n") if content.strip() else "", pruned
+
+
+def restore_stale_screen(text: str, key: str) -> str:
+    """Clear the automatic stale flag and `(stale)` label suffix for one screen."""
+    parsed = _blocks(text)
+    out: list[list[str]] = []
+    for block in parsed["blocks"]:
+        lines = list(block["lines"])
+        line = lines[0] if lines else ""
+        ident = ID_RE.search(line)
+        screen_id = ident.group(0).split("=", 1)[-1].strip() if ident else ""
+        bkey = block.get("key") or screen_id or ""
+        if (bkey == key or screen_id == key) and (block.get("stale_marker") or STALE in line):
+            lines[0] = re.sub(r' \(stale\)(?=")', "", lines[0], count=1)
+            out.append(lines)
+            continue
+        prefix: list[str] = []
+        if block.get("stale_marker"):
+            prefix.append(block["stale_marker"].group(0))
+        elif block.get("marker"):
+            prefix.append(block["marker"].group(0))
+        out.append([*prefix, *lines])
+    head = "\n".join(parsed["head"]).strip("\n")
+    chunks = ["\n".join(lines) for lines in out]
+    content = ((head + "\n\n") if head else "") + "\n\n".join(chunks)
+    if parsed["sidecar"]:
+        content = content.rstrip("\n") + "\n" + parsed["sidecar"]
+    return (content.rstrip("\n") + "\n") if content.strip() else ""
+
+
 def summary_text(s: dict[str, Any]) -> str:
     summary = f"Interfaces: {s['regenerated']} regenerated, {s['added']} added, {s['kept']} kept (hand-made), {s['stale']} stale."
     return summary + (f" {s['restored']} returned routes reconciled." if s.get("restored") else "")

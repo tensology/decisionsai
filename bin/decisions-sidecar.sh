@@ -26,6 +26,7 @@ _decisions_sign_sidecar() {
 
 decisions_start_sidecar() {
     local script_dir="$1"
+    local parent_pid="${2:-}"
     local sidecar_bin="$script_dir/sidecar/dist/decisionsai-sidecar"
     local sidecar_pid=""
 
@@ -59,14 +60,30 @@ decisions_start_sidecar() {
 
     mkdir -p "$HOME/.decisions/logs"
     if _decisions_sidecar_listening; then
-        echo "Sidecar already running (HTTP port: 11435)"
-        return 0
+        if [ -n "$parent_pid" ] && command -v lsof &>/dev/null; then
+            local existing_pid=""
+            existing_pid=$(lsof -iTCP:11435 -sTCP:LISTEN -t 2>/dev/null | head -n 1)
+            if [ -n "$existing_pid" ] && ! ps -p "$existing_pid" -o args= 2>/dev/null | grep -q -- "--parent-pid $parent_pid"; then
+                decisions_stop_sidecar
+            else
+                echo "Sidecar already running (HTTP port: 11435)"
+                return 0
+            fi
+        else
+            echo "Sidecar already running (HTTP port: 11435)"
+            return 0
+        fi
     fi
 
-    nohup "$sidecar_bin" --local >> "$HOME/.decisions/logs/sidecar.log" 2>&1 &
+    local sidecar_args=(--local)
+    if [ -n "$parent_pid" ]; then
+        sidecar_args+=(--parent-pid "$parent_pid")
+    fi
+
+    nohup "$sidecar_bin" "${sidecar_args[@]}" >> "$HOME/.decisions/logs/sidecar.log" 2>&1 &
     sidecar_pid=$!
     disown "$sidecar_pid" 2>/dev/null || disown
-    echo "Sidecar started (PID: $sidecar_pid, HTTP port: 11435)"
+    echo "Sidecar started (PID: $sidecar_pid, HTTP port: 11435${parent_pid:+, parent PID: $parent_pid})"
 }
 
 decisions_stop_sidecar() {

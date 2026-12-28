@@ -67,37 +67,37 @@
         </div>
 
         <div class="llm-config-panel" data-advanced-panel="builder">
-            <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
-                <div class="mb-4">
-                    <input type="text" id="advanced-skills-search" placeholder="Search skills by name or description…" class="w-full md:max-w-md px-3 py-2 rounded-lg bg-[#152054] border border-white/20 text-sm text-white placeholder-gray-500 focus:border-[#f97316] focus:outline-none">
+            <div class="border border-[#565869] rounded-lg rounded-tl-none p-4 bg-[#1a1f3a]">
+                <div class="mb-3">
+                    <input type="text" id="advanced-skills-search" placeholder="Search skills by name or description..." class="w-full md:max-w-md px-3 py-1.5 rounded-md bg-[#10162f] border border-white/15 text-sm text-white placeholder-gray-500 focus:border-[#f97316] focus:outline-none">
                 </div>
-                <div class="border border-white/10 rounded-lg bg-[#10162f] p-3 overflow-y-auto overflow-x-hidden" style="height: 360px; min-height: 360px; max-height: 360px;">
-                    <div id="advanced-skills-list" class="space-y-3 pr-1">
-                        <p class="text-sm text-gray-400">Loading skills…</p>
+                <div class="border border-white/10 rounded-md bg-[#10162f] p-3 overflow-y-auto overflow-x-hidden" style="height: 360px; min-height: 360px; max-height: 360px;">
+                    <div id="advanced-skills-list" class="space-y-2.5 pr-1">
+                        <p class="text-sm text-gray-400">Loading skills...</p>
                     </div>
                 </div>
             </div>
         </div>
 
         <div class="llm-config-panel" data-advanced-panel="directories">
-            <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
-                <p class="text-sm text-gray-400 leading-relaxed mb-6">
-                    <span class="block">These directories are indexed for every chat so the agent can use them for memory and context.</span>
+            <div class="border border-[#565869] rounded-lg rounded-tl-none p-4 bg-[#1a1f3a]">
+                <p class="text-xs text-[#9ca3af] mb-3">
+                    These directories are indexed for chat memory and context.
                 </p>
-                <div class="bg-[#40414f] border border-[#565869] rounded-md overflow-hidden mb-4">
+                <div class="bg-[#10162f] border border-white/10 rounded-md overflow-hidden mb-3">
                     <div id="directory_tree" class="p-2 overflow-y-auto text-sm text-[#ececf1]" style="height: 300px; min-height: 300px; max-height: 300px;">
-                        <p class="text-sm text-gray-400 py-2">Loading</p>
+                        <p class="text-sm text-gray-400 py-2">Loading...</p>
                     </div>
                 </div>
 
-                <div class="flex items-center gap-4 pt-2">
-                    <label for="exclude_types" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Exclude file types:</label>
+                <div class="flex items-center gap-3 flex-wrap pt-1">
+                    <label for="exclude_types" class="text-xs font-medium text-[#d1d5db] whitespace-nowrap">Exclude file types</label>
                     <input type="text" id="exclude_types" name="exclude_types"
                             placeholder="e.g., .jpg, .pdf, .doc"
-                            class="flex-1 bg-[#40414f] border border-[#565869] rounded-md px-4 py-2 text-white text-sm
-                                    focus:outline-none focus:border-[#ececf1] transition-colors">
+                            class="flex-1 min-w-[180px] bg-[#10162f] border border-white/15 rounded-md px-3 py-1.5 text-white text-sm
+                                    focus:outline-none focus:border-[#f97316] transition-colors">
                     <button type="button" id="reindex_button"
-                            class="px-6 py-2 bg-[#4CAF50] hover:bg-[#45a049] text-white rounded-md text-sm font-semibold transition-colors whitespace-nowrap">
+                            class="px-4 py-1.5 bg-[#f97316] hover:bg-[#ea580c] text-white rounded-md text-xs font-semibold transition-colors whitespace-nowrap">
                         Reindex Models
                     </button>
                 </div>
@@ -105,7 +105,7 @@
         </div>
 
         <div class="llm-config-panel" data-advanced-panel="agent_tools">
-            <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
+            <div class="border border-[#565869] rounded-lg rounded-tl-none p-4 bg-[#1a1f3a]">
                 <div id="advanced-agent-tools-mount">
                     <p class="text-sm text-[#9ca3af]">Loading agent tool settings...</p>
                 </div>

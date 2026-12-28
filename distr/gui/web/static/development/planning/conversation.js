@@ -1,6 +1,6 @@
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261213-affine-p2';
+import { artboardWidthControls, bindArtboardWidth, mountLivePageStudio, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261227-pen-p4';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
@@ -18,14 +18,14 @@ import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261213-affine-p2';
+import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261227-altitude-p1';
 import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261225-100x1';
 import { createShotTimelineHost } from './shot-timeline-host.js?v=20261226-stage4';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261213-affine-p2';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261227-loop-p3';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261216-cutroom1';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261214-cutroom2';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
@@ -33,6 +33,7 @@ import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261212-still-fades';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
 import { chatHeaderHtml, chatStore, rememberChat, rememberedChat, pickActiveChat, validateImageFiles, rejectionMessage, isImageAsset, imageLabel } from './chat-header.js?v=20261113-rebuild-map15';
+import { mountPlanningEngine } from './planning-engine.js?v=20261228-engine1';
 import { toolCardsHtml, draftsPayload } from './chat-tools.js?v=20261113-rebuild-map15';
 import { animateDocumentEdit } from './doc-edit-anim.js?v=20261114-plan-docs9';
 
@@ -52,7 +53,8 @@ const TABS = {
     wireframes: { label: 'Interfaces', help: 'Page outlines, sitemap, and how screens fit together', types: ['wireframe', 'flows', 'reviewed_stencil'] },
     erd: { label: 'Data', help: 'Entities and relationships (ERD / architecture)', types: ['erd', 'architecture', 'diagram'] },
     // Internal id stays 'requirements' (session.tab, data-plan-tab, data-hub-tab, saved selections); the UI says Documents.
-    requirements: { label: 'Documents', help: 'FRAC, brief, PRD and other project documents', types: DOCUMENT_ORDER }
+    requirements: { label: 'Documents', help: 'FRAC, brief, PRD and other project documents', types: DOCUMENT_ORDER },
+    engine: { label: 'Engine', help: 'Page Graph, Planning DSL, visual preview, ticket compiler, and swarm', types: [] }
 };
 
 
@@ -991,6 +993,46 @@ export function createPlanConversation(host, root) {
             }
         });
         root.querySelector('#plan-language').addEventListener('submit', (event) => { event.preventDefault(); send(session); });
+        root.addEventListener('decisions:studio-selection', (event) => {
+            if (!current(session)) return;
+            const detail = event?.detail || {};
+            const elements = Array.isArray(detail.elements) ? detail.elements : [];
+            const studioPins = Array.isArray(detail.pins) ? detail.pins : [];
+            const screen = detail.screen && typeof detail.screen === 'object' ? detail.screen : null;
+            const sceneDiff = detail.scene_diff && typeof detail.scene_diff === 'object' && detail.scene_diff.has_changes
+                ? detail.scene_diff
+                : null;
+            const agentPrompt = typeof detail.agent_prompt === 'string' ? detail.agent_prompt : '';
+            if (!elements.length && !studioPins.length && !sceneDiff) {
+                if (session.visualContext?.kind === 'studio') {
+                    session.visualContext = null;
+                    paintStudioContext(session);
+                }
+                return;
+            }
+            session.visualContext = {
+                kind: 'studio',
+                screen,
+                elements,
+                pins: studioPins,
+                ...(sceneDiff ? { scene_diff: sceneDiff, agent_prompt: agentPrompt } : {}),
+            };
+            paintStudioContext(session);
+        });
+        root.addEventListener('decisions:canvas-selection', (event) => {
+            if (!current(session)) return;
+            const screens = Array.isArray(event?.detail?.screens) ? event.detail.screens : [];
+            if (screens.length >= 2) {
+                session.visualContext = {
+                    kind: 'canvas',
+                    selected_screens: screens,
+                };
+                paintStudioContext(session);
+            } else if (session.visualContext?.kind === 'canvas') {
+                session.visualContext = null;
+                paintStudioContext(session);
+            }
+        });
         window.DecisionsSeasonalComposer?.refresh?.();
         if (session.settingsMode) {
             restorePlanHeaderEnd();
@@ -2162,6 +2204,10 @@ export function createPlanConversation(host, root) {
         const docsTab = session.tab === 'requirements';
         const setupTab = session.tab === 'setup';
         const erdTab = session.tab === 'erd';
+        if (session.tab === 'engine') {
+            mountPlanningEngine(panel, session, { api, esc });
+            return;
+        }
         if ((setupTab || erdTab || docsTab) && !session.planSetup && !session.planSetupLoading) {
             session.planSetupLoading = true;
             api(path(session, '/setup')).then((data) => {
@@ -2443,12 +2489,14 @@ export function createPlanConversation(host, root) {
                 session.previewModes ||= {};
                 session.pageLayers ||= {};
                 session.previewModes[item.id] ||= 'html';
-                session.pageLayers[item.id] ||= 'compare';
+                session.pageLayers[item.id] ||= 'live';
                 const openId = session.openPage?.[item.id];
                 const page = screens.length === 1 ? screens[0] : (screens.find((s) => String(s.id) === String(openId)) || null);
                 session.pages[item.id] = page?.id;
                 const layer = session.pageLayers[item.id];
                 const artboard = ((session.artboards ||= {})[item.id] ||= { width: 'wide' });
+                const liveStudioState = ((session.liveStudio ||= {})[item.id] ||= { viewport: 'wide', inspect: true, pinMode: false, sourceMode: '' });
+                preview.classList.remove('is-live-studio');
                 const designDraft = session.designerDrafts?.[item.id];
                 const screenKey = page?.attrs?.id || session.openScreenKey?.[item.id] || (page ? slugId(page.label || page.attrs?.route || 'page') : '');
                 const probed = screenKey ? (session.probedStencils?.[screenKey] || null) : null;
@@ -2483,7 +2531,7 @@ export function createPlanConversation(host, root) {
                 if (page) {
                     const toolbar = document.createElement('div');
                     toolbar.className = 'plan-preview-toolbar plan-page-toolbar';
-                    const activeLayer = layer === 'design' ? 'design' : layer === 'frac' ? 'frac' : 'compare';
+                    const activeLayer = ['live', 'compare', 'design', 'frac'].includes(layer) ? layer : 'live';
                     const pageFracCount = fracMatchesForPage(session, page.attrs?.route, page.label).length;
                     const leftGroup = document.createElement('div');
                     leftGroup.className = 'plan-toolbar-left';
@@ -2503,11 +2551,18 @@ export function createPlanConversation(host, root) {
                     }
                     const rightGroup = document.createElement('div');
                     rightGroup.className = 'plan-toolbar-right';
+                    const liveToolsHtml = activeLayer === 'live'
+                        ? `${artboardWidthControls({ includeSplit: true })}<div class="plan-live-mode-toggles plan-segmented" role="group" aria-label="Inspection tools">
+                            <button type="button" data-live-inspect aria-pressed="${Boolean(liveStudioState.inspect)}" title="Inspect DOM elements and box tokens">Inspect</button>
+                            <button type="button" data-live-pin aria-pressed="${Boolean(liveStudioState.pinMode)}" title="Click the page to drop numbered visual pins">Pin</button>
+                        </div>`
+                        : (activeLayer === 'compare' ? artboardWidthControls() : '');
                     rightGroup.innerHTML = `<div class="plan-page-layers plan-segmented" role="tablist" aria-label="Page view">
+                        <button type="button" data-layer="live" aria-pressed="${activeLayer === 'live'}">Live</button>
                         <button type="button" data-layer="compare" aria-pressed="${activeLayer === 'compare'}">Compare</button>
                         <button type="button" data-layer="design" aria-pressed="${activeLayer === 'design'}">Edit</button>
                         <button type="button" data-layer="frac" aria-pressed="${activeLayer === 'frac'}">FRAC${pageFracCount ? ` (${pageFracCount})` : ''}</button>
-                    </div>${activeLayer === 'compare' ? artboardWidthControls() : ''}<button type="button" class="header-button plan-send-build-btn" data-page-send-build title="Create a Development ticket with this page's stencil, specs, and FRAC">Send to Build</button>`;
+                    </div>${liveToolsHtml}<button type="button" class="header-button plan-send-build-btn" data-page-send-build title="Create a Development ticket with this page's stencil, specs, and FRAC">Send to Build</button>`;
                     toolbar.append(leftGroup, rightGroup);
                     panel.insertBefore(toolbar, preview);
                     if (item.item_type === 'reviewed_stencil') {
@@ -2718,7 +2773,130 @@ export function createPlanConversation(host, root) {
                     return;
                 }
 
-                if (page && layer !== 'design') {
+                if (page && (layer === 'live' || !['compare', 'design', 'frac', 'planning'].includes(layer))) {
+                    if (ifaceTools) ifaceTools.remove();
+                    preview.classList.add('is-live-studio');
+                    const shotStatus = session.ifaceShotStatus || null;
+                    if (!shotStatus && !session.ifaceShotStatusLoading) {
+                        session.ifaceShotStatusLoading = true;
+                        api(path(session, '/interface-shots')).then((st) => {
+                            session.ifaceShotStatus = st || {};
+                            if (current(session) && String(session.openPage?.[item.id] || '') === String(page.id) && session.pageLayers?.[item.id] === 'live') {
+                                renderArtifacts(session);
+                            }
+                        }).catch(() => {
+                            session.ifaceShotStatus = {};
+                        }).finally(() => {
+                            session.ifaceShotStatusLoading = false;
+                        });
+                    }
+                    const liveAvailable = Boolean(shotStatus?.terminals_up && (shotStatus?.frontend_url || shotStatus?.backend_url));
+                    const shotUrl = probed?.image || (screenKey && shotStatus?.shots?.[screenKey]?.image) || '';
+                    const phoneShotUrl = probed?.phone_image || '';
+                    const beforeAvailable = Boolean(probed?.before_available || (screenKey && shotStatus?.shots?.[screenKey]?.before_available));
+                    const beforeUrl = probed?.before_url || (screenKey && shotStatus?.shots?.[screenKey]?.before_url) || '';
+                    const pageLane = page.attrs?.layer || (String(page.attrs?.route || '').startsWith('/admin') ? 'backend' : 'public');
+                    const liveController = mountLivePageStudio(preview, {
+                        workspaceId: session.workspace?.id || session.id,
+                        screenId: screenKey,
+                        route: page.attrs?.route || '',
+                        lane: pageLane,
+                        pageLabel: page.label || page.attrs?.route || 'Page',
+                        shotUrl,
+                        phoneShotUrl,
+                        beforeAvailable,
+                        beforeUrl,
+                        agentTurnCompleted: Boolean(session.liveAgentTurnCompleted),
+                        liveAvailable,
+                        state: liveStudioState,
+                        api,
+                        toast: host.toast,
+                        onDiffCleared: () => {
+                            session.liveAgentTurnCompleted = false;
+                            if (screenKey && session.probedStencils?.[screenKey]) {
+                                session.probedStencils[screenKey].before_available = false;
+                                session.probedStencils[screenKey].before_url = '';
+                            }
+                        },
+                        onRecapture: async (btn) => {
+                            if (!screenKey || !page.attrs?.route) return;
+                            btn.disabled = true;
+                            const orig = btn.textContent;
+                            btn.textContent = 'Refreshing...';
+                            try {
+                                await api(path(session, '/interface-shots'), {
+                                    method: 'POST',
+                                    body: { screen_id: screenKey, route: page.attrs.route, lane: pageLane, force: true },
+                                });
+                                delete (session.probedStencils ||= {})[screenKey];
+                                session.ifaceShotStatus = null;
+                                renderArtifacts(session);
+                            } catch (err) {
+                                host.toast?.(err?.message || 'Could not capture this page.', 'error');
+                            } finally {
+                                if (btn.isConnected) { btn.disabled = false; btn.textContent = orig; }
+                            }
+                        },
+                        onSendToAgent: ({ screen, elements, pins: studioPins }) => {
+                            const chatInput = root.querySelector('#plan-language-input');
+                            if (!chatInput) return;
+                            const lines = [`Page: "${screen.label}" (${screen.route || 'unrouted'})`];
+                            if (elements.length) {
+                                const el = elements[0];
+                                lines.push(`Selected element: <${el.tag}> ${el.selector}${el.text ? ` "${el.text.slice(0, 80)}"` : ''}`);
+                                if (el.source_hint?.file) lines.push(`Source: ${el.source_hint.file}:${el.source_hint.line}`);
+                            }
+                            if (studioPins.length) {
+                                lines.push('Visual pins:');
+                                studioPins.forEach((p, idx) => {
+                                    lines.push(`${idx + 1}. [${p.intent}] ${p.note || '(no note)'}${p.selector ? ` (${p.selector})` : ''}`);
+                                });
+                            }
+                            lines.push('\nChange requested: ');
+                            const text = lines.join('\n');
+                            chatInput.value = text;
+                            chatInput.focus();
+                            chatInput.setSelectionRange(text.length, text.length);
+                            chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+                            host.toast?.('Live studio selection loaded into Plan chat.', 'info');
+                        },
+                    });
+                    const pageToolbar = panel.querySelector('.plan-preview-toolbar');
+                    const vpButtons = pageToolbar?.querySelectorAll('.plan-design-viewport [data-width]') || [];
+                    const syncVpButtons = () => vpButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.width === liveStudioState.viewport)));
+                    vpButtons.forEach((b) => {
+                        b.onclick = () => {
+                            liveController.setViewport(b.dataset.width);
+                            syncVpButtons();
+                        };
+                    });
+                    syncVpButtons();
+                    const inspectBtn = pageToolbar?.querySelector('[data-live-inspect]');
+                    const pinBtn = pageToolbar?.querySelector('[data-live-pin]');
+                    if (inspectBtn) {
+                        inspectBtn.onclick = () => {
+                            liveController.setInspect(!liveStudioState.inspect);
+                            inspectBtn.setAttribute('aria-pressed', String(liveStudioState.inspect));
+                        };
+                    }
+                    if (pinBtn) {
+                        pinBtn.onclick = () => {
+                            liveController.setPinMode(!liveStudioState.pinMode);
+                            pinBtn.setAttribute('aria-pressed', String(liveStudioState.pinMode));
+                        };
+                    }
+                    session.activeLiveController = liveController;
+                    const prevCleanup = session.previewCleanup;
+                    session.previewCleanup = () => {
+                        if (session.activeLiveController === liveController) session.activeLiveController = null;
+                        liveController.destroy();
+                        preview.classList.remove('is-live-studio');
+                        prevCleanup?.();
+                    };
+                    return;
+                }
+
+                if (page && layer === 'compare') {
                     if (ifaceTools) ifaceTools.remove();
                     const loadingStencil = Boolean(screenKey && (session.probedStencilLoading?.[screenKey] || !probed));
                     const useProbed = Boolean(!designDraft && probed?.has_stencil && probed?.stencil_source);
@@ -2785,15 +2963,15 @@ export function createPlanConversation(host, root) {
                     const themedScroll = preview.querySelector('.plan-compare-themed');
                     const fitCompareFrame = (scrollEl, frameEl, isPhone) => {
                         if (!scrollEl || !frameEl) return;
-                        const avail = Math.max(240, scrollEl.clientWidth - 16);
-                        const naturalW = isPhone ? 390 : 1080;
-                        const scale = Math.min(1, avail / naturalW);
+                        const avail = Math.max(260, scrollEl.clientWidth - 4);
+                        const naturalW = isPhone ? 390 : 1280;
+                        const scale = isPhone ? Math.min(1, avail / naturalW) : (avail / naturalW);
                         frameEl.style.width = `${naturalW}px`;
                         frameEl.style.transformOrigin = 'top left';
-                        frameEl.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : '';
-                        const h = Math.max(760, Math.round(scrollEl.clientHeight / Math.max(0.25, scale)));
+                        frameEl.style.transform = Math.abs(scale - 1) > 0.002 ? `scale(${scale.toFixed(4)})` : '';
+                        const h = Math.max(scrollEl.clientHeight || 680, Math.round((scrollEl.clientHeight || 680) / Math.max(0.25, scale)));
                         frameEl.style.height = `${h}px`;
-                        scrollEl.classList.toggle('plan-compare-scaled', scale < 0.999);
+                        scrollEl.classList.toggle('plan-compare-scaled', Math.abs(scale - 1) > 0.002);
                     };
                     let compareStencilFrame = null;
                     let compareThemedFrame = null;
@@ -4833,6 +5011,41 @@ export function createPlanConversation(host, root) {
             frames: sidecar.frames || [],
             layoutMode: (session.ifaceLayoutMode ||= {})[viewKey] || 'auto',
             onLayoutModeChange: (mode) => { (session.ifaceLayoutMode ||= {})[viewKey] = mode; },
+            altitude: (session.ifaceAltitude ||= {})[viewKey] || 'flows',
+            onAltitudeChange: (alt) => { (session.ifaceAltitude ||= {})[viewKey] = alt; },
+            onRestoreOrphan: item ? async (orphan) => {
+                const src = String(item.content || '');
+                const screen = byScreen.get(String(orphan.screenId));
+                if (!screen) return;
+                const lines = src.split('\n');
+                const idx = Math.max(0, (screen.line || 1) - 1);
+                if (lines[idx]) lines[idx] = lines[idx].replace(/ \(stale\)(?=")/i, '');
+                if (idx > 0 && /^\s*#\s*@stale\b/.test(lines[idx - 1])) lines.splice(idx - 1, 1);
+                await applyPageSource(session, item, lines.join('\n'));
+                host.toast?.(`Restored ${orphan.label.replace(/ \(stale\)$/i, '')}.`, 'success');
+            } : null,
+            onPruneOrphans: item ? async (entries) => {
+                const ids = new Set((entries || []).map((e) => String(e.screenId || '')).filter(Boolean));
+                if (!ids.size) return;
+                const src = String(item.content || '');
+                const lines = src.split('\n');
+                const sorted = screens.slice().sort((a, b) => (a.line || 0) - (b.line || 0));
+                const removeRanges = [];
+                for (let i = 0; i < sorted.length; i += 1) {
+                    if (!ids.has(String(sorted[i].id))) continue;
+                    let start = Math.max(0, (sorted[i].line || 1) - 1);
+                    if (start > 0 && /^\s*#\s*@(?:stale|generated)\b/.test(lines[start - 1])) start -= 1;
+                    let end = i + 1 < sorted.length ? Math.max(start + 1, (sorted[i + 1].line || lines.length) - 1) : lines.length;
+                    if (end > start + 1 && /^\s*#\s*@(?:stale|generated)\b/.test(lines[end - 1])) end -= 1;
+                    if (end === lines.length && lines[end - 1]?.trim().startsWith('# decisions-flow:')) end -= 1;
+                    removeRanges.push([start, end]);
+                }
+                for (let r = removeRanges.length - 1; r >= 0; r -= 1) {
+                    lines.splice(removeRanges[r][0], removeRanges[r][1] - removeRanges[r][0]);
+                }
+                await applyPageSource(session, item, lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n');
+                host.toast?.(`Pruned ${ids.size} stale screen${ids.size === 1 ? '' : 's'}.`, 'success');
+            } : null,
             showAllLinks: allLinks[viewKey],
             onAddAssets: () => root.querySelector('#plan-attachment')?.click(),
             onPin: (nodes) => {
@@ -5156,6 +5369,10 @@ export function createPlanConversation(host, root) {
             try { await reload(session); }
             catch (error) { session.error = `Response received, but artifacts could not refresh: ${error.message}`; }
             if (!current(session)) return;
+            if (session.activeLiveController) {
+                session.liveAgentTurnCompleted = true;
+                session.activeLiveController.notifyAgentTurnComplete?.();
+            }
             try { refresh(session); }
             catch (error) {
                 console.error(error);
@@ -5403,18 +5620,88 @@ export function createPlanConversation(host, root) {
         if (!ctx) return null;
         try { return ctx.alive() ? ctx : null; } catch { return null; }
     }
+    function buildVisualContextPayload(session) {
+        const vc = session.visualContext;
+        if (!vc) return null;
+        if (vc.kind === 'canvas') {
+            const screens = Array.isArray(vc.selected_screens) ? vc.selected_screens : [];
+            return screens.length ? { selected_screens: screens } : null;
+        }
+        if (vc.kind === 'studio') {
+            const elements = Array.isArray(vc.elements) ? vc.elements : [];
+            const studioPins = Array.isArray(vc.pins) ? vc.pins : [];
+            const sceneDiff = vc.scene_diff && vc.scene_diff.has_changes ? vc.scene_diff : null;
+            if (!elements.length && !studioPins.length && !sceneDiff) return null;
+            return {
+                screen: vc.screen || null,
+                elements,
+                pins: studioPins,
+                ...(sceneDiff ? { scene_diff: sceneDiff, agent_prompt: vc.agent_prompt || '' } : {}),
+            };
+        }
+        return null;
+    }
+    function formatVisualContextChip(vc) {
+        if (!vc) return null;
+        if (vc.kind === 'canvas') {
+            const screens = Array.isArray(vc.selected_screens) ? vc.selected_screens : [];
+            if (!screens.length) return null;
+            const title = screens.map((s) => `${s.label || s.id}${s.route ? ` (${s.route})` : ''}`).join(', ');
+            return {
+                kind: 'canvas',
+                text: `${screens.length} screen${screens.length === 1 ? '' : 's'} selected`,
+                title,
+            };
+        }
+        if (vc.kind === 'studio') {
+            const elements = Array.isArray(vc.elements) ? vc.elements : [];
+            const studioPins = Array.isArray(vc.pins) ? vc.pins : [];
+            const sceneDiff = vc.scene_diff && vc.scene_diff.has_changes ? vc.scene_diff : null;
+            if (!elements.length && !studioPins.length && !sceneDiff) return null;
+            const parts = [sceneDiff && !elements.length && !studioPins.length
+                ? `OpenPencil: ${vc.screen?.route || vc.screen?.label || 'Page'}`
+                : `Live: ${vc.screen?.route || vc.screen?.label || 'Page'}`];
+            if (sceneDiff) {
+                const n = Number(sceneDiff.total_changes || 0);
+                parts.push(`.pen diff (${n} edit${n === 1 ? '' : 's'})`);
+            }
+            if (elements.length) parts.push(`${elements.length} element${elements.length === 1 ? '' : 's'}`);
+            if (studioPins.length) parts.push(`${studioPins.length} pin${studioPins.length === 1 ? '' : 's'}`);
+            const hint = elements[0]?.source_hint?.file
+                ? `${String(elements[0].source_hint.file).split('/').pop()}:${elements[0].source_hint.line}`
+                : (studioPins.find((p) => p.source_hint?.file)?.source_hint
+                    ? (() => {
+                        const h = studioPins.find((p) => p.source_hint?.file).source_hint;
+                        return `${String(h.file).split('/').pop()}:${h.line}`;
+                    })()
+                    : '');
+            if (hint) parts.push(hint);
+            return {
+                kind: 'studio',
+                text: parts.join(' · '),
+                title: sceneDiff?.summary ? `${parts.join(' · ')} (${sceneDiff.summary})` : parts.join(' · '),
+            };
+        }
+        return null;
+    }
     function paintStudioContext(session) {
         if (!current(session)) return;
         const slot = root.querySelector('#plan-studio-context');
         if (!slot) return;
         const ctx = liveStudioContext(session);
         const outline = buildBoardSitemapSummary(session);
-        if (!ctx && !outline) { slot.replaceChildren(); return; }
+        const visualChip = formatVisualContextChip(session.visualContext);
+        if (!ctx && !outline && !visualChip) { slot.replaceChildren(); return; }
         const outlineChip = outline ? `<span class="context-chip" data-board-sitemap="${esc(outline.kind)}"><span title="The assistant can see this board's outline">${esc(outline.chip)}</span></span>` : '';
+        const visualChipHtml = visualChip
+            ? `<span class="context-chip plan-visual-context-chip" data-visual-context="${esc(visualChip.kind)}"><span title="${esc(visualChip.title)}">${esc(visualChip.text)}</span><button type="button" data-clear-visual-context aria-label="Clear visual selection context" title="Clear visual selection">×</button></span>`
+            : '';
         const label = ctx ? `${STUDIO_LABELS[ctx.surface]} · ${ctx.title}` : '';
-        slot.innerHTML = outlineChip + (ctx ? `<span class="context-chip" data-studio-context="${esc(ctx.surface)}"><span title="${esc(label)}">${esc(label)}</span><button type="button" data-clear-studio-context aria-label="Clear ${esc(STUDIO_LABELS[ctx.surface])} context" title="Clear selection context">×</button></span>` : '');
+        slot.innerHTML = outlineChip + visualChipHtml + (ctx ? `<span class="context-chip" data-studio-context="${esc(ctx.surface)}"><span title="${esc(label)}">${esc(label)}</span><button type="button" data-clear-studio-context aria-label="Clear ${esc(STUDIO_LABELS[ctx.surface])} context" title="Clear selection context">×</button></span>` : '');
         const clear = slot.querySelector('[data-clear-studio-context]');
         if (clear) clear.onclick = () => { session.studioContext = null; paintStudioContext(session); };
+        const clearVisual = slot.querySelector('[data-clear-visual-context]');
+        if (clearVisual) clearVisual.onclick = () => { session.visualContext = null; paintStudioContext(session); };
     }
     const canvasNodeFields = (boardId, node) => ({ board_id: boardId, item_id: node.id, title: node.title || `${NODE_KINDS[node.kind].label} ${node.id.slice(1)}`, kind: node.kind, notes: studioClip(node.text) });
     const timelineClipFields = (clip, index) => ({ board_id: clip.board, item_id: clip.node?.key ?? null, title: clip.caption || `Shot ${index + 1}`, notes: studioClip(clip.note), start_s: Math.round(clip.start * 100) / 100, end_s: Math.round(clip.end * 100) / 100 });
@@ -5585,7 +5872,8 @@ export function createPlanConversation(host, root) {
         const outlinePrefix = buildBoardSitemapSummary(session, { fresh: true })?.text || '';
         const submittedDraft = session.draft;
         const submittedText = submittedDraft.trim();
-        const body = { message: `${skillPrefix}${outlinePrefix}${cutroomPrefix}${studioPrefix}${submittedText}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
+        const visualContext = buildVisualContextPayload(session);
+        const body = { message: `${skillPrefix}${outlinePrefix}${cutroomPrefix}${studioPrefix}${submittedText}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts), ...(visualContext ? { visual_context: visualContext } : {}) };
         const payload = JSON.stringify(body);
         const previous = session.messageRequest;
         // Clear the composer immediately on submit and show an optimistic user bubble;

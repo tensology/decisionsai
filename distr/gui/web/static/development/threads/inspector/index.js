@@ -1,7 +1,13 @@
 // Owns threads inspector rendering, interactions, and private view state.
+import { detectLanguage, enrichHunkLines, renderLineHtml } from '../diff-engine.js?v=20261222-wave1';
 export function createThreadsInspector({ context, actions, el, token }) {
     let learningLedgerRequest = null;
     let learningLedgerMemory = null;
+    let relayScorecardCache = null;
+    let relayScorecardKey = '';
+    let relayScorecardRequest = null;
+    let relayScorecardRefreshing = false;
+    let relayScorecardOpen = false;
     function planItemHtml(step, index, currentStepId) {
         const status = String(step.status || 'pending').toLowerCase();
         const active = Number(step.id) === Number(currentStepId) || status === 'running';
@@ -181,6 +187,80 @@ export function createThreadsInspector({ context, actions, el, token }) {
         </div></details>`;
     }
 
+    function relayAndSwarmHtml(chat) {
+        if (!chat?.id) return '';
+        const cacheKey = `${Number(chat.id)}:${String(chat.project_id || '')}`;
+        const data = relayScorecardKey === cacheKey ? relayScorecardCache : null;
+        if (!data) {
+            return `<details class="inspect-disclosure relay-scorecard"><summary><span>Relay &amp; swarm</span><b>Loading...</b></summary><div class="disclosure-body"><div class="empty-inspector">Loading Relay Engine metrics...</div></div></details>`;
+        }
+        const swarm = data.swarm || {};
+        const card = data.scorecard || {};
+        const subs = Array.isArray(swarm.subagents) ? swarm.subagents : [];
+        const activeWorkers = subs.filter((s) => ['running', 'queued', 'starting'].includes(String(s.status || '').toLowerCase())).length;
+        const leaseCount = swarm.active_leases ? Object.keys(swarm.active_leases).length : 0;
+        const totalTickets = Number(card.total_tickets || 0);
+        const verifiedTickets = Number(card.verified_tickets || 0);
+        const firstPass = Number(card.verified_first_pass_rate || 0);
+        const savingsPct = Number(card.estimated_savings_pct || 0);
+        const savedUsd = Number(card.estimated_savings_usd || 0);
+        const skipRate = Number(card.polish_skip_rate || 0);
+        const calState = String(card.calibration?.calibration_state || swarm.calibration?.calibration_state || 'baseline');
+        const trustScore = card.calibration?.trust_profile?.score ?? swarm.calibration?.trust_profile?.score;
+        const trustMode = String(swarm.trust_kernel_mode || 'shadow');
+        const summaryBadge = activeWorkers > 0
+            ? `${activeWorkers} active · ${leaseCount} leases`
+            : totalTickets > 0
+              ? `${savingsPct.toFixed(0)}% saved · ${verifiedTickets} verified`
+              : `${calState} · ${trustMode}`;
+        const openAttr = (relayScorecardOpen || activeWorkers > 0) ? ' open' : '';
+        return `<details class="inspect-disclosure relay-scorecard"${openAttr}><summary><span>Relay &amp; swarm</span><b>${actions.escapeHtml(summaryBadge)}</b></summary><div class="disclosure-body">
+            ${totalTickets > 0 ? `<div class="metric-grid">
+                <div><small>Verified</small><strong>${verifiedTickets} (${firstPass.toFixed(0)}% 1st)</strong></div>
+                <div><small>Est. savings</small><strong>${savingsPct.toFixed(0)}% ($${savedUsd.toFixed(3)})</strong></div>
+                <div><small>Polish skipped</small><strong>${skipRate.toFixed(0)}%</strong></div>
+                <div><small>Swarm workers</small><strong>${activeWorkers} active · ${leaseCount} leases</strong></div>
+            </div>` : `<div class="metric-grid">
+                <div><small>Swarm workers</small><strong>${activeWorkers} active</strong></div>
+                <div><small>File leases</small><strong>${leaseCount} locked</strong></div>
+            </div><p class="compact-note">No Relay Engine runs recorded for this project yet.</p>`}
+            <div class="surface-row">Laya calibration<span>${actions.escapeHtml(calState)}${trustScore != null ? ` · score ${Number(trustScore)}` : ''}</span></div>
+            <div class="surface-row">Trust kernel<span>${actions.escapeHtml(trustMode)}</span></div>
+            <button type="button" class="wide-button" data-refresh-relay-scorecard${relayScorecardRefreshing ? ' disabled' : ''}>${relayScorecardRefreshing ? 'Refreshing...' : 'Refresh relay metrics'}</button>
+        </div></details>`;
+    }
+
+    async function fetchRelayAndSwarm(chat, { force = false } = {}) {
+        if (!chat?.id) return;
+        const cacheKey = `${Number(chat.id)}:${String(chat.project_id || '')}`;
+        if (!force && relayScorecardKey === cacheKey && (relayScorecardCache || relayScorecardRequest)) return;
+        relayScorecardKey = cacheKey;
+        if (force) {
+            relayScorecardRefreshing = true;
+            renderInspector();
+        }
+        const chatId = Number(chat.id);
+        const projectId = chat.project_id ? String(chat.project_id) : '';
+        relayScorecardRequest = Promise.all([
+            actions.api(`/development/chats/${chatId}/swarm`).catch(() => ({})),
+            projectId
+                ? actions.api(`/development/projects/${encodeURIComponent(projectId)}/relay-scorecard`).catch(() => ({}))
+                : Promise.resolve({})
+        ])
+            .then(([swarm, relay]) => {
+                if (relayScorecardKey !== cacheKey) return;
+                relayScorecardCache = {
+                    swarm: swarm || {},
+                    scorecard: relay?.scorecard || {}
+                };
+            })
+            .finally(() => {
+                relayScorecardRequest = null;
+                relayScorecardRefreshing = false;
+                renderInspector();
+            });
+    }
+
     function inspectorRunHtml() {
         const run = context.currentRun;
         const chat = context.currentChat;
@@ -206,6 +286,7 @@ export function createThreadsInspector({ context, actions, el, token }) {
         const rows = inspectorConversationActivity(chat);
         return `
             ${inspectorWorkflowHtml()}
+            ${relayAndSwarmHtml(chat)}
             ${learningLedgerHtml()}
             ${automationSectionHtml(chat)}
             ${waiting ? `<section class="inspect-section"><div class="waiting-card"><strong>${checkpointTitle}</strong>${!decisionNotice ? `<p>${actions.escapeHtml(interaction?.review_notice || run?.worker_question || run?.waiting_prompt || 'Review the pending development checkpoint.')}</p>` : ''}${decisionNotice ? `<p role="status">${decisionNotice}</p>` : ''}${!decisionNotice && telegramNotice ? `<p role="status">${telegramNotice}</p>` : ''}<div class="waiting-actions">${interaction ? checkpointButtons.map((action) => `<button data-interaction-token="${actions.escapeHtml(interaction.token)}" data-interaction-action="${actions.escapeHtml(action)}">${actions.escapeHtml(actions.actionLabel(action, interaction.kind))}</button>`).join('') : run?.waiting_kind === 'restart_recovery' ? '' : '<button data-continue-run="1">Continue</button><button data-focus-steer="1">Add guidance</button>'}</div>${interactionActions.includes('feedback') ? `<form class="checkpoint-feedback" data-checkpoint-feedback="${actions.escapeHtml(interaction.token)}"><label>Revision guidance<textarea required placeholder="Describe what the workflow should change before continuing"></textarea></label><button type="submit">Submit revision</button></form>` : ''}</div></section>` : ''}
@@ -358,7 +439,7 @@ export function createThreadsInspector({ context, actions, el, token }) {
                 .slice(0, 60)
                 .map(
                     (path) =>
-                        `<div class="change-card"><strong>${actions.escapeHtml(path)}</strong><span>${after.length ? 'Current change' : 'Present before turn'}</span></div>`
+                        `<button type="button" class="change-card change-card-btn" data-open-diff-drawer="${actions.escapeHtml(path)}"><strong>${actions.escapeHtml(path)}</strong><span>${after.length ? 'Open diff' : 'Present before turn'}</span></button>`
                 )
                 .join('') || '<div class="empty-inspector">No changed files reported.</div>'
         }</section>`;
@@ -366,21 +447,25 @@ export function createThreadsInspector({ context, actions, el, token }) {
 
     function inspectorFileDiffHtml(file) {
         const hunks = Array.isArray(file.hunks) ? file.hunks : [];
+        const lang = detectLanguage(file.path || '', file.language || '');
         const rows = hunks
-            .map(
-                (hunk) =>
-                    `<section class="diff-hunk"><div class="diff-hunk-header">${actions.escapeHtml(hunk.header || '')}</div>${(hunk.lines || [])
-                        .map((line) => {
-                            const marker = line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '-' : line.kind === 'context' ? ' ' : '\\';
-                            return `<div class="diff-line ${actions.escapeHtml(line.kind || 'context')}"><span class="diff-line-number">${line.old_line ?? ''}</span><span class="diff-line-number">${line.new_line ?? ''}</span><span class="diff-marker" aria-hidden="true">${marker}</span><code>${actions.escapeHtml(line.content || '')}</code></div>`;
-                        })
-                        .join('')}</section>`
-            )
+            .map((hunk) => {
+                const enriched = enrichHunkLines(Array.isArray(hunk.lines) ? hunk.lines : []);
+                return `<section class="diff-hunk"><div class="diff-hunk-header">${actions.escapeHtml(hunk.header || '')}</div>${enriched
+                    .map((line) => {
+                        const kind = line.kind === 'add' ? 'addition' : line.kind === 'del' ? 'deletion' : line.kind === 'meta' ? 'meta' : 'context';
+                        const marker = kind === 'addition' ? '+' : kind === 'deletion' ? '-' : kind === 'context' ? ' ' : '\\';
+                        const markClass = kind === 'addition' ? 'diff-word-add' : kind === 'deletion' ? 'diff-word-del' : '';
+                        const codeHtml = renderLineHtml(line.content || '', lang, line.wordParts, markClass, actions.escapeHtml);
+                        return `<div class="diff-line ${kind}"><span class="diff-line-number">${line.old_line ?? ''}</span><span class="diff-line-number">${line.new_line ?? ''}</span><span class="diff-marker" aria-hidden="true">${marker}</span><code>${codeHtml || ' '}</code></div>`;
+                    })
+                    .join('')}</section>`;
+            })
             .join('');
         const empty = file.binary
             ? '<div class="empty-inspector">Binary file changed. A line diff is not available.</div>'
             : '<div class="empty-inspector">No textual line diff is available for this file.</div>';
-        return `<section class="change-file-review" aria-label="Review ${actions.escapeHtml(file.path || 'changed file')}"><header class="change-file-review-header"><button type="button" data-review-back aria-label="Back to changed files" title="Back to changed files">‹</button><div><strong title="${actions.escapeHtml(file.path || '')}">${actions.escapeHtml(file.path || 'Changed file')}</strong><span><b>+${Number(file.additions || 0)}</b> <i>-${Number(file.deletions || 0)}</i></span></div><button type="button" data-copy-file-diff aria-label="Copy file diff" title="Copy file diff">Copy</button></header><div class="diff-viewport">${rows || empty}</div></section>`;
+        return `<section class="change-file-review code-diff-surface" aria-label="Review ${actions.escapeHtml(file.path || 'changed file')}"><header class="change-file-review-header"><button type="button" data-review-back aria-label="Back to changed files" title="Back to changed files">‹</button><div><strong title="${actions.escapeHtml(file.path || '')}">${actions.escapeHtml(file.path || 'Changed file')}</strong><span><b>+${Number(file.additions || 0)}</b> <i>-${Number(file.deletions || 0)}</i></span></div><div class="change-file-review-actions"><button type="button" data-open-diff-drawer="${actions.escapeHtml(file.path || '')}" title="Open in Diff Studio">Studio</button><button type="button" data-copy-file-diff aria-label="Copy file diff" title="Copy file diff">Copy</button></div></header><div class="diff-viewport">${rows || empty}</div></section>`;
     }
 
     async function loadInspectorChanges(force) {
@@ -429,6 +514,9 @@ export function createThreadsInspector({ context, actions, el, token }) {
                 .catch(() => null)
                 .finally(() => { learningLedgerRequest = null; });
         }
+        if (context.currentChat?.id) {
+            fetchRelayAndSwarm(context.currentChat);
+        }
         const changes = context.currentRun
             ? context.currentRun.changes?.files ||
               context.currentRun.git_status_after ||
@@ -466,6 +554,13 @@ export function createThreadsInspector({ context, actions, el, token }) {
                       : inspectorRunHtml();
         content.innerHTML = html;
         content.querySelector('[data-open-model]')?.addEventListener('click', actions.openModelDialog);
+        content.querySelector('.relay-scorecard')?.addEventListener('toggle', (event) => {
+            relayScorecardOpen = Boolean(event.currentTarget?.open);
+        });
+        content.querySelector('[data-refresh-relay-scorecard]')?.addEventListener('click', () => {
+            relayScorecardOpen = true;
+            if (context.currentChat?.id) fetchRelayAndSwarm(context.currentChat, { force: true });
+        });
         content.querySelector('[data-open-thread-workflow]')?.addEventListener('click', async (event) => {
             actions.setWorkspaceMode('workflows', { focus: false });
             await actions.selectWorkflow(Number(event.currentTarget.dataset.openThreadWorkflow));
@@ -545,6 +640,11 @@ export function createThreadsInspector({ context, actions, el, token }) {
             const file = (context.changeReview?.review_files || []).find((item) => item.path === context.selectedChangePath);
             actions.copyText(file?.diff || '', 'File changes copied.');
         });
+        content.querySelectorAll('[data-open-diff-drawer]').forEach((button) =>
+            button.addEventListener('click', () => {
+                actions.openDiffDrawer?.(button.dataset.openDiffDrawer || '', button);
+            })
+        );
         content.querySelector('[data-inspector-undo]')?.addEventListener('click', actions.undoTurnChanges);
     }
 

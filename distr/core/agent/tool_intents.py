@@ -359,6 +359,16 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "image_generator",
+        (
+            r"\b(?:generate|create|make|draw|render|paint|sketch|produce|design)\s+(?:me\s+)?(?:a|an|the|some|new|another)?\s*(?:[a-z0-9_-]+\s+){0,3}(?:image|picture|photo|photograph|illustration|artwork|icon|logo|poster|banner|mockup|concept|visual|render)\b",
+            r"\b(?:regenerate|re-generate|rerender|re-render|redesign|re-design|reimagine|re-imagine|restyle|re-style)\s+(?:this|that|it|the\s+(?:image|photo|picture|space|room|gym|yard|wall|patio|area|design|render))\b",
+            r"\b(?:regenerate|re-generate|rerender|re-render|redesign|re-design)\b.{0,80}\b(?:image|photo|picture|looks?\s+like|design|render|background|above)\b",
+            r"\b(?:edit|modify|transform|update|change|turn|tweak|adjust)\s+(?:this|that)\s+(?:image|photo|picture|render)\b",
+            r"\bimage[\s-]to[\s-]image\b",
+        ),
+    ),
+    (
         "screenshot_analyzer",
         (
             r"\b(take|capture|grab|get)\s+(?:a\s+)?(?:screenshot|screen\s*shot|picture)\b",

@@ -694,6 +694,17 @@ function activityStepLabel(title, event) {
     if (toolName === 'read_aloud') {
         return String((event && event.title) || title || 'Read aloud').trim();
     }
+    if (toolName === 'execute_code') {
+        const metaDesc = String(
+            (event && event.metadata && event.metadata.arguments && event.metadata.arguments.description) || ''
+        ).replace(/\s+/g, ' ').trim();
+        const rawTitle = String((event && event.title) || title || '').replace(/\s+/g, ' ').trim();
+        const chosen = (rawTitle && !/^ran helper code$/i.test(rawTitle)) ? rawTitle : metaDesc;
+        if (chosen) {
+            return chosen.length > 64 ? `${chosen.slice(0, 63).trimEnd()}…` : chosen;
+        }
+        return 'Ran helper code';
+    }
     if (toolName === 'context_note') {
         return 'Dictation';
     }

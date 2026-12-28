@@ -52,7 +52,7 @@ def _brief_failure(result_text: str) -> str:
     if "llm judgment not available" in low:
         return "LLM validation is unavailable."
     if "usage limit" in low or "hit your usage" in low:
-        return "Cursor usage limit reached — switch backend or wait for reset."
+        return "Cursor usage limit reached - switch backend or wait for reset."
     if "timed out" in low or "time limit" in low:
         return "The worker reached its time limit before it could finish this step."
     if "bypassed" in low:
@@ -120,7 +120,7 @@ def _operator_reply_footer(
     where = []
     url = workflow_thread_url(chat_id)
     if url:
-        where.append(f"Decisions thread #{int(chat_id)} ({url})")
+        where.append(f"Decisions ({url})")
     try:
         if run_id is not None and int(run_id) > 0:
             where.append(f"run #{int(run_id)}")
@@ -201,7 +201,7 @@ def _build_operator_waiting_status(
     if kind == "deploy_assist":
         return (
             f"{subject} is waiting for deploy assist. "
-            "Confirm Production or Development (decision only — nothing will be deployed)."
+            "Confirm Production or Development (decision only - nothing will be deployed)."
         )
     if kind == "worker_needs_input":
         return f"{subject} needs a short clarification before it can continue with {phase}."
@@ -834,6 +834,14 @@ def notify_ticket_workflow_progress(
 
                 speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
         elif decision.channel == "telegram":
+            from distr.core.comms import sanitize_owner_text
+
+            telegram_lines = [
+                clean
+                for line in str(outbound or "").splitlines()
+                if (clean := sanitize_owner_text(line, max_chars=600))
+            ]
+            telegram_outbound = "\n".join(telegram_lines) or sanitize_owner_text(outbound, max_chars=600) or outbound
             manager = _telegram_manager_from_app()
             if reply_markup and manager:
                 # Actionable workflow checkpoints must preserve the exact
@@ -842,7 +850,7 @@ def notify_ticket_workflow_progress(
                 # is intentionally bypassed here because it may reformat or
                 # split a message before the relay sees its controls.
                 manager.send_to_telegram(
-                    text=outbound,
+                    text=telegram_outbound,
                     reply_markup=reply_markup,
                     interaction_token=interaction.get("token") if interaction else None,
                 )
@@ -855,7 +863,7 @@ def notify_ticket_workflow_progress(
                         (
                             "send_to_telegram",
                             {
-                                "text": outbound,
+                                "text": telegram_outbound,
                                 "is_done": False,
                                 "explicit_notification_intent": True,
                                 "engagement_kind": "workflow_progress",
@@ -879,7 +887,7 @@ def notify_ticket_workflow_progress(
                 else:
                     from distr.core.signals import speak_text_directly_event_queue
 
-                    speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
+                    speak_text_directly_event_queue(telegram_outbound, source="background:ticket_workflow_engagement")
         else:
             from distr.core.signals import speak_text_directly_event_queue
 

@@ -67,6 +67,8 @@ class OnnxLocalSTTService(BaseSTTService):
         self._warmup_complete = False
         self._early_enabled = bool(early_transcribe)
         self._early_transcriber = None
+        self._streaming_ptt = None
+        self._streaming_ptt_capture = None
         self._init_early_transcriber()
         logger.info(
             "OnnxLocalSTTService initialized (spec=%s, hands_free=%s, early=%s)",
@@ -78,6 +80,7 @@ class OnnxLocalSTTService(BaseSTTService):
     def _init_early_transcriber(self) -> None:
         if not self._early_enabled:
             self._early_transcriber = None
+            self._streaming_ptt = None
             return
         try:
             from distr.core.audio.early_transcriber import EarlyTranscriber
@@ -88,6 +91,28 @@ class OnnxLocalSTTService(BaseSTTService):
             )
         except ImportError:
             self._early_transcriber = None
+        try:
+            from distr.core.audio.streaming_ptt_transcriber import StreamingPttTranscriber
+
+            self._streaming_ptt = StreamingPttTranscriber(
+                transcribe_fn=self._transcribe_pcm_streaming,
+                rate=RATE,
+            )
+        except ImportError:
+            self._streaming_ptt = None
+
+    async def _transcribe_pcm_streaming(
+        self,
+        pcm: bytes,
+        rate: int = RATE,
+        _initial_prompt: str = "",
+    ) -> str:
+        if not pcm or self._stt_cancelled:
+            return ""
+        audio_np = np.frombuffer(pcm[: (len(pcm) // 2) * 2], dtype=np.int16).astype(np.float32) / 32768.0
+        trimmed = WhisperSTTService._trim_silence_for_stt(audio_np, sample_rate=rate)
+        trimmed_pcm = (np.clip(trimmed, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+        return await self._transcribe_pcm_async(trimmed_pcm, rate)
 
     async def _transcribe_pcm_async(self, pcm: bytes, rate: int = RATE) -> str:
         async with self._transcribe_lock:
@@ -123,9 +148,20 @@ class OnnxLocalSTTService(BaseSTTService):
             daemon=True,
         ).start()
 
+    def discard_voice_capture(self):
+        if self._early_transcriber is not None:
+            self._early_transcriber.cancel()
+        if self._streaming_ptt is not None:
+            self._streaming_ptt.cancel()
+        self._streaming_ptt_capture = None
+        super().discard_voice_capture()
+
     def cleanup(self) -> None:
         if self._early_transcriber is not None:
             self._early_transcriber.cancel()
+        if self._streaming_ptt is not None:
+            self._streaming_ptt.cancel()
+        self._streaming_ptt_capture = None
 
     async def _emit_text_if_valid(self, text: str):
         cleaned = (text or "").strip()
@@ -181,6 +217,7 @@ class OnnxLocalSTTService(BaseSTTService):
             return
 
         self._prewarm_tts_on_ptt_release()
+        total_bytes = sum(len(chunk) for chunk in self._ptt_buffer_accumulator)
         audio_bytes, _duration_ms = self._collect_and_pad_ptt_audio(min_duration_ms=0)
         if not audio_bytes:
             return
@@ -190,25 +227,59 @@ class OnnxLocalSTTService(BaseSTTService):
         except Exception as exc:
             logger.error("STT: Error sending UserStoppedSpeakingFrame: %s", exc)
 
-        # Check pre-release early transcript first (zero extra wait if quiet tail)
-        early_text: str | None = None
-        if self._early_transcriber is not None:
-            early_text = await self._early_transcriber.take()
+        # Prefer incremental streaming PTT transcriber when active and byte-complete
+        use_streaming = (
+            self._streaming_ptt is not None
+            and self._streaming_ptt_capture is self._ptt_capture
+            and self._streaming_ptt.buffered_bytes == total_bytes
+            and total_bytes > 0
+        )
+        if self._streaming_ptt is not None and not use_streaming and self._streaming_ptt_capture is self._ptt_capture:
+            logger.warning(
+                "STT: ONNX Streaming PTT byte mismatch (streamed=%d, captured=%d); falling back to full run_stt()",
+                self._streaming_ptt.buffered_bytes,
+                total_bytes,
+            )
+            self._streaming_ptt.cancel()
+        self._streaming_ptt_capture = None
 
         emitted = 0
         try:
-            if early_text is not None:
-                async for result_frame in self._emit_text_if_valid(early_text):
+            if use_streaming:
+                self._stt_cancelled = False
+                streamed_text = await self._streaming_ptt.finalize()
+                st = self._streaming_ptt.stats
+                logger.info(
+                    "STT: ONNX Streaming PTT finalized in %.0fms "
+                    "(clauses=%d, forced=%d, early_used=%d, silent_tail_skipped=%d, tail=%d)",
+                    st.finalize_wait_ms,
+                    st.clauses_committed,
+                    st.forced_splits,
+                    st.early_tail_used,
+                    st.silent_tail_skipped,
+                    st.tail_transcribed,
+                )
+                async for result_frame in self._emit_text_if_valid(streamed_text):
                     if self._stt_cancelled:
                         break
                     emitted += 1
                     await self.push_frame(result_frame, direction)
             else:
-                async for result_frame in self.run_stt(audio_bytes):
-                    if self._stt_cancelled:
-                        break
-                    emitted += 1
-                    await self.push_frame(result_frame, direction)
+                early_text: str | None = None
+                if self._early_transcriber is not None:
+                    early_text = await self._early_transcriber.take()
+                if early_text is not None:
+                    async for result_frame in self._emit_text_if_valid(early_text):
+                        if self._stt_cancelled:
+                            break
+                        emitted += 1
+                        await self.push_frame(result_frame, direction)
+                else:
+                    async for result_frame in self.run_stt(audio_bytes):
+                        if self._stt_cancelled:
+                            break
+                        emitted += 1
+                        await self.push_frame(result_frame, direction)
 
             if emitted == 0 and not self._is_hands_free:
                 await self.push_frame(
@@ -273,7 +344,12 @@ class OnnxLocalSTTService(BaseSTTService):
             self._record_echo_frame_metrics()
             if self._ptt_active:
                 self._ptt_buffer_accumulator.append(frame.audio)
-                if self._early_transcriber is not None:
+                if self._streaming_ptt is not None:
+                    if self._streaming_ptt_capture is not self._ptt_capture:
+                        self._streaming_ptt.reset()
+                        self._streaming_ptt_capture = self._ptt_capture
+                    self._streaming_ptt.feed(frame.audio)
+                elif self._early_transcriber is not None:
                     self._early_transcriber.feed(
                         frame.audio, lambda: b"".join(self._ptt_buffer_accumulator)
                     )
@@ -293,8 +369,12 @@ class OnnxLocalSTTService(BaseSTTService):
 
         await super().process_frame(frame, direction)
         if isinstance(frame, (StartFrame, EndFrame, CancelFrame, InterruptionFrame)):
-            if isinstance(frame, (CancelFrame, InterruptionFrame)) and self._early_transcriber is not None:
-                self._early_transcriber.cancel()
+            if isinstance(frame, CancelFrame) or (isinstance(frame, InterruptionFrame) and not self._ptt_active):
+                if self._early_transcriber is not None:
+                    self._early_transcriber.cancel()
+                if self._streaming_ptt is not None:
+                    self._streaming_ptt.cancel()
+                    self._streaming_ptt_capture = None
             await self.push_frame(frame, direction)
         elif isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)

@@ -304,13 +304,15 @@ def decide_intake_surface(
 
 
 def format_announce_speech(decision: IntakeSurfaceDecision, *, preview: str = "") -> str:
-    who = (decision.contact_name or "a contact").strip() or "a contact"
-    board = (decision.board_name or "a board").strip() or "a board"
-    snippet = " ".join(str(preview or "").split())
+    from distr.core.comms import bound_complete_sentences, sanitize_owner_text
+
+    who = sanitize_owner_text(decision.contact_name or "", max_chars=60).rstrip(".!?: ") or "a contact"
+    board = sanitize_owner_text(decision.board_name or "", max_chars=60).rstrip(".!?: ")
+    snippet = bound_complete_sentences(sanitize_owner_text(preview, max_chars=120), max_chars=120)
+    where = f" on {board}" if board else ""
     if snippet:
-        snippet = snippet[:80] + ("…" if len(snippet) > 80 else "")
-        return f"WhatsApp message from {who} on {board}: {snippet}"
-    return f"A WhatsApp message came in from {who} on {board}."
+        return f"WhatsApp message from {who}{where}: {snippet}"
+    return f"A WhatsApp message came in from {who}{where}."
 
 
 def format_telegram_notice(
@@ -319,17 +321,18 @@ def format_telegram_notice(
     preview: str = "",
     sender_phone: str = "",
 ) -> str:
-    who = (decision.contact_name or sender_phone or "WhatsApp contact").strip()
-    board = (decision.board_name or f"board #{decision.board_id}").strip()
-    snippet = " ".join(str(preview or "").split())
-    lines = [
-        "**WhatsApp (board-linked)**",
-        f"From: {who}",
-        f"Board: {board}",
-    ]
+    from distr.core.comms import sanitize_owner_text
+
+    who = sanitize_owner_text(
+        decision.contact_name or sender_phone or "", max_chars=80
+    ).rstrip(".!?: ") or "WhatsApp contact"
+    board = sanitize_owner_text(decision.board_name or "", max_chars=80).rstrip(".!?: ")
+    snippet = sanitize_owner_text(preview, max_chars=420)
+    header = f"**WhatsApp from {who}**" + (f" ({board})" if board else "")
+    lines = [header]
     if snippet:
         lines.append("")
-        lines.append(snippet[:500] + ("…" if len(snippet) > 500 else ""))
+        lines.append(snippet)
     return "\n".join(lines)
 
 

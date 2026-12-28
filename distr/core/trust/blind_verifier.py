@@ -15,7 +15,8 @@ from typing import Any, Callable
 from distr.core.work_intake.acceptance_compiler import AcceptanceContract
 
 _SECRET_LEAK_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA|EC|OPENSSH) PRIVATE KEY-----|"
+    r"(?:sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN "
+    r"(?:(?:RSA|EC|OPENSSH|DSA|ENCRYPTED) )?PRIVATE KEY-----|"
     r"ghp_[A-Za-z0-9]{30,})",
 )
 _DEBUG_LEFTOVER_RE = re.compile(r"^\+.*\b(?:pdb\.set_trace|breakpoint\(\)|console\.log\(['\"]DEBUG)", re.M)
@@ -88,3 +89,38 @@ def verify_patch_blindly(
         "contract_hash": contract.contract_hash,
         "evidence_hash": evidence_hash,
     }
+
+
+def independent_review(reviewer, category, packet, *, view=None):
+    """A coordinator-supplied reviewer sees a copy of evidence, never builder notes."""
+    from copy import deepcopy
+    from distr.core.state_store import cas
+
+    label = category if view is None else f"{category}: {view}"
+    row = dict(assertion=label, status="unavailable")
+    if not callable(reviewer):
+        return dict(row, finding="missing independent reviewer")
+    try:
+        result = reviewer(deepcopy(packet), category=category, view=view)
+        identity = result["reviewer"].strip()
+        finding = result["finding"].strip()
+        if not identity or identity in packet["excluded_reviewers"] or not finding or result.get("tree") != packet["tree"]:
+            return dict(row, finding="missing or stale review evidence")
+        row.update(reviewer=identity, finding=finding)
+        if view is not None:
+            from io import BytesIO
+            from PIL import Image
+
+            screenshot = result.get("screenshot")
+            if not isinstance(screenshot, bytes) or not screenshot.startswith(b"\x89PNG\r\n\x1a\n"):
+                return dict(row, finding="missing screenshot")
+            with Image.open(BytesIO(screenshot)) as png:
+                if view.rsplit(" ", 1)[-1] != f"{png.width}x{png.height}":
+                    return dict(row, finding="screenshot viewport mismatch")
+                png.verify()
+            row["screenshot"] = cas.put_bytes(screenshot)
+        if result.get("status") in ("passed", "failed", "skipped"):
+            row["status"] = result["status"]
+        return row
+    except Exception as exc:
+        return dict(row, finding=f"review unavailable ({type(exc).__name__})")

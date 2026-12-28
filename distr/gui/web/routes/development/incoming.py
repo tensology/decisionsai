@@ -1179,3 +1179,71 @@ def register_routes(router, templates):
             logger.error("Investigate proactive suggestion failed: %s", e, exc_info=True)
             return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
+    @router.post("/development/incoming/value-suggestions/{suggestion_id}/send-to-agent", summary="Send a proactive suggestion to the active conversational agent")
+    @router.post("/workflows/studio/incoming/value-suggestions/{suggestion_id}/send-to-agent", include_in_schema=False)
+    async def development_incoming_value_suggestion_send_to_agent(suggestion_id: int):
+        try:
+            from distr.core.chat_agents import primary_agent
+            from distr.core.db import get_session
+            from distr.core.initiative import suggestion_store
+            from distr.core.settings import load_settings_from_db
+            from distr.core.signals import signal_manager
+
+            def _send():
+                row = suggestion_store.get_by_id(suggestion_id)
+                if not row:
+                    return None
+                kind = str(row.get("kind") or "suggestion").replace("_", " ").replace("-", " ").strip()
+                body = str(row.get("text") or "").strip()
+                prompt = f"Proactive note ({kind}): {body}\n\nLet's review this and decide what action to take."
+                settings = load_settings_from_db() or {}
+                provider = str(
+                    settings.get("conversational_llm_provider")
+                    or settings.get("agent_provider")
+                    or ""
+                ).strip()
+                model_name = str(
+                    settings.get("conversational_llm_model")
+                    or settings.get("agent_model")
+                    or ""
+                ).strip()
+                target_chat_id = settings.get("agent_current_chat_id")
+                if not target_chat_id:
+                    with get_session() as db:
+                        agent = primary_agent(db)
+                        if agent and agent.main_chat_id:
+                            target_chat_id = int(agent.main_chat_id)
+                suggestion_store.dismiss(suggestion_id)
+                dispatched = False
+                try:
+                    if target_chat_id:
+                        signal_manager.web_send_to_agent_requested.emit(
+                            int(target_chat_id),
+                            prompt,
+                            False,
+                            provider,
+                            model_name,
+                            {"origin_surface": "web"},
+                        )
+                        dispatched = True
+                    else:
+                        signal_manager.send_text_input.emit(prompt, False, "", {"speak": False})
+                        dispatched = True
+                except Exception:
+                    logger.warning("Could not dispatch proactive suggestion to agent", exc_info=True)
+                agent_url = f"/agents/?id={int(target_chat_id)}" if target_chat_id else "/agents/"
+                return {
+                    "success": True,
+                    "dispatched": dispatched,
+                    "chat_id": int(target_chat_id) if target_chat_id else None,
+                    "agent_url": agent_url,
+                }
+
+            result = await asyncio.to_thread(_send)
+            if result is None:
+                return JSONResponse({"success": False, "error": "Suggestion not found."}, status_code=404)
+            return JSONResponse(result)
+        except Exception as e:
+            logger.error("Send proactive suggestion to agent failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+

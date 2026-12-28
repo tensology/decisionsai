@@ -313,21 +313,32 @@ def format_jira_intake_digest(tickets: list[dict[str, Any]]) -> str:
     """Human-scannable multi-item Telegram digest body."""
     if not tickets:
         return ""
-    lines = [f"{len(tickets)} new Jira ticket(s) ready on your board:"]
+    from distr.core.comms import bound_complete_sentences, sanitize_owner_text
+
+    count = len(tickets)
+    noun = "ticket" if count == 1 else "tickets"
+    lines = [f"{count} new Jira {noun} ready on your board:"]
     for idx, ticket in enumerate(tickets[:20], start=1):
-        key = str(ticket.get("external_id") or ticket.get("key") or "").strip()
-        title = str(ticket.get("title") or "").strip()
-        if key and title.upper().startswith(f"{key.upper()}:"):
-            label = title
+        key = str(ticket.get("external_id") or ticket.get("key") or "").strip().upper()
+        raw_title = str(ticket.get("title") or "").strip()
+        if key and raw_title.upper().startswith(f"{key}:"):
+            raw_title = raw_title[len(key) + 1:].strip()
+        clean_title = bound_complete_sentences(
+            sanitize_owner_text(raw_title, max_chars=140), max_chars=140
+        ).rstrip(".")
+        if key and clean_title:
+            label = f"{key}: {clean_title}"
         elif key:
-            label = f"{key}: {title}" if title else key
+            label = key
+        elif clean_title:
+            label = clean_title
         else:
-            label = title or f"ticket #{ticket.get('id')}"
-        tid = ticket.get("id")
-        suffix = f" (#{tid})" if tid else ""
-        lines.append(f"{idx}. {label}{suffix}")
+            label = "Untitled Jira item"
+        lines.append(f"{idx}. {label}")
+    if count > 20:
+        lines.append(f"Plus {count - 20} more on your board.")
     lines.append("")
-    lines.append("Run them, mark prioritized, or ignore this batch.")
+    lines.append("Run them, prioritize them, or ignore this batch.")
     return "\n".join(lines)
 
 

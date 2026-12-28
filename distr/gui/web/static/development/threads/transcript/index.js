@@ -3,9 +3,17 @@ import { shortModelName } from '../../../shared/model_variant.js?v=20261022-comp
 import { splitProposalSourceContext } from './source-context.js?v=20261110-readable1';
 import { splitClientDraft } from './client-draft.js?v=20261112-message-client';
 import { patchChildren } from '../../shell/dom-patch.js?v=20261224-perf-r3';
+import {
+    detectBlastRadiusBadge,
+    extractVisualReceipts,
+    findReviewFile,
+    parseTestSummaryBadge,
+    renderCompactInlineDiffHtml,
+} from '../inline-diff.js?v=20261228-diff2';
 // Owns threads transcript rendering, interactions, and private view state.
 export function createThreadsTranscript({ context, actions, el, token }) {
     const activityDisclosureState = new Map();
+    const inlineDiffOpenState = new Map();
     const workflowViewModes = new Map();
     function currentWorkflowRunner() {
         const runId = actions.workflowRunId?.(context.currentWorkflowRun);
@@ -25,6 +33,138 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             region.focus({ preventScroll: true });
         }
     });
+    el('message-list')?.addEventListener('click', async (event) => {
+        const openStudio = event.target?.closest?.('[data-open-diff-drawer]');
+        if (openStudio) {
+            event.preventDefault();
+            event.stopPropagation();
+            actions.openDiffDrawer?.(openStudio.dataset.openDiffDrawer || '', openStudio);
+            return;
+        }
+        const jumpLive = event.target?.closest?.('[data-sticky-jump-live]');
+        if (jumpLive) {
+            event.preventDefault();
+            const live = el('message-list')?.querySelector('.live-activity');
+            if (live) {
+                live.open = true;
+                live.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            }
+            return;
+        }
+        const thumb = event.target?.closest?.('[data-visual-receipt-url]');
+        if (thumb) {
+            event.preventDefault();
+            const url = thumb.dataset.visualReceiptUrl || '';
+            const label = thumb.dataset.visualReceiptLabel || 'Visual receipt';
+            if (!url) return;
+            document.querySelector('.visual-receipt-lightbox')?.remove();
+            const box = document.createElement('div');
+            box.className = 'visual-receipt-lightbox';
+            box.setAttribute('role', 'dialog');
+            box.setAttribute('aria-modal', 'true');
+            box.setAttribute('aria-label', label);
+            box.innerHTML = `<div class="visual-receipt-lightbox-inner"><header><span>${actions.escapeHtml(label)}</span><button type="button" data-close-lightbox aria-label="Close">×</button></header><img src="${actions.escapeHtml(url)}" alt="${actions.escapeHtml(label)}"></div>`;
+            box.addEventListener('click', (ev) => {
+                if (ev.target === box || ev.target.closest?.('[data-close-lightbox]')) box.remove();
+            });
+            document.body.appendChild(box);
+            return;
+        }
+        const commentTrigger = event.target?.closest?.('[data-inline-comment-trigger]');
+        if (commentTrigger) {
+            event.preventDefault();
+            event.stopPropagation();
+            const path = commentTrigger.dataset.commentPath || '';
+            const line = commentTrigger.dataset.commentLine || '';
+            const lineRow = commentTrigger.closest('.inline-diff-line');
+            const existing = lineRow?.nextElementSibling?.classList.contains('inline-comment-row')
+                ? lineRow.nextElementSibling
+                : null;
+            if (existing) {
+                existing.remove();
+                return;
+            }
+            if (lineRow) {
+                const formRow = document.createElement('form');
+                formRow.className = 'inline-comment-row';
+                formRow.innerHTML = `<span class="inline-comment-ref">${actions.escapeHtml(path)}:${actions.escapeHtml(line)}</span><input type="text" name="comment" required placeholder="Tell the agent what to change on this line..."><button type="submit">Queue</button><button type="button" data-cancel-inline-comment aria-label="Cancel">×</button>`;
+                formRow.addEventListener('click', (ev) => {
+                    if (ev.target.closest?.('[data-cancel-inline-comment]')) formRow.remove();
+                });
+                formRow.addEventListener('submit', (ev) => {
+                    ev.preventDefault();
+                    const note = String(formRow.querySelector('input')?.value || '').trim();
+                    if (!note) return;
+                    const snippet = `On \`${path}:${line}\`: ${note}`;
+                    const composer = el('task-prompt') || document.querySelector('#task-prompt, textarea[name="message"]');
+                    if (composer) {
+                        composer.value = composer.value ? `${composer.value.trim()}\n${snippet}` : snippet;
+                        composer.dispatchEvent(new Event('input', { bubbles: true }));
+                        composer.focus();
+                    }
+                    formRow.remove();
+                });
+                lineRow.insertAdjacentElement('afterend', formRow);
+                formRow.querySelector('input')?.focus();
+            }
+            return;
+        }
+        const toggleBtn = event.target?.closest?.('[data-inline-diff-toggle]');
+        if (!toggleBtn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const path = toggleBtn.dataset.inlineDiffToggle || '';
+        const diffKey = toggleBtn.dataset.inlineDiffKey || activityKey(`inline-diff:${path}`);
+        const nextOpen = !inlineDiffOpenState.get(diffKey);
+        inlineDiffOpenState.set(diffKey, nextOpen);
+        toggleBtn.classList.toggle('is-open', nextOpen);
+        toggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        const wrap = toggleBtn.closest('.turn-event-file-wrap');
+        const slot = wrap?.querySelector('[data-inline-diff-slot]');
+        if (!slot) return;
+        if (!nextOpen) {
+            slot.innerHTML = '';
+            return;
+        }
+        let reviewFile = findReviewFile(context, path);
+        if (!reviewFile && typeof actions.ensureChangeReview === 'function') {
+            slot.innerHTML = '<div class="inline-diff-empty">Loading color-coded diff...</div>';
+            try {
+                await actions.ensureChangeReview();
+            } catch (_) {}
+            reviewFile = findReviewFile(context, path);
+        }
+        if (inlineDiffOpenState.get(diffKey)) {
+            slot.innerHTML = renderCompactInlineDiffHtml(reviewFile, { escapeHtml: actions.escapeHtml });
+        }
+    });
+    if (!window.__decisionsThreadShortcutsBound) {
+        window.__decisionsThreadShortcutsBound = true;
+        document.addEventListener('keydown', (event) => {
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            const tag = String(event.target?.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
+            const list = el('message-list');
+            if (!list || !list.children.length) return;
+            if (event.key === 'e') {
+                const disclosures = list.querySelectorAll('.live-activity, .turn-activity-timeline');
+                const latest = disclosures[disclosures.length - 1];
+                if (latest) {
+                    event.preventDefault();
+                    latest.open = !latest.open;
+                    activityDisclosureState.set(latest.dataset.activityKey, latest.open);
+                }
+            } else if (event.key === 'd') {
+                const hasChanges = Boolean(
+                    context.changeReview?.review_files?.length || context.currentRun?.changes?.files?.length
+                );
+                if (hasChanges && typeof actions.openDiffDrawer === 'function') {
+                    event.preventDefault();
+                    actions.openDiffDrawer('');
+                }
+            }
+        });
+    }
     function activityKey(value) {
         return `${context.currentChat?.id || ''}:${value}`;
     }
@@ -382,17 +522,24 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         const { changes, carried } = sessionTurnChanges();
         const files = Array.isArray(changes.files) ? changes.files : [];
         if (!files.length || changes.undone) return '';
-        const additions = Number(changes.additions || 0);
-        const deletions = Number(changes.deletions || 0);
+        const additions = Number(changes.additions || 0) || files.reduce((sum, f) => sum + Number(f.additions || 0), 0);
+        const deletions = Number(changes.deletions || 0) || files.reduce((sum, f) => sum + Number(f.deletions || 0), 0);
         const totalsAvailable = files.every((file) => file.line_counts_available !== false);
         const rows = files
-            .map(
-                (file) => `<tr class="turn-change-row turn-change-row-clickable" data-turn-change-file="${actions.escapeHtml(file.path || '')}" role="button" tabindex="0" title="View diff for ${actions.escapeHtml(file.path || 'Changed file')}">
-            <td title="${actions.escapeHtml(file.path || '')}"><span class="turn-change-file-path">${actions.escapeHtml(file.path || 'Changed file')}</span></td>
+            .map((file) => {
+                const path = String(file.path || 'Changed file');
+                const diffKey = activityKey(`turn-change-inline:${path}`);
+                const isOpen = Boolean(inlineDiffOpenState.get(diffKey));
+                const reviewFile = isOpen ? findReviewFile(context, path) : null;
+                const inlineHtml = isOpen
+                    ? renderCompactInlineDiffHtml(reviewFile, { escapeHtml: actions.escapeHtml })
+                    : '';
+                return `<tr class="turn-change-row turn-change-row-clickable" data-turn-change-file="${actions.escapeHtml(path)}" role="button" tabindex="0" title="View diff for ${actions.escapeHtml(path)}">
+            <td title="${actions.escapeHtml(path)}"><span class="turn-event-file-wrap"><button type="button" class="turn-change-inline-btn${isOpen ? ' is-open' : ''}" data-inline-diff-toggle="${actions.escapeHtml(path)}" data-inline-diff-key="${actions.escapeHtml(diffKey)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="turn-change-file-path">${actions.escapeHtml(path)}</span></button><span class="inline-diff-slot" data-inline-diff-slot="${actions.escapeHtml(diffKey)}">${inlineHtml}</span></span></td>
             <td><b>${file.line_counts_available === false ? 'n/a' : `+${Number(file.additions || 0)}`}</b></td>
             <td><i>${file.line_counts_available === false ? 'n/a' : `-${Number(file.deletions || 0)}`}</i></td>
-        </tr>`
-            )
+        </tr>`;
+            })
             .join('');
         const undoTitle = carried
             ? 'Undo is available only while these edits belong to the latest turn'
@@ -600,9 +747,10 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         const toolName = String(metadata.tool_name || event?.tool_name || event?.title || '').toLowerCase();
         const command = turnCommand(event);
         const signal = `${toolName} ${command} ${metadata.agent_name || ''}`.toLowerCase();
-        if (/agent|reviewer|review_agent|subagent|tdd|security_review/.test(signal)) return 'agent';
+        const agentSignal = `${toolName} ${metadata.agent_name || ''}`.toLowerCase();
         if (/pytest|test\b|vitest|jest|playwright test|cypress|lint|ruff|mypy|typecheck|npm run (?:test|check|lint)|pnpm (?:test|check|lint)/.test(signal))
             return 'tests';
+        if (/agent|reviewer|review_agent|subagent|tdd|security_review/.test(agentSignal)) return 'agent';
         if (/replace_text|write_file|file_change|file_edit|edit|patch|apply_patch/.test(toolName)) return 'edits';
         if (/view_image|screenshot|browser|playwright|chrome|web_search|smart_open|open_page|open_url/.test(toolName)) return 'browser';
         if (/run_command|terminal|shell|command|exec|^bash$|^sh$|^zsh$/.test(toolName)) return 'commands';
@@ -968,6 +1116,8 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         }
         if (!shellFailure && (detail === preview || detail === command)) detail = '';
         const files = kind === 'edits' && Array.isArray(event?.metadata?.files) ? event.metadata.files : [];
+        const screenshots = extractVisualReceipts(event);
+        const safetyBadge = detectBlastRadiusBadge({ command, detail, files });
         return {
             kind,
             title,
@@ -977,13 +1127,24 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             failed,
             running,
             waiting,
-            files
+            files,
+            screenshots,
+            safetyBadge
         };
     }
 
     function turnEventFilesHtml(files) {
         if (!files.length) return '';
-        return `<span class="turn-event-files">${files.map((file) => `<span class="turn-event-file"><span title="${actions.escapeHtml(file.path || '')}">${actions.escapeHtml(file.path || 'Changed file')}</span><small><b>+${Number(file.additions || 0)}</b><i>-${Number(file.deletions || 0)}</i></small></span>`).join('')}</span>`;
+        return `<span class="turn-event-files">${files.map((file) => {
+            const path = String(file.path || 'Changed file');
+            const diffKey = activityKey(`inline-diff:${path}`);
+            const isOpen = Boolean(inlineDiffOpenState.get(diffKey));
+            const reviewFile = isOpen ? findReviewFile(context, path) : null;
+            const inlineHtml = isOpen
+                ? renderCompactInlineDiffHtml(reviewFile, { escapeHtml: actions.escapeHtml })
+                : '';
+            return `<span class="turn-event-file-wrap"><button type="button" class="turn-event-file turn-event-file-btn${isOpen ? ' is-open' : ''}" data-inline-diff-toggle="${actions.escapeHtml(path)}" data-inline-diff-key="${actions.escapeHtml(diffKey)}" aria-expanded="${isOpen ? 'true' : 'false'}" title="Toggle inline diff for ${actions.escapeHtml(path)}"><span>${actions.escapeHtml(path)}</span><small><b>+${Number(file.additions || 0)}</b><i>-${Number(file.deletions || 0)}</i></small></button><span class="inline-diff-slot" data-inline-diff-slot="${actions.escapeHtml(diffKey)}">${inlineHtml}</span></span>`;
+        }).join('')}</span>`;
     }
 
 const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 'shell_command', 'run_terminal_cmd', 'terminal', 'exec', 'exec_command', 'run_command', 'command']);
@@ -1059,22 +1220,66 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         return acc;
     }
 
+    function renderTurnEventItemHtml(item, active) {
+        if (item.kind === 'approval') return approvalCardHtml(item.approval);
+        const classes = `turn-activity-block turn-event-row event-${item.kind}${item.failed ? ' failed' : ''}${item.running ? ' running' : ''}${active ? ' active-turn-action' : ''}`;
+        const testBadge = ['commands', 'tests'].includes(item.kind)
+            ? parseTestSummaryBadge(`${item.preview || ''}\n${item.detail || ''}`)
+            : null;
+        const badgeHtml = testBadge
+            ? `<span class="test-pill ${testBadge.ok ? 'is-pass' : 'is-fail'}">${actions.escapeHtml(testBadge.label)}</span>`
+            : '';
+        const safetyHtml = item.safetyBadge
+            ? `<span class="safety-pill" title="High-impact action">${actions.escapeHtml(item.safetyBadge.label)}</span>`
+            : '';
+        const receiptsHtml = Array.isArray(item.screenshots) && item.screenshots.length
+            ? `<div class="visual-receipt-strip">${item.screenshots
+                .slice(0, 4)
+                .map(
+                    (shot) =>
+                        `<button type="button" class="visual-receipt-thumb" data-visual-receipt-url="${actions.escapeHtml(shot.url)}" data-visual-receipt-label="${actions.escapeHtml(shot.label)}"><img src="${actions.escapeHtml(shot.url)}" alt="${actions.escapeHtml(shot.label)}"><span>${actions.escapeHtml(shot.label)}</span></button>`
+                )
+                .join('')}</div>`
+            : '';
+        const main = `<span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(item.kind)}</span><span class="turn-event-copy"><strong>${actions.escapeHtml(item.title)}</strong>${safetyHtml}${badgeHtml}${item.preview && item.preview !== item.title ? `<span class="turn-event-preview${['commands', 'tests'].includes(item.kind) ? ' code' : ''}">${actions.escapeHtml(item.preview)}</span>` : ''}${turnEventFilesHtml(item.files)}${receiptsHtml}</span><small class="turn-event-status">${actions.escapeHtml(item.status)}</small>`;
+        if (!item.detail) return `<div class="${classes}"><div class="turn-event-main">${main}</div></div>`;
+        return `<details class="${classes}" data-activity-key="${actions.escapeHtml(item.key)}"><summary>${main}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-activity-content"><pre>${actions.escapeHtml(item.detail)}</pre></div></details>`;
+    }
+
     function turnEventRowsHtml(events, { includeRunning = false, active = false } = {}) {
-        return mergeWorkerLifecycleEvents(events)
+        const items = mergeWorkerLifecycleEvents(events)
             .map((event, index) => {
                 const item = turnEventPresentation(event);
                 return item ? { ...item, key: activityKey(`event:${event.event_id || event.metadata?.call_id || index}`) } : null;
             })
             .filter((item) => item && (includeRunning || !item.running))
-            .reduce(collapseRepeatedEventItems, [])
-            .map((item) => {
-                if (item.kind === 'approval') return approvalCardHtml(item.approval);
-                const classes = `turn-activity-block turn-event-row event-${item.kind}${item.failed ? ' failed' : ''}${item.running ? ' running' : ''}${active ? ' active-turn-action' : ''}`;
-                const main = `<span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(item.kind)}</span><span class="turn-event-copy"><strong>${actions.escapeHtml(item.title)}</strong>${item.preview && item.preview !== item.title ? `<span class="turn-event-preview${['commands', 'tests'].includes(item.kind) ? ' code' : ''}">${actions.escapeHtml(item.preview)}</span>` : ''}${turnEventFilesHtml(item.files)}</span><small class="turn-event-status">${actions.escapeHtml(item.status)}</small>`;
-                if (!item.detail) return `<div class="${classes}"><div class="turn-event-main">${main}</div></div>`;
-                return `<details class="${classes}" data-activity-key="${actions.escapeHtml(item.key)}"><summary>${main}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-activity-content"><pre>${actions.escapeHtml(item.detail)}</pre></div></details>`;
-            })
-            .join('');
+            .reduce(collapseRepeatedEventItems, []);
+
+        const out = [];
+        let i = 0;
+        while (i < items.length) {
+            const cur = items[i];
+            if (['inspection', 'commands'].includes(cur.kind) && !cur.failed && !cur.running) {
+                let j = i + 1;
+                while (j < items.length && items[j].kind === cur.kind && !items[j].failed && !items[j].running) {
+                    j += 1;
+                }
+                if (j - i >= 2) {
+                    const cluster = items.slice(i, j);
+                    const label = cur.kind === 'inspection' ? 'Inspecting project' : 'Running commands';
+                    const clusterKey = activityKey(`cluster:${cur.key}:${cluster.length}`);
+                    const body = cluster.map((entry) => renderTurnEventItemHtml(entry, active)).join('');
+                    out.push(
+                        `<details class="turn-phase-cluster" data-activity-key="${actions.escapeHtml(clusterKey)}"><summary><span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(cur.kind)}</span><strong>${label}</strong><span class="turn-activity-count">${cluster.length} steps</span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${body}</div></details>`
+                    );
+                    i = j;
+                    continue;
+                }
+            }
+            out.push(renderTurnEventItemHtml(cur, active));
+            i += 1;
+        }
+        return out.join('');
     }
 
     function completedTurnActivityHtml(turn) {
@@ -1092,10 +1297,39 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const failed =
             ['failed', 'cancelled'].includes(status) ||
             events.some((event) => ['tool_failed', 'turn_failed'].includes(String(event?.event_type || '').toLowerCase()));
+        const stepCount = remainingEvents.filter((ev) => String(ev?.event_type || '').toLowerCase().startsWith('tool_')).length;
+        const countSuffix = stepCount > 0 ? `<span class="turn-activity-count">${stepCount} ${stepCount === 1 ? 'step' : 'steps'}</span>` : '';
         const disclosure = rows
-            ? `<details class="turn-activity-disclosure turn-activity-timeline${failed ? ' failed' : ''}" data-activity-key="${actions.escapeHtml(activityKey(`turn:${turn.turn_id}`))}"><summary>${failed ? 'View activity and errors' : 'View activity'}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream">${rows}</div></details>`
+            ? `<details class="turn-activity-disclosure turn-activity-timeline${failed ? ' failed' : ''}" data-activity-key="${actions.escapeHtml(activityKey(`turn:${turn.turn_id}`))}"><summary>${failed ? 'View activity and errors' : 'View activity'}${countSuffix}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${rows}</div></details>`
             : '';
         return `${pendingApprovals}${disclosure}`;
+    }
+
+    function executiveSummaryHtml(message) {
+        const summary = message?.executive_summary;
+        if (!summary || !summary.show_card) return '';
+        const outcome = String(summary.outcome || '').trim();
+        const proof = String(summary.proof || '').trim();
+        const yourCall = String(summary.your_call || '').trim();
+        if (!outcome && !proof && !yourCall) return '';
+        const proofLower = proof.toLowerCase();
+        const proofTone = proof
+            ? /verified cleanly|passed/.test(proofLower)
+                ? 'is-ok'
+                : /failed/.test(proofLower)
+                ? 'is-fail'
+                : 'is-warn'
+            : '';
+        const proofBadge = proof
+            ? `<span class="turn-exec-proof ${proofTone}">${actions.escapeHtml(proof)}</span>`
+            : '';
+        const outcomeHtml = outcome
+            ? `<p class="turn-exec-outcome">${actions.escapeHtml(outcome)}</p>`
+            : '';
+        const callHtml = yourCall
+            ? `<p class="turn-exec-call"><strong>Your call:</strong> ${actions.escapeHtml(yourCall)}</p>`
+            : '';
+        return `<div class="turn-exec-summary${yourCall ? ' has-call' : ''}" data-executive-summary>${proofBadge}${outcomeHtml}${callHtml}</div>`;
     }
 
     function messageHtml(message, index, latestAssistantIndex, turnActivity = null, instruction = '', durableActivityKeys = new Set(), messages = []) {
@@ -1144,7 +1378,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const content = statusMarker.content;
         const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
         const canReply = latest && !messages.slice(index + 1).some((item) => item.role === 'user');
-        return `<article class="studio-message assistant"${clientDraft.draft ? ` data-client-draft="${actions.escapeHtml(clientDraft.draft)}"` : ''}><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">${completedTurnActivityHtml(turnActivity)}<div class="message-markdown">${assistantMarkdown(content)}</div>${latest ? turnChangesHtml() : ''}${latest ? environmentNoteHtml() : ''}${messageActionsHtml(message, index, latest, canReply, statusMarker.status)}${clientCalloutHtml(message, index, canReply, messages)}</div></article>`;
+        return `<article class="studio-message assistant"${clientDraft.draft ? ` data-client-draft="${actions.escapeHtml(clientDraft.draft)}"` : ''}><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">${executiveSummaryHtml(message)}${completedTurnActivityHtml(turnActivity)}<div class="message-markdown">${assistantMarkdown(content)}</div>${latest ? turnChangesHtml() : ''}${latest ? environmentNoteHtml() : ''}${messageActionsHtml(message, index, latest, canReply, statusMarker.status)}${clientCalloutHtml(message, index, canReply, messages)}</div></article>`;
     }
 
     // Spoken versions from the Read response button: quiet row, Copy only, never "final".
@@ -1803,7 +2037,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             ${draft ? `<div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(draft)}</div>` : ''}
             ${activeEvents.filter(event => event?.metadata?.approval_request?.status === 'pending').map(event => approvalCardHtml(event.metadata.approval_request)).join('')}
             ${stepsCard}
-            <details class="turn-activity-disclosure live-activity" data-activity-key="${actions.escapeHtml(activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`))}"><summary class="active-turn-summary"><span class="loading-message ${label.toLowerCase()}" role="status" aria-live="polite"><span>${actions.escapeHtml(currentLabel)} <small>${actions.escapeHtml(currentDetail)}</small></span></span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream">${turnEventRowsHtml(activeEvents.filter(event => !event?.metadata?.approval_request), { includeRunning: true, active: true }) || '<p class="activity-empty">Waiting for the first activity update.</p>'}${currentCommand ? `<code class="active-command">${actions.escapeHtml(currentCommand)}</code>` : ''}</div></details>
+            <details class="turn-activity-disclosure live-activity" data-activity-key="${actions.escapeHtml(activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`))}"><summary class="active-turn-summary"><span class="loading-message ${label.toLowerCase()}" role="status" aria-live="polite"><span>${actions.escapeHtml(currentLabel)} <small>${actions.escapeHtml(currentDetail)}</small></span></span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${turnEventRowsHtml(activeEvents.filter(event => !event?.metadata?.approval_request), { includeRunning: true, active: true }) || '<p class="activity-empty">Waiting for the first activity update.</p>'}${currentCommand ? `<code class="active-command">${actions.escapeHtml(currentCommand)}</code>` : ''}</div></details>
+            <div class="sticky-goal-pill" role="status" aria-live="polite"><span class="sticky-goal-dot" aria-hidden="true"></span><span class="sticky-goal-text"><strong>${actions.escapeHtml(currentLabel)}</strong>${currentDetail ? ` <span>${actions.escapeHtml(currentDetail)}</span>` : ''}</span>${(active?.started_at || run.started_at) ? `<span class="sticky-goal-timer">${actions.escapeHtml(actions.formatSeconds ? actions.formatSeconds(Math.max(1, Math.round((Date.now() - serverDate(active?.started_at || run.started_at).getTime()) / 1000)), true) : '')}</span>` : ''}<button type="button" class="sticky-goal-action" data-sticky-jump-live>Jump</button>${run.changes?.files?.length ? '<button type="button" class="sticky-goal-action" data-open-diff-drawer="">Diff</button>' : ''}${run.can_stop ? '<button type="button" class="sticky-goal-action danger" data-stop-proactive-turn>Stop</button>' : ''}</div>
             ${stop}
         </div></article>`;
     }

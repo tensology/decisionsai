@@ -50,7 +50,14 @@ def suppress_stderr():
 class WhisperSTTService(BaseSTTService):
     """Whisper-based STT service using Pipecat"""
 
-    def __init__(self, model_path: str = WHISPER_MODEL_SIZE, event_queue=None, is_hands_free=False, **kwargs):
+    def __init__(
+        self,
+        model_path: str = WHISPER_MODEL_SIZE,
+        event_queue=None,
+        is_hands_free=False,
+        streaming_ptt: bool = True,
+        **kwargs,
+    ):
         if not PIPECAT_AVAILABLE:
             raise ImportError("Pipecat is required for WhisperSTTService")
         if not WHISPER_AVAILABLE:
@@ -63,6 +70,10 @@ class WhisperSTTService(BaseSTTService):
         self._model_transcribe_lock = threading.RLock()
         self._warmup_started = False
         self._warmup_complete = False
+        self._streaming_ptt_enabled = bool(streaming_ptt)
+        self._streaming_ptt = None
+        self._streaming_ptt_capture = None
+        self._init_streaming_ptt()
 
         # Suppress whisper C library verbose output during initialization
         try:
@@ -119,7 +130,21 @@ class WhisperSTTService(BaseSTTService):
             self._model_transcribe_lock = lock
         return lock
 
-    def _transcribe_audio_np(self, audio_np: np.ndarray):
+    def _init_streaming_ptt(self) -> None:
+        if not getattr(self, "_streaming_ptt_enabled", False):
+            self._streaming_ptt = None
+            return
+        try:
+            from distr.core.audio.streaming_ptt_transcriber import StreamingPttTranscriber
+
+            self._streaming_ptt = StreamingPttTranscriber(
+                transcribe_fn=self._transcribe_pcm_segment,
+                rate=16000,
+            )
+        except ImportError:
+            self._streaming_ptt = None
+
+    def _transcribe_audio_np(self, audio_np: np.ndarray, initial_prompt: str = ""):
         with self._get_model_transcribe_lock():
             self._ensure_model_loaded()
             try:
@@ -139,12 +164,54 @@ class WhisperSTTService(BaseSTTService):
                     lang = get_stt_language_code()
             except Exception:
                 logger.debug("Could not load the preferred transcription language", exc_info=True)
+            kwargs = {"language": lang, "translate": False}
+            if initial_prompt:
+                kwargs["initial_prompt"] = initial_prompt
             try:
                 # The binding keeps decode options between calls. Set auto
                 # explicitly when leaving a pinned language.
-                return self.model.transcribe(audio_np, language=lang, translate=False)
+                return self.model.transcribe(audio_np, **kwargs)
             except TypeError:
+                if "initial_prompt" in kwargs:
+                    kwargs.pop("initial_prompt", None)
+                    try:
+                        return self.model.transcribe(audio_np, **kwargs)
+                    except TypeError:
+                        return self.model.transcribe(audio_np)
                 return self.model.transcribe(audio_np)
+
+    async def _transcribe_pcm_segment(
+        self,
+        pcm: bytes,
+        rate: int = 16000,
+        initial_prompt: str = "",
+    ) -> str:
+        if not pcm or self._stt_cancelled:
+            return ""
+        bytes_per_second = rate * 2
+        duration_ms = (len(pcm) / bytes_per_second) * 1000.0
+        min_ms = getattr(self, "_min_audio_duration_ms", 1000)
+        if duration_ms < min_ms:
+            silence_bytes = int(((min_ms - duration_ms) / 1000.0) * bytes_per_second)
+            silence_bytes -= silence_bytes % 2
+            if silence_bytes > 0:
+                pcm = pcm + (b"\x00" * silence_bytes)
+        usable = pcm[: (len(pcm) // 2) * 2]
+        if not usable:
+            return ""
+        audio_np = np.frombuffer(usable, dtype=np.int16).astype(np.float32) / 32768.0
+        audio_np = self._trim_silence_for_stt(audio_np, sample_rate=rate)
+        loop = asyncio.get_running_loop()
+        async with self._get_transcribe_lock():
+            if self._stt_cancelled:
+                return ""
+            segments = await loop.run_in_executor(
+                None,
+                lambda: self._transcribe_audio_np(audio_np, initial_prompt=initial_prompt),
+            )
+        if self._stt_cancelled:
+            return ""
+        return " ".join(seg.text for seg in segments).strip()
 
     def _warm_up_model(self):
         if getattr(self, "model", None) is None:
@@ -174,8 +241,19 @@ class WhisperSTTService(BaseSTTService):
             # Suppress cleanup errors during garbage collection
             logger.debug(f"Error during WhisperSTTService cleanup in __del__: {e}")
 
+    def discard_voice_capture(self):
+        streaming = getattr(self, "_streaming_ptt", None)
+        if streaming is not None:
+            streaming.cancel()
+        self._streaming_ptt_capture = None
+        super().discard_voice_capture()
+
     def cleanup(self):
         """Explicitly cleanup Whisper model resources"""
+        streaming = getattr(self, "_streaming_ptt", None)
+        if streaming is not None:
+            streaming.cancel()
+        self._streaming_ptt_capture = None
         try:
             reaper_key = getattr(self, "_reaper_key", None)
             if reaper_key:
@@ -225,11 +303,51 @@ class WhisperSTTService(BaseSTTService):
             except Exception as e:
                 logger.error(f"STT: Error sending UserStoppedSpeakingFrame: {e}")
             
-            # Process the FULL transcription
-            logger.debug(f"STT: Starting run_stt() for FULL PTT audio ({len(audio_bytes)} bytes)")
+            # Process the FULL transcription (preferring incremental streaming PTT when active and byte-complete)
+            streaming = getattr(self, "_streaming_ptt", None)
+            use_streaming = (
+                streaming is not None
+                and getattr(self, "_streaming_ptt_capture", None) is self._ptt_capture
+                and streaming.buffered_bytes == total_bytes
+                and total_bytes > 0
+            )
+            if (
+                streaming is not None
+                and not use_streaming
+                and getattr(self, "_streaming_ptt_capture", None) is self._ptt_capture
+            ):
+                logger.warning(
+                    "STT: Streaming PTT byte mismatch (streamed=%d, captured=%d); falling back to full run_stt()",
+                    streaming.buffered_bytes,
+                    total_bytes,
+                )
+                streaming.cancel()
+            self._streaming_ptt_capture = None
+            logger.debug(
+                f"STT: Starting {'streaming finalize' if use_streaming else 'run_stt()'} "
+                f"for PTT audio ({len(audio_bytes)} bytes)"
+            )
             frame_count = 0
             try:
-                async for result_frame in self.run_stt(audio_bytes):
+                if use_streaming:
+                    self._stt_cancelled = False
+                    streamed_text = await streaming.finalize()
+                    st = streaming.stats
+                    logger.info(
+                        "STT: Streaming PTT finalized in %.0fms "
+                        "(clauses=%d, forced=%d, early_used=%d, silent_tail_skipped=%d, tail=%d)",
+                        st.finalize_wait_ms,
+                        st.clauses_committed,
+                        st.forced_splits,
+                        st.early_tail_used,
+                        st.silent_tail_skipped,
+                        st.tail_transcribed,
+                    )
+                    frames_iter = self._emit_text_if_valid(streamed_text)
+                else:
+                    frames_iter = self.run_stt(audio_bytes)
+
+                async for result_frame in frames_iter:
                     # Check if cancelled during processing
                     if self._stt_cancelled:
                         logger.debug("STT: Transcription cancelled during processing - stopping")
@@ -296,81 +414,53 @@ class WhisperSTTService(BaseSTTService):
             return audio_np
         return sliced
 
+    async def _emit_text_if_valid(self, text: str):
+        text = (text or "").strip()
+        if not text:
+            logger.warning("STT: run_stt() produced empty text")
+            return
+        logger.info("[STT] PICKED UP: %s", text)
+        logger.debug(f"TRANSCRIPTION [Whisper.cpp {self.model_path}]: '{text}'")
+
+        text_lower = text.lower()
+        is_change_mode_command = any(
+            pattern in text_lower
+            for pattern in [
+                "change mode",
+                "switch mode",
+                "toggle mode",
+                "ptt mode",
+                "continuous mode",
+                "hands free mode",
+            ]
+        )
+
+        if not self._is_hands_free:
+            if not is_change_mode_command and not self._is_meaningful_text(text):
+                logger.debug(f"STT: Rejected audio artifact in PTT mode: '{text}'")
+            else:
+                logger.debug(f"STT: PTT mode - sending transcription to LLM: '{text}'")
+                yield TranscriptionFrame(text=text, user_id="", timestamp=time.time())
+        elif is_change_mode_command or self._is_meaningful_text(text):
+            yield TranscriptionFrame(text=text, user_id="", timestamp=time.time())
+        else:
+            logger.warning(f"🚫 STT Rejected (artifact/filler): '{text}'")
+
     async def run_stt(self, audio: bytes):
         """Process audio bytes and yield transcription frames"""
         # Reset cancellation flag for new transcription
         self._stt_cancelled = False
-        
-        # Check minimum audio duration (16kHz, 2 bytes per sample)
-        sample_rate = 16000
-        bytes_per_second = sample_rate * 2
-        duration_ms = (len(audio) / bytes_per_second) * 1000
-        
-        if duration_ms < self._min_audio_duration_ms:
-            logger.debug(f"Audio too short ({duration_ms:.0f}ms < {self._min_audio_duration_ms}ms), padding with silence")
-            # Pad with silence to reach minimum duration
-            silence_needed_ms = self._min_audio_duration_ms - duration_ms
-            silence_bytes = int((silence_needed_ms / 1000) * bytes_per_second)
-            silence = b'\x00' * silence_bytes
-            audio = audio + silence
-            logger.debug(f"Padded audio to {self._min_audio_duration_ms}ms")
-
-        # Check if cancelled before starting transcription
         if self._stt_cancelled:
             logger.debug("STT: Transcription cancelled before starting")
             return
 
-        audio_np = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
-        audio_np = self._trim_silence_for_stt(audio_np, sample_rate=sample_rate)
-        loop = asyncio.get_running_loop()
         try:
-            # Run in executor to avoid blocking the event loop
-            # Note: We can't easily cancel executor tasks, but we check cancellation flag after
-            async with self._get_transcribe_lock():
-                segments = await loop.run_in_executor(
-                    None, lambda: self._transcribe_audio_np(audio_np)
-                )
-
-            # Check if cancelled after transcription
+            text = await self._transcribe_pcm_segment(audio, rate=16000)
             if self._stt_cancelled:
                 logger.debug("STT: Transcription cancelled after completion - discarding result")
                 return
-            
-            text = " ".join([seg.text for seg in segments]).strip()
-            if text:
-                logger.info("[STT] PICKED UP: %s", text)
-                logger.debug(f"TRANSCRIPTION [Whisper.cpp {self.model_path}]: '{text}'")
-                
-                # CRITICAL: In PTT mode, always send transcriptions that contain "change mode" commands
-                # This ensures mode switching works even if text would normally be filtered as artifact
-                text_lower = text.lower()
-                is_change_mode_command = any(
-                    pattern in text_lower 
-                    for pattern in ["change mode", "switch mode", "toggle mode", "ptt mode", "continuous mode", "hands free mode"]
-                )
-                
-                if not self._is_hands_free:
-                    # PTT mode: keep mode-switch commands, but still drop STT caption/noise artifacts.
-                    if not is_change_mode_command and not self._is_meaningful_text(text):
-                        logger.debug(f"STT: Rejected audio artifact in PTT mode: '{text}'")
-                    else:
-                        logger.debug(f"STT: PTT mode - sending transcription to LLM: '{text}'")
-                        frame = TranscriptionFrame(text=text, user_id="", timestamp=time.time())
-                        yield frame
-                        logger.debug(f"STT: TranscriptionFrame yielded successfully (PTT mode)")
-                elif is_change_mode_command or self._is_meaningful_text(text):
-                    # Hands-free mode: normal filtering
-                    if is_change_mode_command:
-                        logger.debug(f"STT: Allowing 'change mode' command through: '{text}'")
-                    else:
-                        logger.debug(f"STT: Text is meaningful, yielding TranscriptionFrame: '{text}'")
-                    frame = TranscriptionFrame(text=text, user_id="", timestamp=time.time())
-                    yield frame
-                    logger.debug(f"STT: TranscriptionFrame yielded successfully")
-                else:
-                    logger.warning(f"🚫 STT Rejected (artifact/filler): '{text}'")
-            else:
-                logger.warning("STT: run_stt() produced empty text")
+            async for frame in self._emit_text_if_valid(text):
+                yield frame
         except Exception as e:
             logger.error(f"Transcription error: {e}")
             yield ErrorFrame(error=str(e))
@@ -428,9 +518,30 @@ class WhisperSTTService(BaseSTTService):
         if isinstance(frame, (AudioRawFrame, InputAudioRawFrame)):
             self._record_echo_frame_metrics()
             if self._ptt_active:
-                self._ptt_buffer_accumulator.append(frame.audio)
-                if len(self._ptt_buffer_accumulator) == 1:
+                is_first_chunk = len(self._ptt_buffer_accumulator) == 0
+                if is_first_chunk:
+                    # Live mic audio is arriving for this new PTT capture: clear
+                    # _stt_cancelled (which was set on Agent PTT activation only to
+                    # abort a *prior* utterance) so StreamingPttTranscriber's
+                    # background clause commits do not silently return "".
+                    self._stt_cancelled = False
                     logger.debug("STT: PTT receiving audio (first chunk)")
+                streaming = getattr(self, "_streaming_ptt", None)
+                if streaming is not None and getattr(self, "_streaming_ptt_capture", None) is not self._ptt_capture:
+                    streaming.reset()
+                    self._streaming_ptt_capture = self._ptt_capture
+                if is_first_chunk and self._pre_buffer:
+                    # Prepend rolling ~300ms pre-roll chronologically before the
+                    # first PTT frame so fast starts never clip the opening word.
+                    pre_chunks = list(self._pre_buffer)
+                    self._pre_buffer.clear()
+                    self._ptt_buffer_accumulator.extend(pre_chunks)
+                    if streaming is not None:
+                        for pre_chunk in pre_chunks:
+                            streaming.feed(pre_chunk)
+                self._ptt_buffer_accumulator.append(frame.audio)
+                if streaming is not None:
+                    streaming.feed(frame.audio)
             elif not self._ptt_active and self._ptt_buffer_accumulator:
                 logger.warning("STT: PTT buffer exists but PTT inactive - processing as fallback")
                 await self._flush_ptt_capture(direction, self._ptt_capture)
@@ -444,6 +555,10 @@ class WhisperSTTService(BaseSTTService):
                 self._pre_buffer.append(frame.audio)
                 # Deferred barge-in path (rarely set after energy-gate removal).
                 await self._check_pending_bargein(frame.audio, direction)
+            else:
+                # Keep rolling ~300ms pre-roll warm while the mic is active in
+                # idle PTT mode so pressing the hotkey captures the opening syllable.
+                self._pre_buffer.append(frame.audio)
             return
 
         # Handle system frames (StartFrame, EndFrame, etc.)
@@ -453,6 +568,11 @@ class WhisperSTTService(BaseSTTService):
         # We must push them manually to propagate them downstream.
         # NOTE: InterruptionFrames are already filtered at the top of this method
         if isinstance(frame, (StartFrame, EndFrame, CancelFrame, InterruptionFrame)):
+            if isinstance(frame, CancelFrame) or (isinstance(frame, InterruptionFrame) and not self._ptt_active):
+                streaming = getattr(self, "_streaming_ptt", None)
+                if streaming is not None:
+                    streaming.cancel()
+                    self._streaming_ptt_capture = None
             # InterruptionFrames were already filtered at the top - if we reach here, it's hands-free mode or PTT-generated
             if isinstance(frame, InterruptionFrame):
                 # This should only happen in hands-free mode (VAD-generated) or from PTT (explicit)
@@ -511,8 +631,9 @@ class WhisperSTTService(BaseSTTService):
                     if data.max() > 1.0:
                         data = data / data.max()
             
-            # Transcribe using the already-loaded model
-            segments = self.model.transcribe(data)
+            # Transcribe via _transcribe_audio_np so an idle-unloaded model is
+            # lazily reloaded under the model lock instead of failing with NoneType.
+            segments = self._transcribe_audio_np(data)
             
             # Extract text from segments
             if isinstance(segments, list):

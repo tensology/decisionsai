@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from io import BytesIO
@@ -312,6 +313,7 @@ async def _default_system_audio_stream(stop_flag: threading.Event) -> AsyncItera
         _SystemAudioPump,
         system_audio_helper_path,
     )
+    from distr.gui.oracle.live_runtime import downmix_48k_stereo_to_16k_mono
 
     helper = system_audio_helper_path()
     if not helper:

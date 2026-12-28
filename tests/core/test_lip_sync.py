@@ -209,3 +209,104 @@ def test_even_speech_does_not_flutter_between_gui_batches():
             graph.push_levels([0, 0])
         state = graph.advance()
     assert state.step_index == 0
+
+
+def test_hayley_coarticulation_follows_audio_clock_without_false_closures():
+    phones = [(0., .15, "a"), (.15, .25, "ɪ"), (.25, .35, "u"),
+              (.35, .375, "b"), (.375, .5, "ɑ")]
+
+    def sample(times):
+        graph = MouthMotionGraph()
+        graph.soft_speech = True
+        graph.schedule_phones(10., phones)
+        return [graph.advance(10. + t) for t in times]
+
+    times = [.10, .13, .15, .18, .23, .25, .28, .35, .36, .38, .41, .46]
+    states = sample(times)
+    assert states == [sample([t])[0] for t in times]
+    assert all(s.openness > .3 for s in states[:7])
+    assert 0 < states[1].width < states[3].width
+    assert states[6].width < -.5
+    assert states[7].openness == states[8].openness == 0.
+    assert 0 < states[9].openness < states[10].openness < states[11].openness
+
+
+def test_hayley_consonant_details_and_timing_reset():
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    graph.schedule_phones(1., [(0., .12, "f"), (.12, .24, "s"), (.24, .4, "ə")])
+    dental, narrow, soft = [graph.advance(t) for t in (1.06, 1.18, 1.32)]
+    assert [s.accent for s in (dental, narrow, soft)] == ["dental", "narrow", "soft"]
+    assert all(s.strength > .9 and s.track != "oh" for s in (dental, narrow, soft))
+    graph.reset()
+    assert graph.advance(1.36).openness == 0.
+    assert not graph.state.accent
+
+
+def test_hayley_sustained_silence_releases_overlong_phone():
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    graph.schedule_phones(1., [(0., .45, "z")])
+    graph.push_levels([.2] * 3 + [.002] * 12 + [.2] * 4, play_at=1.)
+    assert graph.advance(1.08).openness > .1
+    assert graph.advance(1.21).openness == 0.
+    assert graph.advance(1.33).openness > .1
+    graph.reset()
+    assert graph.advance(1.39).openness == 0.
+
+
+def test_hayley_meter_leaves_headroom_and_smooths_loud_attacks():
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    graph.push_levels([0.] * 4 + [.5] * 10 + [.95] * 10, play_at=1.)
+    levels = [graph.advance(1. + i / 100).openness for i in range(44)]
+    assert max(np.diff(levels)) < .12
+    assert .4 < levels[22] < levels[-1] < .67
+
+
+def test_hayley_next_vowel_can_start_during_quiet_tail():
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    graph.schedule_phones(1., [(0., .3, "z"), (.3, .45, "i")])
+    graph.push_levels([.2] * 3 + [.001] * 12, play_at=1.)
+    assert graph.advance(1.21).openness == 0.
+    assert 0. < graph.advance(1.28).openness < graph.advance(1.30).openness
+
+
+def test_hayley_tracking_ignores_blink_and_original_smile():
+    from distr.core.skin_discovery import get_skin_by_name
+    from PySide6.QtGui import QGuiApplication
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    assert app
+    controller = AvatarLipSync()
+    for name in ("hayley", "eric"):
+        _, cfg = get_skin_by_name("assets/avatars", name)
+        controller.configure(name, cfg.lip_sync, "assets/avatars")
+        assert controller._tracker.nose_only == (name == "hayley")
+        if name == "hayley":
+            for size in (224, 512):
+                frame = np.zeros((size, size), np.uint8)
+                controller._tracker.offset_for_frame(frame, size, .502, .352)
+                top = controller._tracker._ref_origin[1]
+                assert top >= .24 * size
+                assert top + controller._tracker._ref_patch.shape[0] < .325 * size
+
+
+def test_hayley_prosody_laughter_animates_mouth_during_non_phoneme_gap():
+    """Chuckles/laughter produce '.' pause phones in fish_phones; live audible
+    audio levels must still animate the jaw and lip spread while true silence
+    stays closed."""
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    # 0.0..0.5s: chuckle/laugh span marked "." by phoneme recognizer, then speech "a"
+    graph.schedule_phones(1.0, [(0.0, 0.5, "."), (0.5, 0.7, "a")])
+    # First 0.20s true silence, next 0.30s audible chuckle pulses
+    graph.push_levels([0.002] * 10 + [0.45] * 15, play_at=1.0, hop_ms=20)
+    silent_state = graph.advance(1.10)
+    assert silent_state.openness == 0.0
+    # Advance through the chuckle span
+    laugh_states = [graph.advance(1.22 + i * 0.04) for i in range(6)]
+    assert max(s.openness for s in laugh_states) > 0.15
+    assert max(s.step_index for s in laugh_states) > 0
+

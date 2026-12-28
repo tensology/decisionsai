@@ -70,6 +70,7 @@ class BaseJumpStepInput(BaseModel):
         "find",
         "check",
         "wait",
+        "zoom",
     ] = Field(description="Atomic action verb to perform in this single step.")
     target_query: Optional[str] = Field(
         default=None,
@@ -145,6 +146,19 @@ class BaseJumpStepInput(BaseModel):
     from_y: Optional[int] = Field(default=None, description="Optional drag start Y on shared displays.")
     to_x: Optional[int] = Field(default=None, description="Optional drag end X on shared displays.")
     to_y: Optional[int] = Field(default=None, description="Optional drag end Y on shared displays.")
+    x: Optional[int] = Field(default=None, description="Normalized 0-1000 crop left X when verb is 'zoom'.")
+    y: Optional[int] = Field(default=None, description="Normalized 0-1000 crop top Y when verb is 'zoom'.")
+    w: Optional[int] = Field(default=None, description="Normalized 10-500 crop width when verb is 'zoom'.")
+    h: Optional[int] = Field(default=None, description="Normalized 10-500 crop height when verb is 'zoom'.")
+    quality: Optional[int] = Field(default=None, description="Optional JPEG quality (default 92) when verb is 'zoom'.")
+    is_stepper: bool = Field(
+        default=False,
+        description="Set True when intentionally repeating a stepper click (e.g. calendar next month, up to 12x).",
+    )
+    declared_effect: Optional[str] = Field(
+        default=None,
+        description="Optional model-declared risk category ('pay'|'delete'|'run'|'send'|'move'|'agree'|'none'); monotonic floor.",
+    )
     expected_window_owner: Optional[str] = Field(
         default=None,
         description="Optional expected foreground app name (e.g. 'Finder', 'Brave Browser') to guard against window switches.",
@@ -186,6 +200,10 @@ class BaseJumpActInput(BaseModel):
     verify_condition: str = Field(
         default="",
         description="Step-specific post-action verification check (defaults to goal.success_condition if empty).",
+    )
+    window_only: bool = Field(
+        default=False,
+        description="When True, enforce handle-pinned WindowOnlyGuard isolation so input cannot leave the pinned window.",
     )
     request_frame: bool = Field(
         default=False,

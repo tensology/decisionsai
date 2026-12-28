@@ -93,6 +93,14 @@ def _parser() -> _Parser:
     p.add_argument("--root", default=".")
     p = graph_sub.add_parser("stats")
     p.add_argument("--root", default=".")
+    for command in ("project-index", "impact", "gaps", "evidence"):
+        p = graph_sub.add_parser(command)
+        p.add_argument("--project-id", required=True, type=int)
+        p.add_argument("--root", default=".")
+        if command == "impact":
+            p.add_argument("subjects", nargs="+", help="e.g. field:Customer.email")
+        if command == "evidence":
+            p.add_argument("digest")
 
     drift = sub.add_parser("drift")
     drift.add_argument("root", nargs="?", default=".")
@@ -419,6 +427,32 @@ def _handle_mcp(args, *, dry_run: bool) -> tuple[dict[str, Any], int]:
 
 def _handle_graph(args, *, dry_run: bool) -> tuple[dict[str, Any], int]:
     from distr.core.codegraph import indexer, query
+
+    if args.action in {"project-index", "impact", "gaps", "evidence"}:
+        from distr.core.codegraph.project_graph import ProjectGraph
+        from distr.core.codegraph.store import GraphStore
+        header = {"command": "graph." + args.action, "project_id": args.project_id,
+                  "root": str(Path(args.root).resolve())}
+        if dry_run:
+            return {**header, "dry_run": True}, EXIT_OK
+        from distr.core.db import get_session
+        from distr.core.db.projects import Project
+        with get_session() as db:
+            project = db.get(Project, args.project_id)
+            if (not project or project.deleted_at or not project.folder_location or
+                    Path(project.folder_location).resolve() != Path(args.root).resolve()):
+                return {**header, "error": "Project does not own this workspace"}, EXIT_FINDINGS
+        with GraphStore() as store:
+            graph = ProjectGraph(args.root, args.project_id, store)
+            if args.action == "project-index":
+                result = graph.refresh()
+            elif args.action == "impact":
+                result = query.project_impact(graph, args.subjects)
+            elif args.action == "gaps":
+                result = graph.gaps()
+            else:
+                result = graph.evidence(args.digest)
+            return {**header, **result}, EXIT_FINDINGS if result.get("requires_review") else EXIT_OK
 
     if args.action == "index":
         if dry_run:

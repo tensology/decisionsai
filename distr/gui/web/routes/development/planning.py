@@ -380,10 +380,131 @@ def register_routes(router, templates):
         from distr.core.planning.iface_shots import save_interface_layout
         return await _plan_call(save_interface_layout, workspace_id, nodes=data.nodes)
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/capture-config")
+    async def plan_capture_config_get(workspace_id: int):
+        from distr.core.planning.iface_shots import workspace_capture_config
+        return await _plan_call(workspace_capture_config, workspace_id)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/capture-config")
+    async def plan_capture_config_save(workspace_id: int, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.iface_shots import save_workspace_capture_config
+        return await _plan_call(save_workspace_capture_config, workspace_id, payload=payload or {})
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/live-preview")
+    async def plan_live_preview_proxy(workspace_id: int, route: str = "/", lane: str = ""):
+        from distr.core.planning.dom_inspector import fetch_live_preview_html
+        try:
+            html, status_code, origin = await asyncio.to_thread(
+                fetch_live_preview_html, workspace_id, route, lane=lane,
+            )
+            return Response(
+                html,
+                status_code=status_code,
+                media_type="text/html; charset=utf-8",
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Live-Origin": origin,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        except PermissionError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=403)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        except LookupError as exc:
+            msg = str(exc)
+            code = 404 if "workspace" in msg.lower() or "project not found" in msg.lower() else 503
+            return JSONResponse({"detail": msg}, status_code=code)
+        except Exception as exc:
+            logger.info("Live preview proxy failed: %s", exc)
+            return JSONResponse({"detail": "Local dev server did not respond."}, status_code=502)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/elements")
+    async def plan_interface_shot_elements(workspace_id: int, screen_id: str):
+        from distr.core.planning.dom_inspector import workspace_element_map
+        return await _plan_call(workspace_element_map, workspace_id, screen_id)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/pins")
+    async def plan_interface_shot_pins_get(workspace_id: int, screen_id: str):
+        from distr.core.planning.dom_inspector import workspace_pins
+        return await _plan_call(workspace_pins, workspace_id, screen_id)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/pins")
+    async def plan_interface_shot_pins_save(workspace_id: int, screen_id: str, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.dom_inspector import save_workspace_pins
+        pins = payload.get("pins") if isinstance(payload, dict) else []
+        return await _plan_call(save_workspace_pins, workspace_id, screen_id, pins=pins if isinstance(pins, list) else [])
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/stencil")
     async def plan_interface_shot_stencil(workspace_id: int, screen_id: str):
         from distr.core.planning.iface_shots import interface_shot_stencil
         return await _plan_call(interface_shot_stencil, workspace_id, screen_id)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/diff-recapture")
+    async def plan_interface_shot_diff_recapture(workspace_id: int, screen_id: str, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.iface_shots import diff_recapture_interface_shot
+        body = payload if isinstance(payload, dict) else {}
+        return await _plan_call(
+            diff_recapture_interface_shot,
+            workspace_id,
+            screen_id=screen_id,
+            route=str(body.get("route") or ""),
+            lane=str(body.get("lane") or ""),
+        )
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/before")
+    async def plan_interface_shot_before_file(workspace_id: int, screen_id: str, phone: bool = False):
+        from distr.core.planning.iface_shots import interface_shot_before_file
+        try:
+            path, media = await asyncio.to_thread(interface_shot_before_file, workspace_id, screen_id, phone=phone)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+        return FileResponse(path, media_type=media, content_disposition_type="inline",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @router.delete("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/before")
+    async def plan_interface_shot_before_delete(workspace_id: int, screen_id: str):
+        from distr.core.planning.iface_shots import clear_before_shot
+        return await _plan_call(clear_before_shot, workspace_id, screen_id)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/export-scene")
+    async def plan_interface_shot_export_scene(workspace_id: int, screen_id: str, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.open_pencil_sync import workspace_export_scene
+        body = payload if isinstance(payload, dict) else {}
+        return await _plan_call(
+            workspace_export_scene,
+            workspace_id,
+            screen_id,
+            label=str(body.get("label") or ""),
+            route=str(body.get("route") or ""),
+            source_file=str(body.get("source_file") or ""),
+        )
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene")
+    async def plan_interface_shot_scene_status(workspace_id: int, screen_id: str):
+        from distr.core.planning.open_pencil_sync import workspace_scene_status
+        return await _plan_call(workspace_scene_status, workspace_id, screen_id)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-diff")
+    async def plan_interface_shot_scene_diff(workspace_id: int, screen_id: str, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.open_pencil_sync import workspace_scene_diff
+        body = payload if isinstance(payload, dict) else {}
+        try:
+            res = await asyncio.to_thread(
+                workspace_scene_diff,
+                workspace_id,
+                screen_id,
+                scene_path=str(body.get("scene_path") or ""),
+            )
+            return JSONResponse(res)
+        except PermissionError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=403)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}")
     async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False, phone: bool = False, stencil: bool = False):

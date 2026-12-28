@@ -34,6 +34,22 @@ def test_format_chat_short_hash_no_chat() -> None:
     assert format_chat_short_hash(None) == "No active agent"
 
 
+def test_format_agent_menu_label_displays_agent_name_and_topic() -> None:
+    from distr.gui.oracle.menu import format_agent_menu_label
+
+    assert format_agent_menu_label("Hayley Williams", "Dictation speed") == "Hayley Williams - Dictation speed"
+    assert format_agent_menu_label("Nova", "Nova") == "Nova"
+    assert format_agent_menu_label("Nova", "New conversation") == "Nova"
+    assert format_agent_menu_label("Atlas", "Atlas - Architecture review") == "Atlas - Architecture review"
+    assert (
+        format_agent_menu_label(
+            "Lhama",
+            "why is property such a good investment and can you start",
+        )
+        == "Lhama - why is property such a..."
+    )
+
+
 def test_chat_submenu_orders_manage_before_new_chat() -> None:
     import inspect
 
@@ -41,9 +57,9 @@ def test_chat_submenu_orders_manage_before_new_chat() -> None:
 
     source = inspect.getsource(MenuTrayMixin.create_menu)
     manage_idx = source.index('QAction("Manage Agents"')
-    new_chat_idx = source.index('QAction("New agent conversation"')
-    chat_id_idx = source.index("self.chat_id_menu_item")
-    assert manage_idx < new_chat_idx < chat_id_idx
+    new_chat_idx = source.index('QAction("Create New Agent"')
+    assert manage_idx < new_chat_idx
+    assert 'QAction("No active agent"' not in source
 
 
 def test_new_chat_action_opens_the_chat_surface() -> None:
@@ -125,21 +141,41 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
         for action in tray.menu.actions()
         if not action.isSeparator()
     ]
-    assert top_level == [
+    assert top_level[:-2] == [
         "Listening",
         "Hands-Free Mode: OFF",
-        "Echo Cancellation (AEC)",
         "Basejump Live",
         "Stop Dictating",
         "Agents",
         "Development",
         "Actions",
-        "Snippets",
+        "Manage Snippets",
+        "Monk Mode",
+        "Link Telegram...",
         "Skin",
         "Preferences",
-        "About DecisionsAI",
-        "Quit",
     ]
+    assert top_level[-2:] == [tray.about_action.text(), tray.exit_action.text()]
+    raw_top_actions = tray.menu.actions()
+    live_idx = raw_top_actions.index(tray.live_desktop_action)
+    assert raw_top_actions[live_idx - 1].isSeparator()
+    monk_idx = raw_top_actions.index(tray.monk_mode_action)
+    assert raw_top_actions[monk_idx - 1].isSeparator()
+    assert raw_top_actions[monk_idx + 1] is tray.telegram_status_action
+
+    raw_pref_actions = tray.preferences_submenu.actions()
+    pref_labels = [a.text() for a in raw_pref_actions if not a.isSeparator()]
+    assert pref_labels[:3] == [
+        "Manage Preferences",
+        "Echo Cancellation (AEC)",
+        "Manage Monk Mode",
+    ]
+    assert "Monk Mode" not in pref_labels
+    aec_idx = raw_pref_actions.index(tray.voice_processing_action)
+    assert raw_pref_actions[aec_idx - 1].isSeparator()
+    assert raw_pref_actions[aec_idx + 1].isSeparator()
+    assert tray.snippets_submenu is None
+    assert tray.manage_snippets_action.menu() is None
     development_items = [
         action.text()
         for action in tray.development_submenu.actions()
@@ -147,15 +183,16 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
     ]
     assert development_items == [
         "Manage Development",
-        "Planning",
+        "New Thread",
         "Incoming",
         "Automations",
-        "Workflows",
-        "Boards",
         "Terminals",
+        "Reports",
+        "Planning",
         "Pinned Threads",
-        "New Thread",
+        "Boards",
     ]
+    assert "Workflows" not in development_items
     assert tray.planning_menu_action.menu() is tray.planning_submenu
     assert tray.pinned_development_menu_action.isVisible() is False
 
@@ -164,7 +201,11 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
         "get_development_boards_for_menu",
         lambda: [("database", "7", "Delivery", "", 7, True, False)],
     )
-    terminal_rows = [(7, "Delivery project", True, True), (8, "Idle project", True, False)]
+    terminal_rows = [
+        (7, "Delivery project", True, True),
+        (8, "Idle project", True, False),
+        (9, "No commands project", False, False),
+    ]
     monkeypatch.setattr(menu_module, "get_projects_for_menu", lambda: list(terminal_rows))
     tray.settings = {"accepted_eula": True}
     tray._check_eula_accepted = lambda: True
@@ -173,6 +214,34 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
     tray._open_web_url = opened.append
     tray._handle_project_from_menu = terminals.append
     tray._rebuild_project_menu_items()
+    tray._rebuild_terminal_menu_items()
+    terminal_labels = [a.text() for a in tray._terminal_menu_actions]
+    assert terminal_labels == ["Delivery project", "Idle project"]
+    assert "No commands project" not in terminal_labels
+
+    # Telegram status action: unlinked opens Preferences -> Third Party Vendors
+    tray._refresh_telegram_status_action({"connected_accounts": []}, eula_accepted=True)
+    assert tray.telegram_status_action.text() == "Link Telegram..."
+    assert tray.telegram_status_action.isCheckable() is False
+    assert tray.telegram_status_action.isEnabled() is True
+    monkeypatch.setattr(menu_module, "is_telegram_connected_in_settings", lambda _s=None: False)
+    tray._open_telegram_settings_from_menu()
+    assert opened.pop() == "/settings#thirdparty"
+
+    # Telegram status action: linked is checked and disabled (cannot disable from tray)
+    monkeypatch.setattr(
+        menu_module,
+        "is_telegram_connected_in_settings",
+        lambda s=None: bool(s and s.get("connected_accounts")),
+    )
+    tray._refresh_telegram_status_action(
+        {"connected_accounts": [{"provider": "telegram", "user_id": 12345}]},
+        eula_accepted=True,
+    )
+    assert tray.telegram_status_action.text() == "Telegram Connected"
+    assert tray.telegram_status_action.isCheckable() is True
+    assert tray.telegram_status_action.isChecked() is True
+    assert tray.telegram_status_action.isEnabled() is False
     board_actions = [action for action in tray.projects_submenu.actions() if not action.isSeparator()]
     assert [action.text() for action in board_actions] == ["Manage Boards", "Delivery"]
     assert board_actions[1].menu() is None
@@ -236,7 +305,7 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
         if not action.isSeparator()
     ]
     assert development_items[-6:] == [
-        "New Thread",
+        "Boards",
         "Recent 1",
         "Recent 2",
         "Recent 3",
@@ -245,10 +314,10 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
     ]
     assert all(action.menu() is None for action in tray._development_thread_actions)
     menu_actions = tray.development_submenu.actions()
-    new_thread_index = menu_actions.index(tray.new_development_action)
-    assert menu_actions[new_thread_index + 1] is tray._recent_development_separator
-    assert menu_actions[new_thread_index + 1].isSeparator()
-    assert menu_actions[new_thread_index + 2] is tray._development_thread_actions[0]
+    boards_index = menu_actions.index(tray.projects_menu_action)
+    assert menu_actions[boards_index + 1] is tray._recent_development_separator
+    assert menu_actions[boards_index + 1].isSeparator()
+    assert menu_actions[boards_index + 2] is tray._development_thread_actions[0]
     tray._development_thread_actions[0].trigger()
     assert opened[-1] == "/development/threads/1/"
 

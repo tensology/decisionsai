@@ -253,6 +253,8 @@ def register_crud_routes(router: APIRouter) -> None:
                 from distr.core.db.projects import Project
                 development_project = session.get(Project, root_chat.project_id) if owned_by_development and root_chat.project_id else None
                 if owned_by_development:
+                    from distr.core.comms.thread_summary import build_thread_executive_summary
+
                     sent_response_ids = sent_reply_response_ids(session, root_chat.id)
                     internal_notice_ids = proactive_internal_response_ids(session, root_chat.id)
                     for message in messages:
@@ -263,6 +265,21 @@ def register_crud_routes(router: APIRouter) -> None:
                             message["source_reply_eligible"] = False
                         if response_id in sent_response_ids:
                             message["source_reply_sent"] = True
+                        turn = turns_by_row.get(int(response_id)) if response_id is not None else None
+                        turn_status = str((turn or {}).get("status") or "completed").strip().lower()
+                        turn_verification = None
+                        for ev in reversed((turn or {}).get("events") or []):
+                            meta = ev.get("metadata") if isinstance(ev, dict) else None
+                            if isinstance(meta, dict) and isinstance(meta.get("verification"), dict):
+                                turn_verification = meta["verification"]
+                                break
+                        needs_input = turn_status in {"waiting", "blocked", "needs_input"}
+                        message["executive_summary"] = build_thread_executive_summary(
+                            str(message.get("content") or ""),
+                            status=turn_status,
+                            verification=turn_verification,
+                            needs_input=needs_input,
+                        )
                 total_messages = len(messages)
                 has_more_messages = False
                 visible_messages = messages

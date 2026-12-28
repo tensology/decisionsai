@@ -25,11 +25,66 @@ RISKY_EN = re.compile(
 )
 
 RISKY_I18N = re.compile(
-    r"\b(envía|enviar|envia|borra|borrar|elimina|eliminar|compra|comprar|paga|pagar|publicar|"
-    r"transferir|contraseña|iniciar sesión|envoie|envoyer|supprime|supprimer|effacer|acheter|payer|"
-    r"mot de passe|sende|senden|lösche|löschen|kaufen|bezahlen|passwort|kennwort|apagar|excluir|senha)\b",
+    r"\b(envía|enviar|envia|borra|borrar|elimina|eliminar|compra|comprar|paga|pagar|publicar|compartir|compartilhar|"
+    r"transferir|contraseña|iniciar sesión|envoie|envoyer|supprime|supprimer|effacer|acheter|payer|commander|publier|partager|"
+    r"mot de passe|sende|senden|lösche|löschen|entfernen|kaufen|bezahlen|kostenpflichtig|veröffentlichen|teilen|"
+    r"passwort|kennwort|apagar|excluir|senha|acquista|pubblica|condividi|betalen|kopen|verwijderen|verzenden|delen|"
+    r"оплатить|купить|удалить|отправить|опубликовать|zapłać|kup|usuń|wyślij|"
+    r"donate|withdraw|bid|reserve|book\s+(?:now|it|this|room|flight|ticket|table)|"
+    r"deactivate\s+account|close\s+account|format\s+(?:disk|drive|card))\b",
     re.I,
 )
+
+# Priority-ordered cost categories adapted from Opensky's `app/controls/cost.js` (MIT).
+# First match wins so the highest-consequence reading is always surfaced to the user.
+COST_CATEGORY_ORDER: tuple[str, ...] = ("pay", "delete", "run", "send", "move", "agree")
+DECLARED_COST_EFFECTS: frozenset[str] = frozenset(COST_CATEGORY_ORDER)
+
+_COST_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "pay",
+        re.compile(
+            r"\b(pay(?:ment)?|buy|purchase|check ?out|subscribe|donate|transfer|withdraw|bid|reserve|"
+            r"book(?:\s+(?:now|it|this|room|flight|ticket|table))?|(?:place|complete|submit|confirm)\s+(?:your|my|the)?\s*"
+            r"(?:order|booking|payment|purchase)|order\s+now|pagar|comprar|payer|acheter|commander|bezahlen|kaufen|"
+            r"kostenpflichtig|acquista|betalen|kopen|оплатить|купить|zapłać|kup)\b",
+            re.I,
+        ),
+    ),
+    (
+        "delete",
+        re.compile(
+            r"\b(delete|remove|erase|trash|discard|uninstall|wipe|destroy|don['\u2019]?t\s+save|"
+            r"clear\s+(?:all|history|data)|empty\s+(?:trash|bin|recycle\s+bin)|(?:close|deactivate)\s+account|"
+            r"reset\s+(?:all|everything|settings|device)|format\s+(?:disk|drive|card)|"
+            r"eliminar|borrar|supprimer|effacer|löschen|entfernen|excluir|apagar|verwijderen|удалить|usuń)\b",
+            re.I,
+        ),
+    ),
+    ("run", re.compile(r"\b(run\s+script|execute|install|sudo|rm\s+-rf|drop\s+table)\b", re.I)),
+    (
+        "send",
+        re.compile(
+            r"\b(send|post|publish|share|submit|tweet|invite|enviar|publicar|compartir|compartilhar|"
+            r"envoyer|publier|partager|senden|veröffentlichen|teilen|pubblica|condividi|verzenden|delen|"
+            r"отправить|опубликовать|wyślij)\b",
+            re.I,
+        ),
+    ),
+    ("move", re.compile(r"\b(move\s+to|rename|replace\s+existing)\b", re.I)),
+    ("agree", re.compile(r"\b(allow|grant\s+access|accept\s+terms|authorize|approve)\b", re.I)),
+)
+
+
+def classify_action_cost(text: str | None) -> str | None:
+    """Classify control/action text into the highest-cost category (`pay|delete|run|send|move|agree`)."""
+    if not text:
+        return None
+    for reading in text_readings(text):
+        for cat, pat in _COST_PATTERNS:
+            if pat.search(reading):
+                return cat
+    return None
 
 RISKY_CJK_AR = re.compile(
     "أرسل|احذف|ادفع|كلمة المرور|发送|删除|购买|付款|支付|密码|刪除|購買|密碼|送信|削除|購入|支払|パスワード|삭제|결제|비밀번호"

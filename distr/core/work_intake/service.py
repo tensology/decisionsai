@@ -886,6 +886,18 @@ class OrchestratorIntakeService:
             or (intake.metadata or {}).get("active_project_id")
             or (intake.metadata or {}).get("project_name")
         )
+        # Short conversational confirmations ("do it", "go ahead", "send it", "yes")
+        # with no project scope belong to the active conversational agent (e.g. confirming
+        # an image re-render or reply), never to the project work-readiness gate.
+        if not project_scope and re.fullmatch(
+            r"(?:do\s+it|go\s+ahead|go\s+for\s+it|send\s+it|render\s+it|make\s+it|proceed|yes(?:\s+please)?|yep|yeah|sure|ok(?:ay)?|sounds?\s+good|looks?\s+good)[.!?]*",
+            value.strip(),
+            re.I,
+        ):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Short conversational confirmation with no project scope; leave to the conversational agent",
+            )
         casual = bool(_CASUAL_CHAT_RE.search(value))
         work_intent = _has_work_intent(value)
         # "Run the <desktop action>" is a saved desktop action, not project work.

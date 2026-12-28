@@ -1,4 +1,4 @@
-() => {
+(options = {}) => {
   // Raw layout read of the rendered page: one record per visible element, with its
   // computed box and the CSS that decides how it is laid out. Python reduces it to
   // the stencil DSL (layout_probe.py). Keys are stable across viewport changes on the
@@ -153,6 +153,8 @@
     pw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
     ph: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
     bg: bodyBg[3] > 0.04 ? bodyBg : (htmlBg[3] > 0.04 ? htmlBg : [255, 255, 255, 1]),
-    records, truncated: records.length >= MAX_RECORDS,
+    // Phase 2 stores geometry only. Never send text, field values or URLs to evidence.
+    records: options?.geometryOnly ? records.map(({ k, p, t, r }) => ({ k, p, t, r })) : records,
+    truncated: records.length >= MAX_RECORDS,
   };
 }

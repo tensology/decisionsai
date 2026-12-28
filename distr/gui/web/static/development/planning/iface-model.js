@@ -9,6 +9,14 @@ import { hideJunkPages } from './page-filter.js?v=20261112-skip';
 import { layoutSitemapTree } from './sitemap-tree-layout.js?v=20261213-affine-p2';
 
 export const NODE = { w: 200, h: 168, guideH: 96, partH: 120, quietH: 56, gapX: 64, gapY: 56, laneGap: 88, laneHead: 34, linkGap: 48 };
+export const OVERVIEW_NODE = { w: 176, h: 126, gapX: 36, gapY: 32, laneGap: 56, laneHead: 36 };
+export const AUTH_ZONES = [
+    { id: 'public', label: 'Public' },
+    { id: 'workspace', label: 'Workspace' },
+    { id: 'share', label: 'Client Share' },
+    { id: 'admin', label: 'Admin' },
+];
+const AUTH_ZONE_IDS = new Set(AUTH_ZONES.map((z) => z.id));
 export const LANES = [
     { id: 'public', label: 'Public (Outside)' },
     { id: 'auth', label: 'Authentication' },
@@ -19,7 +27,49 @@ export const LANES = [
 ];
 const LAYERS = new Set(LANES.map((lane) => lane.id));
 const AUTH_ROUTE = /(^|\/)(login|log-in|logout|signout|sign-out|register|signup|sign-up|activate|activation|resend-activation|forgot-password|reset-password|confirm-reset-password|validate-reset-link|validate-password|change-password|change-email|confirm-email|oauth|sso|auth|session)(\/|$)/i;
-const APP_ROUTE = /^\/(account|profile|dashboard|orders|cart|checkout|wishlist|my-[^/]*|settings|billing|quotes|invoices|messages|notifications|members|portal|valuecard)(\/|$)/i;
+const APP_ROUTE = /^\/(account|profile|dashboard|orders|cart|checkout|wishlist|my-[^/]*|settings|billing|quotes|invoices|messages|notifications|members|portal|valuecard|workspace|charters|trips|clients|holds|passports|projects|boards|app)(\/|$)/i;
+const SHARE_ROUTE = /^\/(share|preview|public-link|invite|guest|client-portal|client-share)(\/|$)|\/(share|preview|brochure|itinerary|proposal)\/:(token|share_token|uuid)\b|:(share_token|preview_token)\b/i;
+const ADMIN_ROUTE = /^\/(admin|staff|ops|superuser|manage|backoffice)(\/|$)/i;
+
+export function classifyAuthZone(node = {}, screen = null, access = '') {
+    const explicit = String(node.authZone || node.auth_zone || screen?.attrs?.auth_zone || '').toLowerCase();
+    if (AUTH_ZONE_IDS.has(explicit)) return explicit;
+    const route = String(node.route || screen?.attrs?.route || '');
+    const template = String(node.template || '').toLowerCase();
+    const id = String(screen?.attrs?.id || node.screenKey || '');
+    if (ADMIN_ROUTE.test(route) || template.startsWith('admin/') || /(^|-)admin($|-)/.test(id)) return 'admin';
+    if (SHARE_ROUTE.test(route)) return 'share';
+    if (access === 'signed-in' || node.auth === true || APP_ROUTE.test(route)) return 'workspace';
+    return 'public';
+}
+
+export function nodeHealthState(node = {}, shot = null) {
+    const health = shot?.health && typeof shot.health === 'object' ? shot.health : null;
+    if (health) {
+        const statusCode = Number(health.status_code || 200);
+        const consoleCount = Number(health.console_errors?.count || 0);
+        const failedReq = Number(health.failed_requests || 0);
+        if (health.redirected_to_login || statusCode === 401 || statusCode === 403) {
+            return { status: 'auth', label: 'Auth-gated', details: `Auth-gated (HTTP ${statusCode})` };
+        }
+        if (statusCode >= 400 || consoleCount > 0 || failedReq > 0) {
+            const parts = [];
+            if (statusCode >= 400) parts.push(`HTTP ${statusCode}`);
+            if (consoleCount > 0) parts.push(`${consoleCount} console error${consoleCount === 1 ? '' : 's'}`);
+            if (failedReq > 0) parts.push(`${failedReq} failed request${failedReq === 1 ? '' : 's'}`);
+            return { status: 'error', label: 'Error', details: parts.join(', ') };
+        }
+        return {
+            status: 'live',
+            label: `Live ${statusCode}`,
+            details: health.mobile_overflow ? `Live ${statusCode} (mobile overflow)` : `Live ${statusCode}`,
+        };
+    }
+    if (shot?.notFound) return { status: 'error', label: 'Not found', details: 'Page returned 404' };
+    if (shot?.image || shot?.full) return { status: 'live', label: 'Live', details: 'Captured screenshot available' };
+    if (node.reality === 'planned' || node.status === 'missing') return { status: 'planned', label: 'Planned', details: 'Planned screen (not captured yet)' };
+    return { status: 'planned', label: 'Code', details: 'In source code (not captured yet)' };
+}
 
 const API = /\.(xml|txt|json|csv|ics|pdf)$|^\/(api|media|static|assets|feeds?)(\/|$)|:path\b/i;
 const EXIT = /(^|\/)(logout|signout|sign-out|redirect|send-again|go)(\/|$)/i;
@@ -163,7 +213,7 @@ export function pageLayer(node = {}, screen = null, access = '') {
 
 // sitemap: workspace.sitemap (may be null), screens: parseWireframe(...).screens, captures: pageCaptureFor(...)
 // meta: readSidecar(content, 'wire').nodes keyed by screen attrs.id.
-export function buildIfaceModel({ sitemap = null, screens = [], captures = null, meta = {}, source = '' } = {}) {
+export function buildIfaceModel({ sitemap = null, screens = [], captures = null, meta = {}, source = '', includeOrphans = false } = {}) {
     const graph = connectedSitemap(sitemap || {}, screens);
     const byScreen = new Map(screens.map((s) => [String(s.id), s]));
     const comments = screenComments(source);
@@ -184,6 +234,7 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         const method = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(rawMethod) ? rawMethod : '';
         const access = pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
         const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
+        const authZone = classifyAuthZone({ ...base, screenKey }, screen, access);
         const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' ? 'endpoint' : 'page');
         const summary = [];
         const stencilBlocks = [];
@@ -198,7 +249,11 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         };
         if (screen) collect(screen);
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
-        nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, status, summary, stencilBlocks,
+        const reality = base.reality || (shot?.image ? 'live' : (base.view || base.template ? 'code' : 'planned'));
+        const health = nodeHealthState({ ...base, reality, status }, shot);
+        nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, authZone, reality, health,
+            sourceFile: base.sourceFile || '', sourceLine: base.sourceLine ?? null, sampleRoute: base.sampleRoute || '', actions: base.actions || [],
+            status, summary, stencilBlocks,
             shape, shapeSource: sidecar?.shape ? 'sidecar' : 'default', note, method, links: sidecar?.links || {},
             // Storyboard shots: position in the board text and the board's manual order (null = none).
             textIndex: screen ? textPos.get(screen) : 100000 + nodes.length,
@@ -211,7 +266,8 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
     for (const n of graph.nodes) {
         const screen = n.screenId ? byScreen.get(n.screenId) : null;
         if (screen) used.add(String(screen.id));
-        add({ key: `s:${n.id}`, sitemapId: n.id, label: n.label, route: n.route, template: n.template, view: n.view, status: n.status, auth: n.auth }, screen);
+        add({ key: `s:${n.id}`, sitemapId: n.id, label: n.label, route: n.route, template: n.template, view: n.view, status: n.status, auth: n.auth,
+            authZone: n.authZone, reality: n.reality, sourceFile: n.sourceFile, sourceLine: n.sourceLine, sampleRoute: n.sampleRoute, actions: n.actions }, screen);
     }
     for (const screen of screens) {
         if (used.has(String(screen.id))) continue;
@@ -289,9 +345,41 @@ const a = bySitemap.get(e.from), b = bySitemap.get(e.to);
     markChromeEdges(nodes, edges);
     const states = pageStates(source, meta);
     for (const node of nodes) node.state = states.get(node.screenKey) || states.get(node.key) || 'normal';
+    // Quarantine stale / deleted screens out of the primary canvas grid into model.orphans.
+    const orphans = (graph.orphans || []).map((o) => ({
+        key: `orphan:${o.id || o.route || o.label}`,
+        screenKey: o.id || '',
+        label: String(o.label || o.route || 'Orphan'),
+        route: String(o.route || ''),
+        reality: 'stale',
+        reason: 'unreachable in scan',
+    }));
+    const activeNodes = [];
+    const quarantinedKeys = new Set();
+    for (const node of nodes) {
+        const isStale = !includeOrphans && (node.state === 'deleted' || STALE_LABEL.test(node.label || '') || node.reality === 'stale');
+        if (isStale) {
+            quarantinedKeys.add(node.key);
+            orphans.push({
+                key: node.key,
+                screenId: node.screenId,
+                screenKey: node.screenKey,
+                label: node.label,
+                route: node.route,
+                reality: 'stale',
+                reason: node.state === 'deleted' || STALE_LABEL.test(node.label || '') ? 'stale (removed from code)' : 'orphan',
+            });
+        } else {
+            activeNodes.push(node);
+        }
+    }
+    const activeByKey = new Map(activeNodes.map((n) => [n.key, n]));
+    const activeEdges = quarantinedKeys.size
+        ? edges.filter((e) => !quarantinedKeys.has(e.from) && !quarantinedKeys.has(e.to))
+        : edges;
     // Outlined counts real pages only (guidance and endpoints are not pages).
-    return { nodes, edges, byKey, coverage: graph.coverage, note: graph.note, hidden,
-        outlined: nodes.filter((n) => n.screenId && n.lane !== 'guidance' && n.kind !== 'endpoint').length };
+    return { nodes: activeNodes, edges: activeEdges, byKey: activeByKey, orphans, coverage: graph.coverage, note: graph.note, hidden,
+        outlined: activeNodes.filter((n) => n.screenId && n.lane !== 'guidance' && n.kind !== 'endpoint').length };
 }
 
 export function focusIfaceJourney(model, anchor) {
@@ -580,11 +668,96 @@ function layoutStrip(model) {
     return { lanes, width, height: NODE.laneHead + height + 10, cols: ordered.length, large: false, strip: true, focus: 'strip' };
 }
 
+// 30,000 ft Overview layout: groups pages by Auth Zone (Public, Workspace, Client Share, Admin)
+// and Journey Swimlanes derived from real navigation links and route hierarchy.
+function layoutOverview(model, { aspect = 1.6 } = {}) {
+    const lanes = [];
+    let y = 0;
+    let width = OVERVIEW_NODE.w;
+    const total = model.nodes.length || 1;
+    const cols = Math.max(3, Math.min(8, Math.round(Math.sqrt(total * aspect * 1.15))));
+    const stepX = OVERVIEW_NODE.w + OVERVIEW_NODE.gapX;
+    for (const zone of AUTH_ZONES) {
+        const rows = model.nodes
+            .filter((n) => (n.authZone || 'public') === zone.id && n.kind !== 'endpoint')
+            .sort((a, b) => (a.route || '').localeCompare(b.route || '') || (a.label || '').localeCompare(b.label || ''));
+        if (!rows.length) continue;
+        const { chains, rest } = flowClusters(rows, model.edges || []);
+        const top = y;
+        y += OVERVIEW_NODE.laneHead;
+        let col = 0;
+        let rowH = 0;
+        const wrap = () => { if (col) { y += rowH + OVERVIEW_NODE.gapY; col = 0; rowH = 0; } };
+        const place = (node) => {
+            if (col >= cols) wrap();
+            node.x = col * stepX;
+            node.y = y;
+            node.w = OVERVIEW_NODE.w;
+            node.h = OVERVIEW_NODE.h;
+            node.pinned = false;
+            width = Math.max(width, node.x + node.w);
+            rowH = Math.max(rowH, node.h);
+            col += 1;
+        };
+        for (const chain of chains) {
+            if (chain.length > 1 && col > 0 && col + chain.length > cols) wrap();
+            chain.forEach(place);
+        }
+        rest.forEach(place);
+        wrap();
+        const healthCounts = { live: 0, auth: 0, error: 0, planned: 0 };
+        for (const n of rows) {
+            const st = n.health?.status || 'planned';
+            if (st in healthCounts) healthCounts[st] += 1;
+        }
+        lanes.push({
+            id: zone.id,
+            label: zone.label,
+            count: rows.length,
+            healthCounts,
+            x: -14,
+            y: top,
+            h: y - top - OVERVIEW_NODE.gapY + 14,
+        });
+        y += OVERVIEW_NODE.laneGap - OVERVIEW_NODE.gapY;
+    }
+    // Keep any endpoints or unzoned nodes visible at the bottom if present.
+    const endpoints = model.nodes.filter((n) => n.kind === 'endpoint');
+    if (endpoints.length) {
+        const top = y;
+        y += OVERVIEW_NODE.laneHead;
+        let col = 0;
+        for (const n of endpoints) {
+            if (col >= cols) { y += NODE.quietH + OVERVIEW_NODE.gapY; col = 0; }
+            n.x = col * stepX;
+            n.y = y;
+            n.w = OVERVIEW_NODE.w;
+            n.h = NODE.quietH;
+            n.pinned = false;
+            width = Math.max(width, n.x + n.w);
+            col += 1;
+        }
+        y += NODE.quietH + OVERVIEW_NODE.gapY;
+        lanes.push({ id: 'ajax', label: 'Endpoints', count: endpoints.length, x: -14, y: top, h: y - top - OVERVIEW_NODE.gapY + 14 });
+        y += OVERVIEW_NODE.laneGap - OVERVIEW_NODE.gapY;
+    }
+    for (const lane of lanes) lane.w = width + 28;
+    return {
+        lanes,
+        width,
+        height: Math.max(OVERVIEW_NODE.h, y - OVERVIEW_NODE.laneGap + OVERVIEW_NODE.gapY),
+        cols,
+        large: false,
+        altitude: 'overview',
+    };
+}
+
 // Lanes stacked top to bottom. A connected chain is its own row, with linkGap of open space between cards.
 // Pages with no flow stay in a wrapped grid. Compact "not found" cards start a new row. `aspect` is canvas
 // width / height so the board fits the viewport about right.
-export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false, mode = 'auto', collapsed = null, treeDirection = 'right' } = {}) {
+export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false, mode = 'auto', altitude = 'flows', collapsed = null, treeDirection = 'right' } = {}) {
     if (strip) return layoutStrip(model);
+    if (altitude === 'overview') return layoutOverview(model, { aspect });
     if (mode === 'tree') {
         for (const n of model.nodes || []) n.pinned = false;
         return layoutSitemapTree(model, {

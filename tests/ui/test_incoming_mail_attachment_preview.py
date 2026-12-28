@@ -136,7 +136,7 @@ def test_many_long_attachment_names_show_in_full_and_scroll(page, fixture_base, 
     geometry = track.evaluate("t => ({sw: t.scrollWidth, cw: t.clientWidth, ox: getComputedStyle(t).overflowX, h: t.clientHeight,"
                               " rows: new Set([...t.children].map(c => Math.round(c.getBoundingClientRect().top))).size})")
     assert geometry['ox'] == 'auto' and geometry['sw'] > geometry['cw'], geometry
-    assert geometry['rows'] == 3 and geometry['h'] <= 260, geometry
+    assert geometry['rows'] == 1 and geometry['h'] <= 100, geometry
     chips.last.scroll_into_view_if_needed()
     expect(chips.last).to_be_in_viewport()
     chips.nth(1).click()

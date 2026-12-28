@@ -41,7 +41,7 @@ test('bad JSON is ignored with an error, never thrown', () => {
     assert.equal(F.readSidecar(PAGE, 'wire').error, '');
 });
 test('absent metadata: empty nodes, content unchanged; empty nodes removes the line', () => {
-    assert.deepEqual(F.readSidecar(PAGE, 'wire'), { nodes: {}, body: PAGE, error: '' });
+    assert.deepEqual(F.readSidecar(PAGE, 'wire'), { nodes: {}, frames: [], body: PAGE, error: '' });
     const out = F.writeSidecar(PAGE, 'wire', { customers: { shape: 'square' } });
     assert.equal(F.writeSidecar(out, 'wire', {}), PAGE);
     assert.equal(F.updateNodeMeta(out, 'wire', { key: 'customers', patch: { shape: 'page' } }).content, PAGE);   // page = default
@@ -72,8 +72,8 @@ test('mermaid: %% prefix, native ids, no shapes', () => {
     assert.throws(() => F.updateNodeMeta(FLOW, 'mermaid', { key: 'A', patch: { shape: 'circle' } }), /set in the diagram itself/);
     assert.deepEqual(F.readSidecar(FLOW + '%% decisions-flow: {"v":1,"nodes":{"A":{"shape":"circle"}}}\n', 'mermaid').nodes, {});
 });
-test('limits: note 500, unknown shape, 16 KB, link label 120', () => {
-    assert.throws(() => F.updateNodeMeta(PAGE, 'wire', { key: 'customers', patch: { note: 'x'.repeat(501) } }), /at most 500/);
+test('limits: note 2000, unknown shape, 16 KB, link label 120', () => {
+    assert.throws(() => F.updateNodeMeta(PAGE, 'wire', { key: 'customers', patch: { note: 'x'.repeat(2001) } }), /at most 2000/);
     assert.throws(() => F.updateNodeMeta(PAGE, 'wire', { key: 'customers', patch: { shape: 'star' } }), /Unknown node shape "star"/);
     const many = {}; for (let i = 0; i < 40; i += 1) many[`customers`] = { note: 'y'.repeat(500) };
     const big = 'flowchart LR\n' + Array.from({ length: 40 }, (_, i) => `  N${i} --> M${i}\n`).join('');

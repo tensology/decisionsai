@@ -196,16 +196,39 @@ def update_agent(agent_id: int, *, name: Optional[str] = None, role: Optional[st
 
 
 def delete_agent(agent_id: int) -> dict:
-    """Really delete a non-primary agent: its conversations, group seats, prefs and private memory."""
+    """Really delete an agent: its conversations, group seats, prefs and private memory.
+
+    If the agent is currently primary and another agent exists, promotes the next
+    remaining agent to primary before deleting so the user is never trapped.
+    """
     from distr.core.chat import cleanup_chat_dependencies, remove_chat_transcript_audit_events
+    from distr.core.db import PrimaryChatAgent
 
     agent_id = int(agent_id)
+    promoted_agent_id = None
+    promoted_chat_id = None
     with get_session() as session:
         agent = session.get(ChatAgent, agent_id)
         if not agent:
             raise GroupError("Agent not found.")
         if primary_agent_id(session) == agent_id:
-            raise GroupError("Make another agent primary before deleting this one.")
+            fallback = (
+                session.query(ChatAgent)
+                .outerjoin(ChatAgentPrefs, ChatAgentPrefs.agent_id == ChatAgent.id)
+                .filter(ChatAgent.id != agent_id)
+                .order_by(ChatAgentPrefs.sort_order.asc().nullslast(), ChatAgent.id.asc())
+                .first()
+            )
+            if fallback is None:
+                raise GroupError("Cannot delete the last remaining agent.")
+            row = session.get(PrimaryChatAgent, 1)
+            if row is not None:
+                row.agent_id = fallback.id
+            else:
+                session.add(PrimaryChatAgent(id=1, agent_id=fallback.id))
+            promoted_agent_id = int(fallback.id)
+            promoted_chat_id = int(fallback.main_chat_id) if fallback.main_chat_id else None
+            session.flush()
         chat_ids = {row.chat_id for row in session.query(AgentConversation).filter(AgentConversation.agent_id == agent_id)}
         if agent.main_chat_id:
             chat_ids.add(agent.main_chat_id)
@@ -253,7 +276,26 @@ def delete_agent(agent_id: int) -> dict:
         delete_agent_memories(agent_id)
     except Exception:
         logger.warning("Agent %s memory cleanup failed", agent_id, exc_info=True)
-    return {"deleted_agent_id": agent_id, "deleted_chat_ids": deleted}
+    if promoted_chat_id is not None:
+        try:
+            from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+            current_settings = load_settings_from_db() or {}
+            updates = {}
+            if current_settings.get("agent_current_chat_id") in deleted:
+                updates["agent_current_chat_id"] = promoted_chat_id
+            if current_settings.get("last_chat_id") in deleted:
+                updates["last_chat_id"] = promoted_chat_id
+            if updates:
+                save_settings_to_db(updates)
+        except Exception:
+            logger.debug("Could not update active chat pointers after deleting primary agent", exc_info=True)
+    return {
+        "deleted_agent_id": agent_id,
+        "deleted_chat_ids": deleted,
+        "promoted_agent_id": promoted_agent_id,
+        "promoted_chat_id": promoted_chat_id,
+    }
 
 
 def peer_summary(agent_id: int) -> str:

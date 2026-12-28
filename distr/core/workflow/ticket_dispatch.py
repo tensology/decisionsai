@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from distr.core.db import get_session
@@ -177,3 +178,87 @@ def build_ticket_run_item(
             "context": context,
             "run_metadata": metadata,
         }
+
+
+class DurableTicketDispatch:
+    """Opt-in coordinator for explicitly scoped Kanban tickets.
+
+    The existing serial queue stays unchanged. Call enqueue with hydrated items
+    and their reviewed scopes, then call serve on the coordinator. The launch
+    callback starts an isolated worker and returns immediately. Only the trusted
+    coordinator may supply receipts after checking the candidate.
+    """
+
+    def __init__(self, project_folder, *, db_path=None, ttl=300, graph=None):
+        from .durable_scheduler import DurableScheduler
+
+        self.scheduler = DurableScheduler(project_folder, db_path, ttl=ttl, graph=graph)
+
+    def enqueue(self, workflow_id, items):
+        batch = []
+        for item in items:
+            metadata = item["run_metadata"]
+            folder = metadata.get("project_folder")
+            if not folder or Path(folder).resolve() != self.scheduler.root:
+                raise ValueError("ticket belongs to a different repository")
+            if str(metadata.get("ticket_id", item["ticket_id"])) != str(item["ticket_id"]):
+                raise ValueError("ticket identity changed")
+            ref = compact_ticket_run_ref({**metadata, "ticket_id": item["ticket_id"]})
+            if not ref.get("project_id") or not ref.get("board_id"):
+                raise ValueError("missing project or board identity")
+            spec = {k: item[k] for k in ("file_scope", "read_paths", "read_only", "renames", "scope_unresolved",
+                                        "graph_refs", "restrictions", "interface_contract", "acceptance_checks",
+                                        "relay_approval", "worker_hosts", "is_sensitive", "needs_clarification",
+                                        "resources", "depends_on", "complexity_kind") if k in item}
+            batch.append({**spec, **ref, "workflow_id": int(workflow_id)})
+        return self.scheduler.enqueue(batch)
+
+    def dispatch_next(self):
+        token = self.scheduler.take()
+        if token is None:
+            return None
+        try:
+            spec = token["spec"]
+            item = hydrate_ticket_run_ref(spec, spec["workflow_id"], automatic=True)
+            metadata = item["run_metadata"]
+            folder = metadata.get("project_folder")
+            if not folder or Path(folder).resolve() != self.scheduler.root:
+                raise ValueError("ticket repository changed after reservation")
+            metadata["scheduler_attempt"] = token["attempt"]
+            metadata["scheduler_generation"] = token["generation"]
+            if token.get("impact"):
+                from .board_scheduler import BoardLeaseScheduler, compile_altitude_packet, render_altitude_prompt
+                packet = compile_altitude_packet(
+                    project_key=str(spec["project_id"]), ticket_id=spec["ticket_id"],
+                    planning_summary=item.get("context", ""), owned_paths=spec.get("file_scope", []),
+                    restrictions=spec.get("restrictions", []), acceptance_checks=spec.get("acceptance_checks", []),
+                    interface_contract=spec.get("interface_contract", ""), impact=token["impact"],
+                    scheduler=BoardLeaseScheduler(self.scheduler.root, self.scheduler.db_path),
+                )
+                metadata["impact_revision"] = token["impact"]["revision"]
+                metadata["context_digest"] = self.scheduler.graph.save_evidence(
+                    packet["altitude_2_architecture"]["context"])
+                item["context"] = render_altitude_prompt(packet)
+                item["altitude_packet"] = packet
+            if not self.scheduler.renew(token):
+                return None
+            return item, token
+        except Exception:
+            self.scheduler.release(token)
+            raise
+
+    def serve(self, launch, stop, *, poll_seconds=0.25):
+        """Poll for expiry as well as new receipts. No persistent thread on import."""
+        while not stop.is_set():
+            try:
+                dispatch = self.dispatch_next()
+            except ValueError:
+                logger.exception("Durable ticket scope rejected")
+                stop.wait(poll_seconds)
+                continue
+            if dispatch is None:
+                stop.wait(poll_seconds)
+                continue
+            # A transport error can mean the worker already started. Retain its
+            # lease until reconciliation or expiry rather than dispatch twice.
+            launch(*dispatch)

@@ -75,21 +75,13 @@
     }
 
     .primary-nav .nav-tab {
-        gap: 0 !important;
         padding-left: 0.625rem;
         padding-right: 0.625rem;
     }
 
     .primary-nav .nav-tab-label {
         max-width: 8rem;
-        margin-left: 0.375rem;
-    }
-
-    .primary-nav .nav-tab:not(.active):not(:hover):not(:focus-visible):not(:focus-within) .nav-tab-label {
-        max-width: 0;
-        margin-left: 0;
-        opacity: 0;
-        transform: translateX(-0.25rem);
+        margin-left: 0.25rem;
     }
 
     .primary-nav .nav-tab:hover,
@@ -978,6 +970,8 @@ html[dir="rtl"] select {
 }
 .ollama-filter-chip:hover { background: #333a63; color: #fff; }
 .ollama-filter-chip.is-active { background: #2d5a27; border-color: #3d7a37; color: #fff; }
+.ollama-filter-chip--link { margin-left: auto; text-decoration: none; display: inline-flex; align-items: center; gap: 3px; }
+.ollama-filter-chip--link:hover { background: #333a63; color: #fff; }
 
 /* ── Unified App-Wide Delete Button (matches Snippets trash button everywhere) ── */
 .dai-delete-btn,

@@ -250,3 +250,57 @@ def plan_context_for_project(project_id: Optional[int], max_chars: int = PLAN_SE
         logging.getLogger(__name__).debug("Plan sections unavailable", exc_info=True)
         return "", plan_sections_summary(None)
     return plan_sections_prompt_text(sections, max_chars=max_chars), plan_sections_summary(sections)
+
+
+def approved_graph_spec(project_id: int) -> dict[str, Any]:
+    """Read all approved items, without the model prompt's item or character caps.
+
+    A structured approved document may supply a decisions_graph object with nodes
+    and edges. Free text is never executed or treated as an ownership grant.
+    """
+    import hashlib
+    import json
+
+    from distr.core.db import get_session
+    from distr.core.db.kanban import KanbanTicket
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import PlanItem, PlanWorkspace
+    from distr.core.planning.files import item_text
+
+    nodes, edges = [], []
+    kinds = {"flows": "journey", "wireframe": "screen", "erd": "model"}
+    with get_session() as db:
+        rows = (db.query(PlanItem).join(PlanWorkspace, PlanItem.workspace_id == PlanWorkspace.id)
+                .join(Project, PlanWorkspace.project_id == Project.id)
+                .filter(Project.id == project_id, Project.deleted_at.is_(None),
+                        PlanItem.status == "approved").order_by(PlanItem.id).all())
+        by_source = {}
+        for row in rows:
+            if row.item_type in _RETIRED_TYPES:
+                continue
+            source = f"plan:{row.workspace_id}:item:{row.id}"
+            text = item_text(row.file_path, row.content)
+            revision = hashlib.sha256(json.dumps([row.title, row.item_type, text]).encode()).hexdigest()
+            key = f"{kinds.get(row.item_type, 'requirement')}:{row.id}"
+            by_source[hashlib.sha256(source.encode()).hexdigest()[:16]] = key
+            nodes.append(dict(key=key, title=row.title, source=source, revision=revision))
+            try:
+                content = json.loads(text)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(content, dict) and "decisions_graph" in content:
+                graph = content["decisions_graph"]
+                for bucket, name in ((nodes, "nodes"), (edges, "edges")):
+                    for record in graph.get(name, []):
+                        # A neighbouring contract in this document may change independently.
+                        version = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+                        bucket.append(dict(record, source=source, revision=version))
+        if by_source:
+            tickets = (db.query(KanbanTicket).filter(KanbanTicket.source_provider == "plan",
+                       KanbanTicket.source_external_id.in_(by_source)).order_by(KanbanTicket.id))
+            for ticket in tickets:
+                key = f"ticket:{ticket.id}"
+                nodes.append(dict(key=key, title=ticket.title, source=key))
+                edges.append(dict(src=key, dst=by_source[ticket.source_external_id], kind="tracks",
+                                  source=key))
+    return {"project": str(project_id), "nodes": nodes, "edges": edges}

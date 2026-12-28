@@ -1,7 +1,7 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261213-affine-p2';
+import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261227-altitude-p1';
 import { shapeGlyph } from './flow-nodes.js?v=20261212-still-fades';
-import { esc, availableBottom } from './canvas-chrome.js?v=20261103-ifaces3';
+import { esc, availableBottom, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { Bound } from './canvas-gfx/bound.js?v=20261213-affine-canvas';
 import {
     computeBestPorts,
@@ -35,6 +35,7 @@ export function createIfaceCanvas(opts) {
     const isFrame = (n) => stripMode && isFrameNode(n) && n.kind !== 'endpoint';
     const pins = { ...(opts.pinned || {}) };
     let layoutMode = opts.layoutMode || 'auto'; // 'auto' | 'lanes' | 'tree' | 'radial'
+    let altitude = stripMode ? 'flows' : (opts.altitude || 'flows'); // 'overview' | 'flows'
     let edgeStyle = opts.edgeStyle || 'auto';   // 'auto' | 'orthogonal' | 'curved'
     let marqueeMode = false;
     const collapsedKeys = new Set(opts.collapsed || []);
@@ -42,12 +43,13 @@ export function createIfaceCanvas(opts) {
     let selectedFrameId = null;
     let presentState = null; // { index, order }
 
-    let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, collapsed: collapsedKeys });
+    let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, altitude, collapsed: collapsedKeys });
     let view = opts.view || null;
     let selectedKey = opts.selectedKey && model.byKey.get(opts.selectedKey) ? opts.selectedKey : null;
     const selectedKeys = new Set(selectedKey ? [selectedKey] : []);
     const el = document.createElement('div');
     el.className = `erd-editor iface-canvas${stripMode ? ' iface-strip' : ''}`;
+    el.dataset.altitude = altitude;
     el.innerHTML = `<div class="erd-body">
         <div class="erd-viewport iface-viewport" tabindex="0" role="application" aria-label="${isStoryboard ? 'Storyboard' : 'Interfaces'} canvas: arrow keys pan, plus and minus zoom, Tab to the ${itemNoun}s${layout.large ? ', then use arrow keys to browse' : ''}">
             <div class="erd-stage"><div class="iface-frames" aria-label="${isStoryboard ? 'Scenes' : 'Journey frames'}"></div><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="${isStoryboard ? 'Shots' : 'Pages'}"></div><svg class="iface-guides" aria-hidden="true"></svg><div class="iface-ghost-layer" aria-hidden="true"></div><div class="iface-marquee" hidden aria-hidden="true"></div></div>
@@ -81,6 +83,10 @@ export function createIfaceCanvas(opts) {
             ${stripMode ? '' : `<button type="button" class="erd-dock-button" data-iface="add-assets" aria-label="Attach project files" title="Attach project files">${icon('M8 10V2m-3 3 3-3 3 3M3 10v4h10v-4')}</button>
             <button type="button" class="erd-dock-button" data-iface="add-endpoint" aria-label="Add endpoint" title="Add endpoint"${isStoryboard ? ' hidden' : ''}>${icon('M5.5 4 2 8l3.5 4m5-8L14 8l-3.5 4M9 3 7 13')}</button>`}
             ${stripMode ? '' : `<span class="erd-dock-divider" aria-hidden="true"></span>
+            <div class="iface-mode-seg iface-altitude-seg" role="group" aria-label="Canvas altitude">
+                <button type="button" data-altitude="overview" aria-pressed="${altitude === 'overview'}" title="Overview by auth zone and journey">Overview</button>
+                <button type="button" data-altitude="flows" aria-pressed="${altitude === 'flows'}" title="Detailed page flows">Flows</button>
+            </div>
             <button type="button" class="erd-dock-button" data-iface="select-mode" aria-label="Box select mode (or Shift+drag)" title="Box select mode (or hold Shift + drag)" aria-pressed="false">${icon('M3 3h3M10 3h3M3 13h3M10 13h3M3 6v4M13 6v4')}</button>
             <div class="iface-mode-seg" role="group" aria-label="Layout mode">
                 <button type="button" data-layout-mode="auto" aria-pressed="${layoutMode === 'auto'}" title="Automatic layout">Auto</button>
@@ -94,6 +100,7 @@ export function createIfaceCanvas(opts) {
             <button type="button" class="erd-dock-button" data-iface="undo" aria-label="Undo" title="Undo (⌘Z)">${icon('M6 4 3 7l3 3M3.5 7H10a3 3 0 0 1 0 6H8')}</button>
             <button type="button" class="erd-dock-button" data-iface="redo" aria-label="Redo" title="Redo (⇧⌘Z)">${icon('M10 4l3 3-3 3M12.5 7H6a3 3 0 0 0 0 6h2')}</button>
             <span data-iface="advanced-slot"></span>
+            ${stripMode ? '' : `<button type="button" class="erd-dock-button erd-dock-wide iface-orphans-btn" data-iface="orphans" aria-haspopup="dialog" title="Inspect, restore, or prune stale and orphan screens"${(model.orphans || []).length ? '' : ' hidden'}><span class="iface-orphan-dot" aria-hidden="true"></span><span class="erd-dock-label erd-dock-label-keep" data-orphans-label>${(model.orphans || []).length} stale/orphan</span></button>`}
             <span class="erd-dock-divider" data-iface="count-divider" hidden aria-hidden="true"></span>
             <span class="iface-map-status" data-iface="page-count" hidden></span>
         </div>
@@ -125,10 +132,23 @@ export function createIfaceCanvas(opts) {
 
     // ---- nodes, lanes, edges ---------------------------------------------------------
     const allShotsInPublic = model.nodes.length > 0 && model.nodes.filter((n) => n.lane === 'public').every(isShotNode);
-    lanesEl.innerHTML = layout.lanes.map((l) => {
+    const renderLanesHtml = () => layout.lanes.map((l) => {
         const laneLabel = (l.id === 'public' && allShotsInPublic) ? 'Storyboard Shots' : l.label;
-        return `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(laneLabel)} <small>${l.count}</small></h3></section>`;
+        const hc = l.healthCounts;
+        const healthDots = hc
+            ? `<span class="iface-zone-health" aria-label="Zone health summary">${
+                hc.live ? `<span class="iface-zone-pill" data-health="live" title="${hc.live} live">${hc.live}</span>` : ''
+            }${
+                hc.auth ? `<span class="iface-zone-pill" data-health="auth" title="${hc.auth} auth-gated">${hc.auth}</span>` : ''
+            }${
+                hc.error ? `<span class="iface-zone-pill" data-health="error" title="${hc.error} with errors">${hc.error}</span>` : ''
+            }${
+                hc.planned ? `<span class="iface-zone-pill" data-health="planned" title="${hc.planned} uncaptured or planned">${hc.planned}</span>` : ''
+            }</span>`
+            : '';
+        return `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(laneLabel)} <small>${l.count}</small>${healthDots}</h3></section>`;
     }).join('');
+    lanesEl.innerHTML = renderLanesHtml();
     // Strip boards: frame order is the strip order (manual order, else board text order), never alphabetical.
     const roving = layout.large || layout.strip;
     const sequence = () => (layout.strip ? storyboardOrder(model.nodes)
@@ -141,9 +161,12 @@ export function createIfaceCanvas(opts) {
     let activeKey = selectedKey || orderedNodes[0]?.key;
     const liveStencilHtmlByKey = new Map();
     const miniStencilHtml = (n) => {
-        if (isShotNode(n) && (n.shot?.thumb || n.shot?.image)) {
-            const frameSrc = n.shot.thumb || n.shot.image;
-            return `<img class="iface-shot iface-shot-frame iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(frameSrc)}"${n.shot?.captured_at ? ` title="Shot frame ${esc(n.shot.captured_at)}"` : ''}>`;
+        const realShotSrc = n.shot?.thumb || n.shot?.image || '';
+        if (isShotNode(n) && realShotSrc) {
+            return `<img class="iface-shot iface-shot-frame iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Shot frame ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
+        if (realShotSrc) {
+            return `<img class="iface-shot iface-shot-real iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : ''}>`;
         }
         if (n.shot?.stencil) {
             return `<img class="iface-shot iface-stencil-thumb" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.stencil)}"${n.shot?.captured_at ? ` title="Stencil captured ${esc(n.shot.captured_at)}"` : ''}>`;
@@ -185,18 +208,27 @@ export function createIfaceCanvas(opts) {
         const accessOpen = access === 'public';
         // Only show a subtle padlock on login-protected pages; public pages need no mystery open circle.
         const accessMark = accessOpen ? '' : `<span class="plan-sitemap-access" data-open="false" title="Needs a login"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.25" y="7" width="9.5" height="6.25" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5.1a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>`;
-        const shotTitle = n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : '';
+        const health = n.health || { status: 'planned', label: 'Planned', details: 'Not captured yet' };
+        const healthDot = !part && !isFrameCard && n.lane !== 'guidance'
+            ? `<span class="iface-health-dot" data-health="${esc(health.status)}" title="${esc(health.details || health.label)}" aria-label="${esc(health.details || health.label)}"></span>`
+            : '';
+        const srcBase = n.sourceFile ? String(n.sourceFile).split('/').pop() : '';
+        const srcShort = srcBase ? (n.sourceLine ? `${srcBase}:${n.sourceLine}` : srcBase) : '';
+        const srcFull = n.sourceFile ? (n.sourceLine ? `${n.sourceFile}:${n.sourceLine}` : n.sourceFile) : '';
+        const sourceTag = !isFrameCard && !endpoint && srcShort
+            ? `<span class="iface-source-file" title="${esc(srcFull)}">${esc(srcShort)}</span>`
+            : '';
         const collapseBtn = !isFrameCard
             ? `<button type="button" class="iface-branch-collapse" data-branch-toggle="${esc(n.key)}" aria-label="Toggle branch" hidden></button>`
             : '';
         const branchHandles = opts.onBranch && n.screenId && !isFrameCard
             ? `<button type="button" class="iface-auto-branch iface-auto-branch-right" data-auto-branch="right" aria-label="Branch next ${itemNoun} right from ${esc(n.label)}" title="Add connected ${itemNoun} to the right (Tab)">+</button><button type="button" class="iface-auto-branch iface-auto-branch-bottom" data-auto-branch="bottom" aria-label="Branch next ${itemNoun} below ${esc(n.label)}" title="Add connected ${itemNoun} below (Shift+Enter)">+</button>`
             : '';
-        return `<div class="erd-table iface-node${part ? ' iface-part' : ''}${n.kind === 'endpoint' ? ' iface-endpoint' : ''}${n.quiet ? ' iface-node-quiet' : ''}${selectedKeys.has(n.key) ? ' selected' : ''}${n.pinned ? ' iface-pinned' : ''}" role="listitem" tabindex="${roving && n.key !== activeKey ? -1 : 0}" data-node="${esc(n.key)}" data-shape="${esc(n.shape)}" data-shape-source="${n.shapeSource}" data-lane="${esc(n.lane)}" data-kind="${esc(n.kind || '')}" data-screen-key="${esc(n.screenKey || '')}" data-access="${esc(access)}" data-outline="${n.screenId ? 'yes' : 'no'}" data-page-state="${esc(n.state || 'normal')}"
+        return `<div class="erd-table iface-node${part ? ' iface-part' : ''}${n.kind === 'endpoint' ? ' iface-endpoint' : ''}${n.quiet ? ' iface-node-quiet' : ''}${selectedKeys.has(n.key) ? ' selected' : ''}${n.pinned ? ' iface-pinned' : ''}" role="listitem" tabindex="${roving && n.key !== activeKey ? -1 : 0}" data-node="${esc(n.key)}" data-shape="${esc(n.shape)}" data-shape-source="${n.shapeSource}" data-lane="${esc(n.lane)}" data-auth-zone="${esc(n.authZone || 'public')}" data-kind="${esc(n.kind || '')}" data-screen-key="${esc(n.screenKey || '')}" data-access="${esc(access)}" data-outline="${n.screenId ? 'yes' : 'no'}" data-page-state="${esc(n.state || 'normal')}"
             ${isFrame(n) ? ` title="${esc(frameLabel(n))}"` : ''} aria-label="${isFrame(n) ? esc(frameLabel(n)) : esc(`${n.label}${n.method ? `, ${n.method}` : ''}${n.route ? `, ${n.route}` : ''}${n.note ? `. ${n.note}` : ''}. ${kind}${accessOpen ? ', open' : ', needs a login'}${n.screenId ? '' : ', no page outline yet'}. Enter opens.`)}"
             style="transform: translate(${n.x}px, ${n.y}px); width: ${n.w}px; height: ${n.h}px">
-            ${isFrameCard ? '' : `<header class="erd-table-head iface-node-head"><span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>`}
-            ${endpoint ? '' : method}${thumb}${comment}${isFrameCard ? '' : `<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : route}</small>`}
+            ${isFrameCard ? '' : `<header class="erd-table-head iface-node-head">${healthDot}<span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>`}
+            ${endpoint ? '' : method}${thumb}${comment}${isFrameCard ? '' : `<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : `<span class="iface-route-path">${route}</span>${sourceTag}`}</small>`}
             ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Drag to link from ${esc(n.label)}" title="Drag to link to another page">+</button>` : ''}
             ${collapseBtn}${branchHandles}
         </div>`;
@@ -940,6 +972,20 @@ export function createIfaceCanvas(opts) {
         hideGhost();
         drawMinimap();
         opts.onSelect?.(node);
+        const selectedScreens = [...selectedKeys]
+            .map((k) => model.byKey.get(k))
+            .filter((n) => n && n.kind !== 'endpoint')
+            .map((n) => ({
+                id: n.screenId || n.screenKey || n.key,
+                label: n.label || n.route || n.key,
+                route: n.route || '',
+                auth_zone: n.authZone || n.lane || 'public',
+                source_file: n.sourceFile || '',
+            }));
+        el.dispatchEvent(new CustomEvent('decisions:canvas-selection', {
+            bubbles: true,
+            detail: { screens: selectedScreens },
+        }));
     }
 
     function select(key, { focus = false, additive = false } = {}) {
@@ -978,7 +1024,11 @@ export function createIfaceCanvas(opts) {
 
     function placeCard(node) {
         const card = byKeyEl.get(node.key);
-        if (card) card.style.transform = `translate(${node.x}px, ${node.y}px)`;
+        if (card) {
+            card.style.transform = `translate(${node.x}px, ${node.y}px)`;
+            card.style.width = `${node.w}px`;
+            card.style.height = `${node.h}px`;
+        }
     }
     function neighborsOf(key) {
         const found = [];
@@ -1053,11 +1103,9 @@ export function createIfaceCanvas(opts) {
             Boolean(selectedKey) && (edge.dataset.from === selectedKey || edge.dataset.to === selectedKey)));
     }
     function relayoutPinned() {
-        layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, collapsed: collapsedKeys });
-        lanesEl.innerHTML = layout.lanes.map((l) => {
-            const laneLabel = (l.id === 'public' && allShotsInPublic) ? 'Storyboard Shots' : l.label;
-            return `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(laneLabel)} <small>${l.count}</small></h3></section>`;
-        }).join('');
+        layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, altitude, collapsed: collapsedKeys });
+        el.dataset.altitude = altitude;
+        lanesEl.innerHTML = renderLanesHtml();
         syncTreeVisibility();
         for (const node of model.nodes) placeCard(node);
         rebuildSpatialGrid();
@@ -1662,10 +1710,60 @@ export function createIfaceCanvas(opts) {
     // ---- docks & contextual multi-bar -------------------------------------------------
     const edgeStyles = ['auto', 'orthogonal', 'curved'];
     const edgeLabels = { auto: 'Auto', orthogonal: 'Ortho', curved: 'Curve' };
+    function openOrphansDrawer(opener) {
+        const orphans = model.orphans || [];
+        const itemsHtml = orphans.length
+            ? `<ul class="iface-orphans-list">${orphans.map((o, idx) => `<li class="iface-orphan-row" data-orphan-idx="${idx}">
+                <div class="iface-orphan-info">
+                    <strong>${esc(o.label)}</strong>
+                    <small>${esc(o.route || 'no route')} · ${esc(o.reason || 'stale')}</small>
+                </div>
+                <div class="iface-orphan-actions">
+                    ${opts.onRestoreOrphan && o.screenId ? `<button type="button" class="header-button" data-orphan-restore="${idx}">Restore</button>` : ''}
+                    ${opts.onPruneOrphans && o.screenId ? `<button type="button" class="header-button" data-orphan-prune="${idx}">Prune</button>` : ''}
+                </div>
+            </li>`).join('')}</ul>`
+            : '<p class="iface-orphans-empty">No stale or orphan screens.</p>';
+        const footerHtml = opts.onPruneOrphans && orphans.some((o) => o.screenId)
+            ? `<footer class="plan-drawer-foot"><button type="button" class="header-button" data-orphan-prune-all>Prune all stale</button></footer>`
+            : '';
+        const shell = openDrawer({
+            title: `Stale / orphan screens (${orphans.length})`,
+            opener,
+            className: 'iface-orphans-drawer',
+            html: `<div class="iface-orphans-body">${itemsHtml}</div>${footerHtml}`,
+        });
+        shell.drawer.querySelectorAll('[data-orphan-restore]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const entry = orphans[Number(btn.dataset.orphanRestore)];
+                if (!entry) return;
+                btn.disabled = true;
+                try { await opts.onRestoreOrphan?.(entry); shell.close(); }
+                catch { btn.disabled = false; }
+            });
+        });
+        shell.drawer.querySelectorAll('[data-orphan-prune]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const entry = orphans[Number(btn.dataset.orphanPrune)];
+                if (!entry) return;
+                btn.disabled = true;
+                try { await opts.onPruneOrphans?.([entry]); shell.close(); }
+                catch { btn.disabled = false; }
+            });
+        });
+        shell.drawer.querySelector('[data-orphan-prune-all]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            try { await opts.onPruneOrphans?.(orphans.filter((o) => o.screenId)); shell.close(); }
+            catch { btn.disabled = false; }
+        });
+    }
+
     const act = {
         'add-page': () => opts.onAddPage?.($('[data-iface="add-page"]')),
         'add-assets': () => opts.onAddAssets?.(),
         'add-endpoint': () => opts.onAddEndpoint?.($('[data-iface="add-endpoint"]')),
+        orphans: () => openOrphansDrawer($('[data-iface="orphans"]')),
         'select-mode': () => {
             marqueeMode = !marqueeMode;
             $('[data-iface="select-mode"]')?.setAttribute('aria-pressed', String(marqueeMode));
@@ -1693,10 +1791,24 @@ export function createIfaceCanvas(opts) {
         },
     };
     el.querySelectorAll('[data-iface]').forEach((b) => b.addEventListener('click', () => act[b.dataset.iface]?.()));
+    el.querySelectorAll('[data-altitude]').forEach((b) => b.addEventListener('click', () => {
+        const nextAlt = b.dataset.altitude;
+        if (!nextAlt || nextAlt === altitude) return;
+        altitude = nextAlt;
+        el.querySelectorAll('[data-altitude]').forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.altitude === altitude)));
+        relayoutPinned();
+        fit();
+        opts.onAltitudeChange?.(altitude);
+    }));
     el.querySelectorAll('[data-layout-mode]').forEach((b) => b.addEventListener('click', () => {
         const nextMode = b.dataset.layoutMode;
-        if (!nextMode || nextMode === layoutMode) return;
+        if (!nextMode || (nextMode === layoutMode && altitude === 'flows')) return;
         layoutMode = nextMode;
+        if (altitude !== 'flows') {
+            altitude = 'flows';
+            el.querySelectorAll('[data-altitude]').forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.altitude === altitude)));
+            opts.onAltitudeChange?.(altitude);
+        }
         el.querySelectorAll('[data-layout-mode]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.layoutMode === layoutMode)));
         relayoutPinned();
         fit();
@@ -1746,23 +1858,24 @@ export function createIfaceCanvas(opts) {
         node.shot = { ...(node.shot || {}), ...shot };
         const card = byKeyEl.get(key);
         if (!card) return;
-        const shotFrameSrc = isShotNode(node) ? (shot?.thumb || shot?.image || '') : '';
-        if (shotFrameSrc) {
-            const existing = card.querySelector('img.iface-shot-frame');
-            if (existing && (existing.getAttribute('src') === shotFrameSrc || existing.dataset.shotSrc === shotFrameSrc)) {
+        const realShotSrc = shot?.thumb || shot?.image || '';
+        if (realShotSrc) {
+            const cls = isShotNode(node) ? 'iface-shot iface-shot-frame iface-shot-current' : 'iface-shot iface-shot-real iface-shot-current';
+            const existing = card.querySelector('img.iface-shot-frame, img.iface-shot-real');
+            if (existing && (existing.getAttribute('src') === realShotSrc || existing.dataset.shotSrc === realShotSrc)) {
                 existing.classList.add('iface-shot-current');
                 return;
             }
             const img = document.createElement('img');
-            img.className = 'iface-shot iface-shot-frame iface-shot-current';
+            img.className = cls;
             img.alt = '';
             img.draggable = false;
             img.decoding = 'async';
             img.loading = 'eager';
-            img.dataset.shotSrc = shotFrameSrc;
-            img.src = shotFrameSrc;
-            if (shot?.captured_at) img.title = `Shot frame ${shot.captured_at}`;
-            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-card-content');
+            img.dataset.shotSrc = realShotSrc;
+            img.src = realShotSrc;
+            if (shot?.captured_at) img.title = `${isShotNode(node) ? 'Shot frame' : 'Captured'} ${shot.captured_at}`;
+            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
             if (slot) slot.replaceWith(img);
             else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
             return;
@@ -1783,21 +1896,12 @@ export function createIfaceCanvas(opts) {
             img.dataset.shotSrc = shot.stencil;
             img.src = shot.stencil;
             if (shot.captured_at) img.title = `Stencil captured ${shot.captured_at}`;
-            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-card-content');
+            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
             if (slot) slot.replaceWith(img);
             else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
             return;
         }
-        return;
-        if (false && shot?.image) {
-            img.dataset.shotSrc = shot.image;
-            img.src = shot.image;
-            if (shot.current !== false) img.classList.add('iface-shot-current');
-            if (shot.captured_at) img.title = `Captured ${shot.captured_at}`;
-            const slot = card.querySelector('.iface-shot');
-            if (slot) slot.replaceWith(img);
-            else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
-        } else if (shot?.reason) {
+        if (shot?.reason) {
             const missing = card.querySelector('.iface-shot-missing');
             if (missing) missing.title = shot.reason;
         }

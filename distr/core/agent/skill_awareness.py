@@ -117,13 +117,26 @@ Workflows support pre_chain and post_chain:
 """
 
 
-def get_agent_context() -> str:
-    """Return complete agent awareness context."""
+def get_dynamic_skill_context(user_message: str, *, max_skills: int = 2) -> str:
+    """Return surgically linked skills for ``user_message`` across all repo skills."""
+    from distr.core.agent.live_skill_linker import (
+        format_linked_skills_block,
+        link_skills_for_turn,
+    )
+
+    linked = link_skills_for_turn(user_message, max_skills=max_skills)
+    return format_linked_skills_block(linked)
+
+
+def get_agent_context(user_message: str | None = None) -> str:
+    """Return complete agent awareness context, plus live linked skills when a message is given."""
+    dynamic = get_dynamic_skill_context(user_message) if user_message else ""
+    dynamic_section = f"\n\n---\n\n{dynamic}" if dynamic else ""
     return f"""{get_skill_routing_rules()}
 
 ---
 
-{get_workflow_engine_capabilities()}
+{get_workflow_engine_capabilities()}{dynamic_section}
 
 ---
 

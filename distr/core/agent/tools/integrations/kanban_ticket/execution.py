@@ -1,7 +1,6 @@
 """ExecutionDispatchMixin methods for KanbanTicketTool."""
 import logging
 import os
-import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -223,16 +222,8 @@ class ExecutionDispatchMixin:
                 return respond("failed", 'That Plan task cannot start until its prerequisites are accepted.', str(exc))
             from distr.core.work_intake.service import ticket_execution_precondition_error
             from distr.core.chat_approvals import current_chat_id
-            _user_msg = str(kwargs.get("last_user_message") or "").strip().lower()
-            _explicit_retry = bool(
-                kwargs.get("retry")
-                or kwargs.get("confirm_retry")
-                or kwargs.get("force_retry")
-                or re.search(r"\b(retry|restart|resume|re-run|rerun|start|run|go|pick\s+up|try\s+again)\b", _user_msg)
-            )
-            error = ticket_execution_precondition_error(
-                s, t.id, chat_id=current_chat_id(), failed_retry=_explicit_retry
-            )
+            # The intake service checks the originating turn for retry authority.
+            error = ticket_execution_precondition_error(s, t.id, chat_id=current_chat_id())
             if isinstance(error, dict):
                 return respond("queued", error["message"], error["message"], waiting_for=error["waiting_for"])
             if error:

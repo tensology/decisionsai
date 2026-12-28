@@ -17,10 +17,13 @@ function liveShotSet(workspace) {
         const shot = {
             image: meta.thumb || (meta.image ? `${meta.image}?thumb=1` : ''),
             full: meta.image || '',
+            stencil: meta.stencil || '',
             captured_at: meta.captured_at || '',
             current: meta.current !== false,
             name,
             route: norm(meta.route || meta.url || ''),
+            concrete_url: meta.concrete_url || meta.url || '',
+            health: meta.health && typeof meta.health === 'object' ? meta.health : null,
         };
         pages[name] = shot;
         if (shot.route) byRoute[shot.route] = shot;

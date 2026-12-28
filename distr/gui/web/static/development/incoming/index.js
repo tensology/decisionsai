@@ -26,8 +26,8 @@ import {
 } from './email-sanitize.js';
 import { createFilePreviewController } from './file-preview.js';
 import { createDismissedController } from './dismissed.js';
-import { createProactiveSuggestions } from './proactive.js';
-import { patchChildren } from '../shell/dom-patch.js?v=20261224-perf-r3';
+import { createProactiveSuggestions } from './proactive.js?v=20261228-incoming-r4';
+import { patchChildren } from '../shell/dom-patch.js?v=20261228-incoming-r1';
 import { recordRender } from '../shell/render-metrics.js?v=20261224-perf-r3';
 
 export {
@@ -116,13 +116,22 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         setResyncBusy(true);
         incomingCheckError = '';
         try {
-            const result = await actions.api('/workflows/studio/incoming/check', { method: 'POST', body: {} });
-            if (result?.success === false) throw new Error(result.error || 'Incoming checking could not be started.');
-            incomingChecks = result.checks || null;
+            const [checkRes] = await Promise.allSettled([
+                actions.api('/workflows/studio/incoming/check', { method: 'POST', body: {} }),
+                actions.api('/tickets/whatsapp/sync', { method: 'POST' }),
+                proactive.scanNow(),
+            ]);
+            if (checkRes.status === 'fulfilled') {
+                const result = checkRes.value;
+                if (result?.success === false) throw new Error(result.error || 'Incoming checking could not be started.');
+                incomingChecks = result.checks || null;
+            } else {
+                throw checkRes.reason;
+            }
             await refreshIncomingData({ force: true });
             if (checksAreRunning()) watchIncomingCheck(generation);
         } catch (error) {
-            incomingCheckError = error.data?.error || error.message || 'Incoming checking could not be started.';
+            incomingCheckError = error?.data?.error || error?.message || 'Incoming checking could not be started.';
             await refreshIncomingData({ force: true });
         } finally {
             manualCheckBusy = false;
@@ -1131,12 +1140,12 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             }
         });
         root.querySelectorAll('[data-incoming-avatar]').forEach((photo) => {
+            const show = () => photo.classList.toggle('loaded', photo.naturalWidth > 0);
+            if (photo.complete) show();
             if (photo.dataset.incomingAvatarBound === '1') return;
             photo.dataset.incomingAvatarBound = '1';
-            const show = () => photo.classList.toggle('loaded', photo.naturalWidth > 0);
             photo.addEventListener('load', show, { once: true });
             photo.addEventListener('error', () => photo.remove(), { once: true });
-            if (photo.complete) show();
         });
         if (!root) return;
         bindProposalFilePreview(root);
@@ -3553,7 +3562,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         button.classList.toggle('loading', busy);
         button.setAttribute('aria-busy', busy ? 'true' : 'false');
         const label = button.querySelector('strong');
-        if (label) label.textContent = busy ? 'Checking...' : 'Check incoming';
+        if (label) label.textContent = busy ? 'Scanning...' : 'Scan now';
     }
     async function reviewLocalProposals(event) {
         const opener = event.currentTarget;

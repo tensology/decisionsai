@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +37,7 @@ def _server(mode: str) -> MCPServerConfig:
                 # MPS retains a large GPU allocation pool for this small router.
                 # CPU keeps the same checkpoints without that persistent pool.
                 ("LAYA_DEVICE", "cpu"),
-                ("LAYA_PRELOAD", "0"),
+                ("LAYA_PRELOAD", os.environ.get("DECISIONS_LAYA_PRELOAD", "0").strip() or "0"),
                 ("LAYA_REVISION", "reviewed"),
             }
         ),
@@ -291,6 +293,131 @@ def assess_discussion(context: dict[str, Any]) -> dict[str, Any]:
         "latency_ms": round(float(result.get("latency_ms") or 0)),
         "routing": result.get("routing") or {},
     }
+
+
+def classify_execution_tier(
+    assessment: dict[str, Any] | None = None,
+    *,
+    complexity: str | None = None,
+    file_count_hint: int = 0,
+    is_sensitive: bool | None = None,
+    trust_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Map Laya/heuristic assessment + Earned Autonomy profile into 5 explicit tiers (T0-T4).
+
+    T0: deterministic local tools (0 LLM tokens)
+    T1: fast single-shot model (no worktree overhead)
+    T2: sandboxed builder in WarmWorktreePool + auto-verify
+    T3: architect -> builder -> blind adversarial verifier
+    T4: full sharded parallel swarm with shared blackboard + merge arbiter
+    """
+    data = assessment if isinstance(assessment, dict) else {}
+    comp = str(complexity or data.get("complexity") or "medium").strip().lower()
+    raw_diff = data.get("difficulty")
+    if raw_diff is None:
+        score = 0.5 if comp == "low" else 2.3 if comp == "high" else 1.4
+    else:
+        try:
+            score = float(raw_diff)
+        except (TypeError, ValueError):
+            score = 1.4
+
+    sensitive = bool(data.get("is_sensitive", False)) if is_sensitive is None else bool(is_sensitive)
+    needs_tools = bool(data.get("needs_tools", True))
+    files = max(0, int(file_count_hint or 0))
+    profile = trust_profile if isinstance(trust_profile, dict) else {}
+    autonomy_mode = str(profile.get("autonomy_mode") or "").strip().lower()
+    trust_score = profile.get("score")
+
+    if score < 0.35 and not needs_tools and not sensitive and files <= 1:
+        tier = "T0"
+        label = "deterministic_local"
+        swarm_size = 0
+        use_worktree = False
+        require_blind = False
+        use_blackboard = False
+        reason = "Low-difficulty non-mutating request eligible for deterministic local tools."
+    elif score >= 2.6 or files >= 6:
+        tier = "T4"
+        label = "sharded_swarm"
+        swarm_size = min(6, max(3, (files // 2) if files >= 6 else 4))
+        use_worktree = True
+        require_blind = True
+        use_blackboard = True
+        reason = "High complexity or broad multi-file scope warrants a sharded parallel swarm."
+    elif sensitive or score >= 1.85 or comp == "high":
+        tier = "T3"
+        label = "adversarial_verified"
+        swarm_size = 2
+        use_worktree = True
+        require_blind = True
+        use_blackboard = False
+        reason = "Sensitive or high-complexity work requires isolated execution and blind verification."
+    elif score < 0.9 or comp == "low":
+        tier = "T1"
+        label = "fast_single_shot"
+        swarm_size = 1
+        use_worktree = False
+        require_blind = False
+        use_blackboard = False
+        reason = "Scoped low-complexity task routed to fast single-shot execution."
+    else:
+        tier = "T2"
+        label = "sandboxed_builder"
+        swarm_size = 1
+        use_worktree = True
+        require_blind = False
+        use_blackboard = False
+        reason = "Standard engineering task routed to a pre-warmed sandboxed worktree."
+
+    # Earned Autonomy closed-loop adjustments
+    if autonomy_mode == "strict" and isinstance(trust_score, (int, float)) and trust_score < 70:
+        if tier == "T1":
+            tier = "T2"
+            label = "sandboxed_builder"
+            use_worktree = True
+            reason = f"Ratcheted T1->T2 due to low earned autonomy score ({trust_score})."
+        if tier in {"T2", "T3", "T4"}:
+            require_blind = True
+    elif (
+        autonomy_mode == "streamlined"
+        and isinstance(trust_score, (int, float))
+        and trust_score >= 90
+        and not sensitive
+        and tier == "T2"
+        and files <= 2
+    ):
+        tier = "T1"
+        label = "fast_single_shot"
+        use_worktree = False
+        reason = f"Streamlined T2->T1 via high earned autonomy score ({trust_score})."
+
+    return {
+        "tier": tier,
+        "label": label,
+        "difficulty": round(score, 3),
+        "is_sensitive": sensitive,
+        "recommended_swarm_size": swarm_size,
+        "use_worktree": use_worktree,
+        "require_blind_verifier": require_blind,
+        "use_swarm_blackboard": use_blackboard,
+        "reason": reason,
+    }
+
+
+def warm_laya_async() -> bool:
+    """Best-effort background warmup of the Laya MCP server when enabled."""
+    if get_mode() == "off" or not _package_version():
+        return False
+
+    def _warm() -> None:
+        try:
+            call_tool("laya_status")
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm, name="LayaWarmup", daemon=True).start()
+    return True
 
 
 def test_integration() -> dict[str, Any]:

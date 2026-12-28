@@ -51,7 +51,7 @@ def dispatch(session, command: str, params: dict) -> bool:
         try:
             handler(session, params)
         except Exception as e:
-            session.logger.error("Error in command handler '%s' (%s)", command, type(e).__name__)
+            session.logger.error("Error in command handler '%s' (%s): %s", command, type(e).__name__, e, exc_info=True)
             if command == "process_text_input":
                 _input_delivery_reply(session, params, "I could not process that input. Please retry.", error=True)
         return True
@@ -604,13 +604,16 @@ def _set_audio_input_active(session, active: bool, reason: str, *, force: bool =
         target_loop = getattr(session, '_main_loop', None)
 
     session.logger.debug("Audio input power sync: active=%s reason=%s", active, reason)
-    if inspect.iscoroutinefunction(method):
-        if target_loop and target_loop.is_running():
-            asyncio.run_coroutine_threadsafe(method(), target_loop)
-    elif target_loop and target_loop.is_running():
-        target_loop.call_soon_threadsafe(method)
-    else:
-        method()
+    try:
+        if inspect.iscoroutinefunction(method):
+            if target_loop and target_loop.is_running():
+                asyncio.run_coroutine_threadsafe(method(), target_loop)
+        elif target_loop and target_loop.is_running():
+            target_loop.call_soon_threadsafe(method)
+        else:
+            method()
+    except RuntimeError as exc:
+        session.logger.warning("Audio input power sync failed (%s): %s", reason, exc)
 
 
 def _sync_audio_input_power(session, reason: str):
@@ -637,15 +640,35 @@ def _schedule_audio_input_idle_pause(session, reason: str, delay: float = 1.0):
 
 
 def _cmd_set_listening(session, params):
-    enabled = params.get('enabled', True)
-    old_state = session.is_listening
+    enabled = _parse_bool((params or {}).get('enabled'), default=True)
+    old_state = getattr(session, 'is_listening', True)
     session.is_listening = enabled
     session.logger.info(f"LISTENING STATE CHANGED: {old_state} -> {enabled}")
+
+    if not enabled:
+        _cancel_pending_ptt_release(session)
+        session.ptt_active = False
+        session._ptt_for_dictation = False
+        session.is_dictating = False
+        stt = getattr(session, 'stt_service', None)
+        if stt is not None and hasattr(stt, 'discard_voice_capture'):
+            try:
+                stt.discard_voice_capture()
+            except Exception as exc:
+                session.logger.debug("set_listening(False): discard_voice_capture failed: %s", exc)
+        if hasattr(session, 'llm_service') and session.llm_service:
+            session.llm_service.set_listening(False)
+        _set_audio_input_active(session, False, "set_listening_off", force=True)
+        return
+
     if hasattr(session, 'llm_service') and session.llm_service:
-        session.llm_service.set_listening(enabled)
+        session.llm_service.set_listening(True)
     else:
         session.logger.debug("LLM service not yet available to update listening state (expected during startup)")
-    _sync_audio_input_power(session, "set_listening")
+    if _audio_input_should_be_active(session):
+        _set_audio_input_active(session, True, "set_listening_on", force=True)
+    else:
+        _sync_audio_input_power(session, "set_listening")
 
 
 def _apply_mode_vad_params(session):
@@ -1186,6 +1209,9 @@ def _cmd_process_text_input(session, params):
 
 
 _MIN_PTT_HOLD_SECONDS = 0.25
+# Let in-flight CoreAudio / asyncio mic frames drain after key-up so the final
+# spoken word/syllable is never chopped off in either Agent PTT or Dictation.
+_PTT_RELEASE_TAIL_SECONDS = 0.25
 
 
 def _cancel_pending_ptt_release(session):
@@ -1244,6 +1270,12 @@ def _discard_chat_voice_capture(session, previous_chat_id):
 
 def _cmd_push_to_talk_start(session, params):
     for_dictation = bool((params or {}).get("for_dictation"))
+    if not getattr(session, "is_listening", True):
+        session.logger.info(
+            "PTT: Ignoring push_to_talk_start because listening is disabled (for_dictation=%s)",
+            for_dictation,
+        )
+        return
     if getattr(session, "_live_suspend_state", None) is not None:
         # Quick-pause wake: if Basejump Live had suspended the main voice pipeline,
         # immediately restore the audio helper so dictation or agent PTT captures audio
@@ -1432,38 +1464,43 @@ def _finish_ptt_stop(session):
         session.logger.info("PTT: Audio input health at stop: %s", input_health)
     except Exception as exc:
         session.logger.debug("PTT: Could not read audio input health at stop: %s", exc)
-    # Keep mic open longer after dictation so scheduled PTT flush can finish Whisper work
-    idle_delay = 2.5 if getattr(session, 'is_dictating', False) else 1.0
+    # Keep mic warm after release so back-to-back PTT/dictation turns avoid cold CoreAudio wakeup.
+    idle_delay = 5.0 if not getattr(session, 'is_dictating', False) else 5.0
     _schedule_audio_input_idle_pause(session, "push_to_talk_stop", delay=idle_delay)
 
 
 def _cmd_push_to_talk_stop(session, params):
-    """Release PTT after a short hold so the first mic callbacks can arrive.
+    """Release PTT after a short hold / tail drain so in-flight mic callbacks arrive.
 
-    macOS can deliver a key/button release before the resumed input transport
-    has produced its first callback. Finalising in that window turns a valid
-    tap into an empty transcription. The delayed release only applies to an
-    active PTT session and does not affect hands-free VAD.
+    macOS CoreAudio delivers mic frames with ~150-250ms of pipeline latency.
+    Deferring finalization by _PTT_RELEASE_TAIL_SECONDS (and at least
+    _MIN_PTT_HOLD_SECONDS when no audio has arrived yet) prevents both empty
+    short taps and clipped trailing words in Agent PTT and Dictation.
     """
     if getattr(session, "_live_suspend_state", None) is not None and not getattr(session, "ptt_active", False):
         return
     started_at = getattr(session, "_ptt_started_at", None)
     was_active = bool(getattr(session, "ptt_active", False))
-    if was_active and not getattr(session, "is_hands_free", False) and started_at is not None:
+    if was_active and not getattr(session, "is_hands_free", False):
         stt = getattr(session, "stt_service", None)
         buf = getattr(stt, "_ptt_buffer_accumulator", None)
         has_audio = isinstance(buf, (list, tuple, bytes, bytearray)) and len(buf) > 0
-        remaining = _MIN_PTT_HOLD_SECONDS - (time.monotonic() - started_at)
-        if remaining > 0 and not has_audio:
+        warmup_remaining = (
+            max(0.0, _MIN_PTT_HOLD_SECONDS - (time.monotonic() - started_at))
+            if (started_at is not None and not has_audio)
+            else 0.0
+        )
+        defer_for = max(warmup_remaining, _PTT_RELEASE_TAIL_SECONDS)
+        if defer_for > 0:
             loop = getattr(getattr(session, "runner", None), "_loop", None) or getattr(session, "_main_loop", None)
             if loop is not None and getattr(loop, "is_running", lambda: False)():
                 if getattr(session, "_ptt_release_handle", None) is None:
                     session.logger.info(
-                        "PTT: Deferring release for %.0fms to allow mic warmup",
-                        remaining * 1000,
+                        "PTT: Deferring release for %.0fms to drain trailing mic audio",
+                        defer_for * 1000,
                     )
                     session._ptt_release_handle = loop.call_later(
-                        remaining,
+                        defer_for,
                         _finish_ptt_stop,
                         session,
                     )

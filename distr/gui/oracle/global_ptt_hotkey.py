@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from typing import Callable, Optional, Set, Tuple
 
@@ -121,6 +122,17 @@ class GlobalPttHotkeyListener:
     def start(self) -> None:
         """Start the global key listener."""
         self.stop()
+        if sys.platform == "darwin":
+            try:
+                import ApplicationServices
+                if not ApplicationServices.AXIsProcessTrusted():
+                    logger.warning(
+                        "[PTT HOTKEY] macOS Accessibility permission is NOT granted for this app bundle; "
+                        "global dictation and PTT hotkeys will not fire until DecisionsAI is re-enabled in "
+                        "System Settings -> Privacy & Security -> Accessibility (and Input Monitoring)."
+                    )
+            except Exception:
+                pass
         try:
             from pynput import keyboard
 

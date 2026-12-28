@@ -121,6 +121,12 @@ export function connectedSitemap(model, screens = []) {
             status: SITEMAP_STATUSES.includes(node.status) ? node.status : 'incomplete',
             changeState: resolveChangeState(node, screen),
             auth: node.auth === true,
+            authZone: typeof node.auth_zone === 'string' ? node.auth_zone : '',
+            reality: typeof node.reality === 'string' ? node.reality : '',
+            sourceFile: typeof node.source_file === 'string' ? node.source_file : (typeof node.source === 'string' ? node.source : ''),
+            sourceLine: Number.isInteger(node.source_line) ? node.source_line : (Number.isInteger(node.line) ? node.line : null),
+            sampleRoute: typeof node.sample_route === 'string' ? node.sample_route : '',
+            actions: Array.isArray(node.actions) ? node.actions : [],
             clickable: Boolean(screen),
             screenId: screen?.id ? String(screen.id) : '',
         };
@@ -177,6 +183,7 @@ export function connectedSitemap(model, screens = []) {
         scaffolding,
         nodes: pages,
         edges,
+        orphans: Array.isArray(safe.orphans) ? safe.orphans : [],
         discoveredCount: prepared.length,
         unmappedCount: pages.filter(node => !node.clickable).length,
     };

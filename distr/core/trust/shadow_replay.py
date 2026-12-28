@@ -34,12 +34,12 @@ def build_shadow_and_rollback_proof(
 
     if not forward_patch.strip():
         return {
-            "ready_to_land": True,
+            "ready_to_land": False,
             "has_changes": False,
-            "rollback_verified": True,
+            "rollback_verified": False,
             "patch_hash": patch_hash,
             "rollback_patch": "",
-            "shadow_probe": {"passed": True, "summary": "no_changes_to_replay"},
+            "shadow_probe": {"passed": False, "summary": "no_changes_to_replay"},
         }
 
     # Prove 1-click reversibility with git apply --reverse --check
@@ -52,7 +52,7 @@ def build_shadow_and_rollback_proof(
     )
     rollback_ok = rev_check.returncode == 0
 
-    probe_result: dict[str, Any] = {"passed": True, "summary": "shadow_probe_not_configured"}
+    probe_result: dict[str, Any] = {"passed": False, "summary": "shadow_probe_not_configured"}
     if callable(shadow_probe):
         try:
             probe_result = dict(shadow_probe(wt) or {})
@@ -60,7 +60,7 @@ def build_shadow_and_rollback_proof(
         except Exception as exc:
             probe_result = {"passed": False, "error": str(exc)}
 
-    ready = bool(rollback_ok and probe_result.get("passed"))
+    ready = rollback_ok and probe_result.get("passed") is True
     return {
         "ready_to_land": ready,
         "has_changes": True,
@@ -70,3 +70,14 @@ def build_shadow_and_rollback_proof(
         "rollback_patch": forward_patch,
         "shadow_probe": probe_result,
     }
+
+
+def rehearse_reverse(root, patch, base):
+    """Reverse on a disposable index and compare the entire recovered tree."""
+    command = ["git", "apply", "--index", "--reverse", "-"]
+    proc = subprocess.run(command, input=patch, cwd=root, capture_output=True, timeout=30)
+    expected = subprocess.check_output(["git", "rev-parse", base + "^{tree}"], cwd=root).decode().strip()
+    actual = subprocess.check_output(["git", "write-tree"], cwd=root).decode().strip()
+    return dict(assertion="reverse patch", command=command, exit=proc.returncode,
+                expected=expected, actual=actual, stderr=proc.stderr.decode(errors="replace"),
+                status="passed" if proc.returncode == 0 and actual == expected else "failed")

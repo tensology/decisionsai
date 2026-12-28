@@ -345,6 +345,7 @@ class PlanMessageRequest(BaseModel):
     attachments: list[int] = Field(default_factory=list, max_length=8)
     chat_id: Optional[int] = None  # multi-chat (N3); None = the workspace's newest live chat
     drafts: list[dict] = Field(default_factory=list, max_length=64)  # [{id, base_revision}] unsaved editors (N1)
+    visual_context: Optional[dict] = None
 
 
 class PlanBuildRequest(BaseModel):

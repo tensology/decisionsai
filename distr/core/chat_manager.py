@@ -920,6 +920,7 @@ class ChatManagerCore:
         *,
         is_final: bool = True,
         turn_id: Optional[int] = None,
+        as_standalone: bool = False,
     ) -> Optional[int]:
         persisted_row_id: Optional[int] = None
         if chat_id not in self.chat_histories:
@@ -951,7 +952,9 @@ class ChatManagerCore:
                         candidate = None
                     if candidate is not None and _thread_root_id(session, int(candidate.id)) != root_id:
                         candidate = None
-                if candidate is not None:
+                if as_standalone and root is not None:
+                    as_notice_row = True
+                elif candidate is not None:
                     # Explicitly bound (turn_id / live response context) or the
                     # root's active pointer: this call owns that row and may
                     # update it in place, including while answering.

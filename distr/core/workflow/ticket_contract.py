@@ -156,3 +156,49 @@ def step_scope_overlay(step_name: str, ticket_text: str) -> str:
     if any(word in name for word in ("polish", "ship")):
         return base + evidence_rule + " Do not run a code-production polish pass; preserve scope and prepare the evidence handoff."
     return base + evidence_rule
+
+
+def milestone_contract(item, root, *, sensitive=False):
+    """Compile one observable outcome. No inferred file, check or spending authority."""
+    from distr.core.laya_runtime import classify_execution_tier
+    from distr.core.workflow.durable_scheduler import canonical_path, claims
+
+    def strings(field):
+        values = item.get(field, [])
+        if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
+            raise ValueError(f"expected explicit {field} list")
+        return list(dict.fromkeys(v.strip() for v in values))
+
+    paths = [canonical_path(p, root) for p in strings("file_scope")]
+    checks = strings("acceptance_checks")
+    cost = item.get("estimate_microusd")
+    if cost is not None and (type(cost) is not int or not 0 <= cost < 2**63):
+        raise ValueError("invalid estimated cost")
+    sensitive = sensitive or bool(item.get("is_sensitive") or item.get("permission_required"))
+    complexity = "high" if sensitive else item.get("complexity", "medium")
+    tier = classify_execution_tier(complexity=complexity, file_count_hint=len(paths), is_sensitive=sensitive)
+    estimate_basis = "approved estimate"
+    if cost is None:
+        from distr.core.trust.relay_ledger import estimate_relay_cost
+
+        # Planning estimate only. Dispatch separately reserves a hard maximum.
+        units = max(1, len(paths))
+        tokens = dict(layer1_architect=512, layer2_swarm=2048 * units,
+                      layer3_polish=1024 if tier["tier"] in ("T3", "T4") else 512)
+        cost = round(estimate_relay_cost(tokens)["total_usd"] * 1_000_000)
+        estimate_basis = {"relay_default_rates_v1": tokens}
+    interface = item.get("interface_contract", "")
+    if not isinstance(interface, str):
+        raise ValueError("invalid interface contract")
+    scope = dict(file_scope=paths, read_paths=[canonical_path(p, root) for p in strings("read_paths")],
+                 resources=item.get("resources", []))
+    return dict(**scope, scope_unresolved=not paths, claims=claims(scope, root) if paths else {},
+                acceptance_checks=checks, interface_contract=interface.strip(),
+                interface_version=str(item.get("interface_version") or "").strip(),
+                actor=str(item.get("actor") or "").strip(), preconditions=strings("preconditions"),
+                constraints=strings("constraints"), exclusions=strings("exclusions"),
+                authority=strings("authority"), graph_refs=strings("graph_refs"),
+                permission=item.get("permission"), permission_required=bool(item.get("permission_required")),
+                execution_tier=tier["tier"], complexity=complexity, is_sensitive=sensitive,
+                complexity_kind="critical" if sensitive else "logic", estimate_microusd=cost,
+                estimate_basis=estimate_basis)

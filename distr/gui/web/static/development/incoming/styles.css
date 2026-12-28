@@ -1,5 +1,5 @@
 
-.incoming-layout { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0; margin-top: 0; }
+.incoming-layout { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 0; margin-top: 0; }
 .incoming-folder-tabs { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 10px 0; }
 .incoming-folder-tabs button { display: grid; min-height: 42px; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid transparent; border-right-color: var(--studio-line); border-radius: 8px 0 0 8px; background: transparent; color: var(--studio-muted); text-align: left; cursor: pointer; }
 .incoming-folder-tabs button:hover { background: rgba(255,255,255,.035); color: var(--studio-text); }
@@ -216,8 +216,8 @@
 .channel-link-list > p { font-size: 9px; }
 #incoming-workspace .incoming-whatsapp-reader-header > button { font-size: 17px; }
 
-/* 2026-10-22 resync: compact Resync button under the folder tabs. */
-.incoming-folder-tabs button.incoming-resync { min-height: 36px; margin: 12px 12px 0 0; border: 1px solid var(--studio-line); border-radius: 6px; grid-template-columns: 18px minmax(0, 1fr); background: var(--studio-raised); color: var(--studio-text); }
+/* Unified Sync / Scan button directly under Mailshot in the folder rail. */
+.incoming-folder-tabs button.incoming-resync { min-height: 36px; margin: 14px 12px 0 6px; border: 1px solid var(--studio-line); border-radius: 8px; grid-template-columns: 18px minmax(0, 1fr); background: var(--studio-raised); color: var(--studio-text); }
 .incoming-folder-tabs button.incoming-resync:hover { background: var(--studio-raised-2); border-color: var(--studio-muted); }
 .incoming-folder-tabs button.incoming-resync:disabled { cursor: progress; opacity: .7; }
 .incoming-back { display: none; }
@@ -360,7 +360,7 @@
 .incoming-folder-tabs button > strong { font-size: 12px; font-weight: 600; }
 .incoming-folder-tabs button > small { font-size: 12px; }
 .incoming-folder-tabs button > span { color: inherit; }
-#incoming-workspace .incoming-folder-panel:not(#incoming-panel-proposals) { padding: 0; }
+#incoming-workspace .incoming-folder-panel:not(#incoming-panel-proposals):not(#incoming-panel-proactive) { padding: 0; }
 #incoming-workspace .incoming-whatsapp-layout,
 #incoming-workspace .incoming-gmail-layout { border: 0; border-radius: 0; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); }
 .incoming-row-title { flex-wrap: wrap; gap: 4px 8px; }
@@ -1098,29 +1098,29 @@ button.proposal-media, button.proposal-file, button.proposal-file-card { cursor:
     white-space: nowrap;
 }
 
-/* 2026-11-11 attachment names: full names (wrapped inside a chip), up to three rows, then horizontal scroll.
+/* Single horizontal row of attachment chips with horizontal scrollbar.
    Shared by the Gmail and Mailshot readers (both render through mailAttachmentBarHtml). */
 .incoming-mail-attachment-bar-track {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(var(--attach-rows, 1), auto);
-    grid-auto-columns: max-content;
-    justify-content: start;
-    align-items: stretch;
-    max-height: min(40vh, 260px);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
     overflow-x: auto;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
     padding-bottom: 4px;
+    scrollbar-width: thin;
 }
-.incoming-mail-attachment-bar-track .incoming-mail-attach-chip { max-width: 320px; align-items: flex-start; }
+.incoming-mail-attachment-bar-track .incoming-mail-attach-chip {
+    flex: 0 0 auto;
+    max-width: none;
+    align-items: center;
+}
 .incoming-mail-attachment-bar-track .incoming-mail-attach-name {
     overflow: visible;
     text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
     line-height: 1.35;
-    align-self: center;
 }
 .incoming-mail-attach-icon { width: 24px; height: 28px; background: transparent; border-radius: 0; }
 .file-type-icon { display: block; flex: 0 0 auto; }
@@ -1203,37 +1203,63 @@ button.proposal-media, button.proposal-file, button.proposal-file-card { cursor:
 }
 
 /* Proactive Value Cards panel */
-#incoming-workspace #incoming-panel-proactive { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
-#incoming-workspace #incoming-panel-proactive.hidden { display: none; }
-.incoming-proactive-header { justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
-.proactive-muted-bar { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#incoming-workspace .incoming-folder-panel#incoming-panel-proactive { display: flex; flex-direction: column; gap: 16px; padding: 28px 32px; }
+#incoming-workspace .incoming-folder-panel#incoming-panel-proactive.hidden { display: none; }
+.incoming-proactive-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(124,142,188,.14); }
+.incoming-proactive-header.hidden { display: none; }
+.incoming-proactive-header-left { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.incoming-proactive-status { margin: 0; color: var(--studio-muted); font-size: 13px; line-height: 1.4; }
+.incoming-proactive-status.hidden { display: none; }
+.incoming-proactive-status.error { color: var(--studio-danger-text); }
+.proactive-muted-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .proactive-muted-bar.hidden { display: none; }
 .proactive-muted-label { color: var(--studio-muted); font-size: 12px; }
 .proactive-muted-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--studio-line); border-radius: 999px; background: rgba(255,255,255,.04); color: var(--studio-text); font-size: 12px; cursor: pointer; }
 .proactive-muted-chip:hover { border-color: var(--studio-accent-light); background: rgba(255,255,255,.09); }
-.proactive-card { cursor: default; gap: 8px; }
-.proactive-card:hover { border-color: var(--studio-line); }
+.proactive-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px; align-items: stretch; padding: 2px; }
+.proactive-cards.proposal-cards-status { display: flex; }
+.proactive-card { position: relative; display: flex; flex-direction: column; cursor: default; gap: 12px; padding: 18px; }
+.proactive-card.menu-open { z-index: 20; border-color: rgba(124,142,188,.55); }
+.proactive-card:hover { border-color: rgba(124,142,188,.45); }
 .proactive-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.proactive-kind-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.proactive-kind-badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
 .proactive-kind-badge.danger { background: rgba(239,68,68,.18); color: #fca5a5; }
 .proactive-kind-badge.warn { background: rgba(245,158,11,.18); color: #fcd34d; }
 .proactive-kind-badge.info { background: rgba(59,130,246,.18); color: #93c5fd; }
 .proactive-detail-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.06); color: var(--studio-muted); font-size: 11px; }
 .proactive-card-time { margin-left: auto; color: var(--studio-dim); font-size: 11px; }
 .proactive-card-title { margin: 0; color: var(--studio-text); font-size: 14px; font-weight: 600; line-height: 1.35; }
-.proactive-card-text { margin: 0; color: #c7d1ef; font-size: 13px; line-height: 1.45; }
+.proactive-card-text { margin: 0; color: #c7d1ef; font-size: 13px; line-height: 1.55; }
 .proactive-file-list { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--studio-line); border-radius: 6px; background: rgba(8,14,41,.5); max-height: 180px; overflow: auto; }
 .proactive-file-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12px; color: var(--studio-text); cursor: pointer; }
 .proactive-file-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--studio-green); }
 .proactive-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proactive-file-meta { color: var(--studio-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.proactive-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.proactive-card-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(124,142,188,.14); }
+.proactive-menu-wrap { position: relative; display: inline-flex; align-items: center; }
+.proactive-sendto-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--studio-line); border-radius: 7px; background: rgba(255,255,255,.04); color: var(--studio-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.proactive-sendto-btn:hover:not(:disabled) { background: rgba(255,255,255,.09); border-color: rgba(148,163,184,.55); }
+.proactive-sendto-btn:disabled { opacity: .55; cursor: default; }
+.proactive-sendto-dots { color: var(--studio-muted); margin-left: 2px; }
+.proactive-context-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40; min-width: 210px; padding: 5px; border: 0; border-radius: 10px; background: #141c44; box-shadow: 0 12px 32px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 2px; }
+.proactive-context-menu.hidden { display: none; }
+.proactive-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--studio-text); font: inherit; font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap; }
+.proactive-menu-item svg { flex: 0 0 auto; color: var(--studio-muted); }
+.proactive-menu-item:hover:not(:disabled) { background: rgba(255,255,255,.08); }
+.proactive-menu-item:hover:not(:disabled) svg { color: var(--studio-text); }
+.proactive-menu-item:disabled { opacity: .5; cursor: default; }
+.proactive-dismiss-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: 0 0 auto; margin-left: auto; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--studio-muted); cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.proactive-dismiss-icon:hover:not(:disabled) { background: rgba(239,68,68,.14); border-color: rgba(239,68,68,.35); color: #fca5a5; }
+.proactive-dismiss-icon:disabled { opacity: .45; cursor: default; }
 .proposal-btn.danger { background: #dc2626; color: #fff; border-color: #ef4444; }
 .proposal-btn.danger:hover { filter: brightness(1.1); }
 @media (max-width: 680px) {
+    #incoming-workspace .incoming-folder-panel#incoming-panel-proactive { padding: 16px; }
     .incoming-folder-tabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
     .incoming-folder-tabs button { flex: 0 0 auto; min-width: 86px; }
-    .proactive-card-actions .proposal-btn { min-height: 44px; }
+    .proactive-card-actions .proposal-btn,
+    .proactive-sendto-btn,
+    .proactive-dismiss-icon { min-height: 40px; }
 }
 
 .incoming-auto-accept-projects { position: relative; font-size: 12px; color: #d1d5db; }

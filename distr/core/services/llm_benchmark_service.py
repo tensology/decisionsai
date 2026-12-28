@@ -22,6 +22,7 @@ TERMINAL_BENCH_URL = "https://www.tbench.ai/leaderboard/terminal-bench/2.1"
 ARTIFICIAL_ANALYSIS_URL = "https://artificialanalysis.ai/leaderboards/models"
 KILO_URL = "https://kilo.ai/leaderboard"
 ONYX_URL = "https://onyx.app/llm-leaderboard"
+SWEBENCH_URL = "https://www.swebench.com/"
 OPENWEBUI_URL = "https://openwebui.com/leaderboard"
 OPEN_LLM_LEADERBOARD_URL = "https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard#/"
 
@@ -228,7 +229,23 @@ def _entry_model_label(entry: dict[str, Any]) -> str:
     model_names = entry.get("modelNames")
     if isinstance(model_names, list) and model_names:
         return str(model_names[0]).strip()
+    metadata = entry.get("metadata")
+    if isinstance(metadata, dict):
+        model_display = metadata.get("model_display")
+        if isinstance(model_display, dict) and model_display.get("label"):
+            return str(model_display.get("label")).strip()
     return ""
+
+
+def _entry_accuracy_percent(entry: dict[str, Any]) -> float:
+    metrics = entry.get("metrics")
+    if isinstance(metrics, dict) and metrics.get("accuracy") is not None:
+        return float(metrics.get("accuracy") or 0.0)
+    raw = entry.get("accuracy")
+    if raw is None:
+        return 0.0
+    value = float(raw or 0.0)
+    return value * 100.0 if value <= 1.0 else value
 
 
 def _dedupe_repeated_tail(value: str) -> str:
@@ -245,14 +262,18 @@ def aggregate_terminal_bench_models(entries: list[dict[str, Any]]) -> list[dict[
         key = normalize_model_key(model_name)
         if not key:
             continue
-        accuracy = float(entry.get("accuracy") or 0.0) * 100.0
+        accuracy = _entry_accuracy_percent(entry)
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        model_org = metadata.get("model_org") if isinstance(metadata.get("model_org"), dict) else {}
+        provider = ((entry.get("modelProviders") or [""])[0] if isinstance(entry.get("modelProviders"), list) else "") or str(model_org.get("label") or "")
+        organization = ((entry.get("modelOrganization") or [""])[0] if isinstance(entry.get("modelOrganization"), list) else "") or str(model_org.get("label") or "")
         row = grouped.setdefault(
             key,
             {
                 "key": key,
                 "model_name": model_name,
-                "provider": ((entry.get("modelProviders") or [""])[0] if isinstance(entry.get("modelProviders"), list) else "") or "",
-                "organization": ((entry.get("modelOrganization") or [""])[0] if isinstance(entry.get("modelOrganization"), list) else "") or "",
+                "provider": provider,
+                "organization": organization,
                 "best_accuracy": 0.0,
                 "average_accuracy": 0.0,
                 "latest_date": "",
@@ -263,7 +284,7 @@ def aggregate_terminal_bench_models(entries: list[dict[str, Any]]) -> list[dict[
         row["submission_count"] += 1
         row["average_accuracy"] += accuracy
         row["best_accuracy"] = max(row["best_accuracy"], accuracy)
-        row["latest_date"] = max(row["latest_date"], str(entry.get("date") or ""))
+        row["latest_date"] = max(row["latest_date"], str(entry.get("date") or metadata.get("date") or ""))
         if bool(entry.get("verified")):
             row["verified_submission_count"] += 1
 
@@ -437,9 +458,87 @@ def _fetch_artificial_analysis_rows() -> list[dict[str, Any]]:
     return parsed
 
 
+def _extract_kilo_points(html: str) -> list[dict[str, Any]]:
+    marker = '\\"points\\":['
+    start = html.find(marker)
+    if start < 0:
+        return []
+    bracket = html.find("[", start + len(marker) - 1)
+    if bracket < 0:
+        return []
+    depth = 0
+    end = -1
+    for idx in range(bracket, len(html)):
+        ch = html[idx]
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                end = idx + 1
+                break
+    if end < 0:
+        return []
+    encoded = html[bracket:end]
+    try:
+        decoded = bytes(encoded, "utf-8").decode("unicode_escape")
+        points = json.loads(decoded)
+    except Exception:
+        return []
+    return points if isinstance(points, list) else []
+
+
+def _kilo_rows_from_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    parsed: list[dict[str, Any]] = []
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        raw_name = str(point.get("name") or "").strip()
+        provider = ""
+        model_name = raw_name
+        if ": " in raw_name:
+            provider, model_name = raw_name.split(": ", 1)
+        model_name = re.sub(r"\s*\(\$+[^)]*\)\s*$", "", model_name).strip()
+        provider = provider.strip() or str(point.get("provider") or "").strip().title()
+        evaluation = point.get("eval") if isinstance(point.get("eval"), dict) else {}
+        completion = point.get("completionPercentage")
+        completion = round(float(completion), 1) if isinstance(completion, (int, float)) else _parse_percent(str(completion or ""))
+        cost_per_attempt = evaluation.get("averageAttemptCostUsd")
+        cost_per_attempt = round(float(cost_per_attempt), 2) if isinstance(cost_per_attempt, (int, float)) else None
+        input_price = point.get("inputPricePerMillion")
+        output_price = point.get("outputPricePerMillion")
+        parsed.append(
+            _source_metric(
+                source_id="kilo",
+                source_label="Kilo",
+                source_url=KILO_URL,
+                detail_url=urljoin(KILO_URL, f"/models/{point.get('slug')}") if point.get("slug") else KILO_URL,
+                model_name=model_name,
+                provider=provider,
+                rank=int(point.get("rank") or 0) or None,
+                performance_raw=completion,
+                value_raw=(completion / cost_per_attempt) if completion and cost_per_attempt else None,
+                metrics={
+                    "completion_percent": completion,
+                    "cost_per_attempt_usd": cost_per_attempt,
+                    "input_price_per_1m": input_price if isinstance(input_price, (int, float)) else None,
+                    "output_price_per_1m": output_price if isinstance(output_price, (int, float)) else None,
+                    "latest_date": str(point.get("updatedAt") or ""),
+                },
+            )
+        )
+    return parsed
+
+
 def _fetch_kilo_rows() -> list[dict[str, Any]]:
+    html = _http_get(KILO_URL)
+    embedded = _extract_kilo_points(html)
+    if embedded:
+        rows = _kilo_rows_from_points(embedded)
+        if rows:
+            return rows
     parser = _HTMLTableParser()
-    parser.feed(_http_get(KILO_URL))
+    parser.feed(html)
     target_table: list[list[dict[str, Any]]] = []
     for table in parser.tables:
         if table and [cell["text"] for cell in table[0]] == ["Rank", "Model", "Completion", "Cost per attempt"]:
@@ -677,6 +776,63 @@ def _merge_rows(source_rows: dict[str, list[dict[str, Any]]]) -> list[dict[str, 
     return merged_rows
 
 
+def _fetch_swebench_rows() -> list[dict[str, Any]]:
+    import html as _html
+
+    page = _http_get(SWEBENCH_URL)
+    match = re.search(r'<script[^>]*id="leaderboard-data"[^>]*>(.*?)</script>', page, re.S)
+    if not match:
+        return []
+    data = json.loads(_html.unescape(match.group(1)))
+    if not isinstance(data, list):
+        return []
+    verified = next((c for c in data if isinstance(c, dict) and str(c.get("name", "")).lower() == "verified"), None)
+    if not verified:
+        return []
+    best: dict[str, dict[str, Any]] = {}
+    for entry in verified.get("results") or []:
+        if not isinstance(entry, dict):
+            continue
+        resolved = entry.get("resolved")
+        if not isinstance(resolved, (int, float)):
+            continue
+        display = str(entry.get("model_display") or entry.get("name") or "").strip()
+        if not display:
+            continue
+        key = normalize_model_key(display)
+        if not key:
+            continue
+        current = best.get(key)
+        if current is None or float(resolved) > float(current.get("resolved") or 0):
+            best[key] = {
+                "model_name": display,
+                "provider": str(entry.get("model_org") or "").strip(),
+                "resolved": float(resolved),
+                "date": str(entry.get("date") or ""),
+            }
+    ordered = sorted(best.values(), key=lambda item: float(item["resolved"]), reverse=True)
+    rows = []
+    for index, item in enumerate(ordered, start=1):
+        rows.append(
+            _source_metric(
+                source_id="swebench",
+                source_label="SWE-bench Verified",
+                source_url=SWEBENCH_URL,
+                detail_url=SWEBENCH_URL,
+                model_name=item["model_name"],
+                provider=item["provider"],
+                rank=index,
+                performance_raw=item["resolved"],
+                value_raw=item["resolved"],
+                metrics={
+                    "SWE-bench Verified": item["resolved"],
+                    "latest_date": item["date"],
+                },
+            )
+        )
+    return rows
+
+
 def _fetch_all_sources() -> dict[str, Any]:
     source_results: dict[str, list[dict[str, Any]]] = {}
     source_status: dict[str, dict[str, Any]] = {}
@@ -685,6 +841,7 @@ def _fetch_all_sources() -> dict[str, Any]:
         "artificial_analysis": ("Artificial Analysis", ARTIFICIAL_ANALYSIS_URL, _fetch_artificial_analysis_rows),
         "kilo": ("Kilo", KILO_URL, _fetch_kilo_rows),
         "onyx": ("Onyx", ONYX_URL, _fetch_onyx_rows),
+        "swebench": ("SWE-bench Verified", SWEBENCH_URL, _fetch_swebench_rows),
     }
     for source_id, (label, url, fetcher) in sources.items():
         try:

@@ -729,6 +729,14 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 if spoken_before_tools:
                     from distr.core.agent.tool_audio_timing import wait_before_tool_side_effects
 
+                    try:
+                        chat_id_for_pre = self.chat_manager.get_current_chat() if getattr(self, "chat_manager", None) else None
+                        if chat_id_for_pre:
+                            from distr.core.chat_turns import record_pre_tool_message
+
+                            record_pre_tool_message(int(chat_id_for_pre), spoken_before_tools)
+                    except Exception:
+                        pass
                     await wait_before_tool_side_effects(self, spoken_before_tools)
                 tool_results = await self._execute_tool_calls(tool_calls, last_user_message=last_user_message)
                 self._messages.append({"role": "assistant", "content": "", "tool_calls": tool_calls})

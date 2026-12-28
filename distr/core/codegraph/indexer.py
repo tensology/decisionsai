@@ -137,6 +137,7 @@ def index_workspace(
     only_paths: Iterable[str] | None = None,
     store: GraphStore | None = None,
     force: bool = False,
+    verify_content: bool = False,
 ) -> dict:
     """Index (or incrementally refresh) a workspace. Returns stats including index_hash."""
     started = time.perf_counter()
@@ -163,6 +164,10 @@ def index_workspace(
             removed = [rel for rel in existing if rel not in found_map]
 
         changed: list[str] = []
+        old_names = {}
+        if verify_content and existing:
+            for row in st.conn.execute("SELECT path,name FROM symbols WHERE workspace=?", (ws,)):
+                old_names.setdefault(row["path"], set()).add(row["name"].lower())
         unchanged = 0
         skipped_minified = 0
         parsed_symbols = 0
@@ -170,7 +175,7 @@ def index_workspace(
             if only is not None and rel not in only:
                 continue
             prior = existing.get(rel)
-            if not full and prior and prior["mtime_ns"] == mtime_ns and prior["size"] == size:
+            if not verify_content and not full and prior and prior["mtime_ns"] == mtime_ns and prior["size"] == size:
                 unchanged += 1
                 continue
             try:
@@ -178,6 +183,8 @@ def index_workspace(
             except OSError:
                 continue
             if _looks_minified(raw):
+                if verify_content and prior:
+                    removed.append(rel)
                 skipped_minified += 1
                 continue
             sha = _sha256(raw)
@@ -208,6 +215,8 @@ def index_workspace(
                 rows = st.conn.execute("SELECT DISTINCT name FROM symbols WHERE workspace=?", (ws,)).fetchall()
             changed_names = {str(r["name"]).lower() for r in rows}
 
+        for rel in changed + removed:
+            changed_names.update(old_names.get(rel, ()))
         rebuilt_edges = 0
         if full or force or changed or removed:
             st.conn.commit()

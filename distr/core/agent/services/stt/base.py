@@ -442,9 +442,9 @@ class BaseSTTService(STTService):
         if not self._pre_buffer:
             return
         merged = len(self._pre_buffer)
-        self._ptt_buffer_accumulator.extend(self._pre_buffer)
+        self._ptt_buffer_accumulator[:0] = list(self._pre_buffer)
         self._pre_buffer.clear()
-        logger.info("STT: Merged %s pre-buffer chunk(s) into PTT buffer on release", merged)
+        logger.info("STT: Prepended %s pre-buffer chunk(s) into PTT buffer on release", merged)
 
     def _schedule_immediate_ptt_buffer_flush(self):
         """Run PTT transcription on the pipeline loop (do not wait for another mic frame)."""

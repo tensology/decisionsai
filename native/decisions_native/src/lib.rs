@@ -101,6 +101,35 @@ fn gray_diff_bbox(
 }
 
 #[pyfunction]
+fn patch_mean_abs_diff_rgb(
+    py: Python<'_>,
+    a: &[u8],
+    b: &[u8],
+    width: usize,
+    height: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> f64 {
+    py.allow_threads(|| stream_core::patch_mean_abs_diff_rgb(a, b, width, height, x0, y0, x1, y1))
+}
+
+#[pyfunction]
+fn detect_local_pane_scroll_rgb(
+    py: Python<'_>,
+    a: &[u8],
+    b: &[u8],
+    width: usize,
+    height: usize,
+    cx: usize,
+    cy: usize,
+    dy: i32,
+) -> (bool, bool, i32, f64) {
+    py.allow_threads(|| stream_core::detect_local_pane_scroll_rgb(a, b, width, height, cx, cy, dy))
+}
+
+#[pyfunction]
 fn normalize_stream_dashes(py: Python<'_>, text: &str) -> String {
     py.allow_threads(|| stream_core::normalize_stream_dashes(text))
 }
@@ -174,6 +203,8 @@ fn decisions_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // stream_core
     m.add_function(wrap_pyfunction!(gray_diff_mean, m)?)?;
     m.add_function(wrap_pyfunction!(gray_diff_bbox, m)?)?;
+    m.add_function(wrap_pyfunction!(patch_mean_abs_diff_rgb, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_local_pane_scroll_rgb, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_stream_dashes, m)?)?;
     // fs_core
     m.add_function(wrap_pyfunction!(walk_source_files, m)?)?;

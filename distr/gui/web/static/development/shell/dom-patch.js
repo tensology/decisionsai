@@ -35,7 +35,9 @@ function morphElement(target, source, stats) {
         const srcA = target.getAttribute('src') || '';
         const srcB = source.getAttribute('src') || '';
         if (srcA && srcA === srcB) {
+            const wasLoaded = target.tagName === 'IMG' && target.classList.contains('loaded');
             syncAttributes(target, source);
+            if (wasLoaded) target.classList.add('loaded');
             return;
         }
     }

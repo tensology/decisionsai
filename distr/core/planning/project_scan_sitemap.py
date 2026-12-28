@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlparse
+
+
+def _captured_route_meta(root: Path, normalize_route) -> dict[str, dict[str, Any]]:
+    """Read lightweight capture metadata (route -> health/url) from planning/ or .planning/."""
+    found: dict[str, dict[str, Any]] = {}
+    for directory in (root / ".planning", root / "planning"):
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        for meta in sorted(directory.glob("*.json")):
+            if meta.name in {"iface-layout.json", "capture-config.json"}:
+                continue
+            try:
+                data = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                continue
+            if not isinstance(data, dict) or not data.get("url"):
+                continue
+            route = normalize_route(urlparse(str(data["url"])).path or "/")
+            found.setdefault(route, data)
+    return found
 
 
 def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None = None) -> dict[str, Any]:
-    """Build source-backed HTML pages, keeping JSON endpoints out of the sitemap."""
-    from distr.core.planning.project_scan import _JOURNEY_LABEL, _MAX_SITEMAP_NODES, _SCAFFOLD_NAME, _SITEMAP_STATUSES, _SITEMAP_VERSION, _add_edge, _coverage, _is_junk_page, _is_login_page, _limitation_affects_pages, _looks_like_endpoint, _normalize_route, _parent_route, _parse_url_maps, _parse_views, _resolve_template_key, _route_matches, _stack_summary, _template_index, _template_links, _title, _unique_id, iter_sitemap_sources
+    """Build source-backed HTML pages, keeping JSON and action endpoints out of the sitemap."""
+    from distr.core.planning.project_scan import _JOURNEY_LABEL, _MAX_SITEMAP_NODES, _SCAFFOLD_NAME, _SITEMAP_STATUSES, _SITEMAP_VERSION, _add_edge, _coverage, _is_junk_page, _is_login_page, _limitation_affects_pages, _looks_like_endpoint, _normalize_route, _parent_route, _parse_url_maps, _parse_views, _resolve_template_key, _route_matches, _stack_summary, _template_index, _template_links, _title, _unique_id, classify_auth_zone, iter_sitemap_sources
+    from distr.core.planning.iface_shots import load_capture_config, resolve_concrete_route
     root = Path(project_root).expanduser().resolve()
     files = iter_sitemap_sources(root) if root.is_dir() else []
     urls = _parse_url_maps(files, root)
@@ -86,7 +109,12 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         inferred = False
         view_name = str(row.get("view") or "")
         route_name = str(row.get("route") or "")
-        endpoint_by_kind = bool(view and view.get("endpoint")) or _looks_like_endpoint(view_name, route_name)
+        endpoint_by_kind = _looks_like_endpoint(
+            view_name,
+            route_name,
+            methods=row.get("methods"),
+            view_meta=view,
+        )
         if endpoint_by_kind:
             # An endpoint is not a page. Stencilling it produced a blank box with
             # "No fields or sections were found", which is noise, not a gap.
@@ -148,6 +176,11 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
     by_name: dict[str, str] = {}
     by_route: dict[str, str] = {}
 
+    captured_meta = _captured_route_meta(root, _normalize_route) if root.is_dir() else {}
+    capture_cfg = load_capture_config(str(root)) if root.is_dir() else {}
+    sample_params = capture_cfg.get("sample_params") or {}
+    harvested_routes = capture_cfg.get("harvested_routes") or {}
+
     for index, page in enumerate(pages):
         if len(nodes) >= _MAX_SITEMAP_NODES:
             break
@@ -155,18 +188,52 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         page_ids[index] = node_id
         by_name.setdefault(page["url_name"], node_id)
         by_route.setdefault(page["route"], node_id)
+        route_str = page["route"]
+        sample_route = ""
+        if ":" in route_str:
+            sample_route = resolve_concrete_route(
+                route_str,
+                sample_params=sample_params,
+                harvested_routes=harvested_routes,
+            )
+            if not sample_route:
+                for concrete in sorted(captured_meta):
+                    if _route_matches(route_str, concrete):
+                        sample_route = concrete
+                        break
+        cap = captured_meta.get(sample_route or route_str)
+        cap_health = cap.get("health") if isinstance(cap, dict) and isinstance(cap.get("health"), dict) else {}
+        is_live = bool(cap) and not bool(cap_health.get("redirected_to_login")) and int(cap_health.get("status_code") or 200) < 400
+        status_val = page["status"] if page["status"] in _SITEMAP_STATUSES else "incomplete"
+        reality = "live" if is_live else ("planned" if status_val == "missing" else "code")
+        view_meta = page["view_meta"] or {}
+        source_file = str(view_meta.get("source") or page["source"] or "")
+        source_line = view_meta.get("line") if view_meta.get("line") is not None else page.get("line")
+        auth_zone = classify_auth_zone(
+            route_str,
+            view_meta=view_meta,
+            template=page["template"],
+            url_name=page["url_name"],
+            auth=page["auth"],
+        )
         nodes.append(
             {
                 "id": node_id,
                 "kind": "page",
                 "label": _title(page["url_name"] or page["route"].strip("/") or "home"),
-                "route": page["route"],
+                "route": route_str,
                 "template": page["template"],
                 "view": page["view"],
                 "url_name": page["url_name"],
-                "status": page["status"] if page["status"] in _SITEMAP_STATUSES else "incomplete",
+                "status": status_val,
                 "auth": page["auth"],
-                'auth_known': page['view_meta'].get('auth_known', True),
+                "auth_zone": auth_zone,
+                "reality": reality,
+                "source_file": source_file,
+                "source_line": source_line,
+                "sample_route": sample_route,
+                "actions": [],
+                'auth_known': view_meta.get('auth_known', True),
                 'source': page['source'],
                 'line': page.get('line'),
                 'declared_route': page['declared_route'],
@@ -302,7 +369,59 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
             for login_id in login_ids:
                 _add_edge(edges, edge_seen, login_id, source, "auth", "authentication boundary")
 
-    nodes = [node for node in nodes if node.get("kind") != "page" or node.get("route")]
+    # Attach filtered action/POST endpoints as action metadata on their parent page where possible.
+    node_by_id = {n["id"]: n for n in nodes if n.get("id")}
+    page_route_set = {n["route"] for n in nodes if n.get("kind") == "page" and n.get("route")}
+    for ep in endpoints:
+        ep_route = str(ep.get("route") or "")
+        parent_route = None
+        if ep_route:
+            # Prefer the closest exact segment prefix (e.g. /passports/:pk/parse -> /passports/:pk)
+            parts = [p for p in _normalize_route(ep_route).split("/") if p]
+            for length in range(len(parts) - 1, 0, -1):
+                candidate = "/" + "/".join(parts[:length])
+                if candidate in by_route:
+                    parent_route = candidate
+                    break
+            if not parent_route:
+                parent_route = _parent_route(ep_route, page_route_set)
+        if parent_route and parent_route in by_route:
+            parent_node = node_by_id.get(by_route[parent_route])
+            if parent_node is not None:
+                ep["parent_node_id"] = parent_node["id"]
+                parent_node.setdefault("actions", []).append({
+                    "route": ep_route,
+                    "view": ep.get("view") or "",
+                    "url_name": ep.get("url_name") or "",
+                    "methods": ep.get("methods") or ["POST"],
+                    "source_file": ep.get("source") or "",
+                    "source_line": ep.get("line"),
+                })
+
+    # Quarantine unreachable missing/stale orphan nodes out of the primary canvas grid.
+    incoming_targets = {e["to"] for e in edges}
+    orphans: list[dict[str, Any]] = []
+    active_nodes: list[dict[str, Any]] = []
+    for node in nodes:
+        if node.get("kind") != "page":
+            active_nodes.append(node)
+            continue
+        if not node.get("route"):
+            continue
+        is_orphan = (
+            node.get("reality") == "stale"
+            or (
+                node.get("status") == "missing"
+                and not node.get("view")
+                and not node.get("template")
+                and node.get("id") not in incoming_targets
+            )
+        )
+        if is_orphan:
+            orphans.append({**node, "reality": "stale"})
+        else:
+            active_nodes.append(node)
+    nodes = active_nodes
     coverage, note = _coverage(nodes, len(templates))
     if omitted_node_count:
         coverage = 'incomplete'
@@ -320,6 +439,7 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         "note": note,
         "nodes": nodes,
         "edges": edges,
+        "orphans": orphans,
         "scaffolding": scaffolding,
         # Routes that answer with data rather than markup. Reported so the UI can
         # say "62 pages, 19 endpoints" instead of drawing blank page boxes.
@@ -332,3 +452,9 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         'limitations': _python_routes['limitations'],
         'omitted_node_count': omitted_node_count,
     }
+
+def stage_page_inventory(project_root, project_id, boards, *, host="", observations=()):
+    """Explicit review projection only. Reading a board never schedules a scan."""
+    from .project_scan import scan_inventory_sources
+    from .page_inventory import reconcile
+    return reconcile(project_id, host, scan_inventory_sources(Path(project_root)), boards, observations)

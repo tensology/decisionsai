@@ -37,7 +37,7 @@ class BackgroundChainRunner:
 
     def __init__(self, service, messages_snapshot: list, tools_list: list,
                  chat_id: Optional[int] = None, event_queue=None, *, max_tool_rounds: int | None = None,
-                 progress_watch=None):
+                 progress_watch=None, read_guard=None):
         """
         Args:
             service: The LLM service instance (for tool access, API calls, etc.)
@@ -56,6 +56,7 @@ class BackgroundChainRunner:
         self._round_num = 0
         self.max_tool_rounds = max_tool_rounds
         self._progress_watch = progress_watch
+        self._read_guard = read_guard
 
     async def run(self, initial_content: str, initial_tool_results: list):
         try:
@@ -80,9 +81,19 @@ class BackgroundChainRunner:
             initial_tool_results: List of tool result messages from round 1
         """
         self._round_num = 1  # Round 1 was inline
-        from distr.core.agent.loop_guard import record_round_limit
+        from distr.core.agent.loop_guard import (
+            ReadLoopGuard,
+            observe_tool_calls,
+            observe_tool_results,
+            record_round_limit,
+            silent_budget_instruction,
+            stop_instruction,
+        )
+        from distr.core.agent.services.llm.kv_prompt_compiler import unwrap_openai_tool_calls_view
         from distr.core.chat_turns import resolve_active_chat_turn_row_id
         from distr.core.workflow.run_limits import run_limits_for_chat
+
+        read_guard = self._read_guard or ReadLoopGuard.for_chat()
 
         from dataclasses import replace
         from distr.core.project_cli_backends.progress_watch import ProgressWatch
@@ -146,6 +157,35 @@ class BackgroundChainRunner:
 
             tool_results = await watch.wait(self._execute_tools(follow_up_tool_calls, full_content),
                                             calls=follow_up_tool_calls, chat_id=self.chat_id)
+
+            unwrapped_calls = unwrap_openai_tool_calls_view(follow_up_tool_calls)
+            verdict = observe_tool_calls(read_guard, unwrapped_calls)
+            if verdict != "stop":
+                res_verdict = observe_tool_results(
+                    read_guard, self.messages, last_n=max(1, len(unwrapped_calls or []))
+                )
+                if res_verdict in ("stop", "silent_budget"):
+                    verdict = res_verdict
+            if verdict == "nudge":
+                logger.info(
+                    "BackgroundChain: read-loop guard nudge after %d reads",
+                    read_guard.consecutive_reads,
+                )
+                self.messages.append({"role": "user", "content": read_guard.nudge_message()})
+            elif verdict == "silent_budget":
+                logger.warning(
+                    "BackgroundChain: silent work budget reached: %s",
+                    read_guard.reason,
+                )
+                self.messages.append({"role": "user", "content": silent_budget_instruction(read_guard)})
+                self.tools_list = None
+            elif verdict == "stop":
+                logger.warning(
+                    "BackgroundChain: read-loop guard stopped tool use: %s",
+                    read_guard.reason,
+                )
+                self.messages.append({"role": "user", "content": stop_instruction(read_guard)})
+                self.tools_list = None
 
             # Check for auto-send to Telegram
             await self._auto_send_file_to_telegram()

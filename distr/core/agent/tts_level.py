@@ -77,7 +77,11 @@ class TtsLevelTap:
         phones = getattr(frame, "avatar_phones", None)
         if phones:
             try:
-                self._emit("tts_phones", dict(phones=phones, play_at=start, playback_id=playback_id))
+                timing = dict(phones=phones, play_at=start, playback_id=playback_id)
+                skin = getattr(frame, "avatar_phone_skin", None)
+                if skin:
+                    timing["skin"] = skin
+                self._emit("tts_phones", timing)
             except Exception:
                 logger.debug("Could not publish speech timing", exc_info=True)
 

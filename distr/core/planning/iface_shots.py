@@ -15,11 +15,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,12 @@ _FRONT = ("frontend", "vite", "ng serve", "npm run dev", "yarn dev", "pnpm dev",
 _BACK = ("backend", "runserver", "uvicorn", "gunicorn", "manage.py", "django", "flask", "fastapi")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _LAYOUT_FILE = "iface-layout.json"
+_CAPTURE_CONFIG_FILE = "capture-config.json"
+_PARAM_TOKEN = re.compile(r"<(?:\w+:)?(\w+)>|\{(\w+)(?::[^}]+)?\}|:(\w+)")
+_SECRET_FIELD_NAMES = {
+    "password", "passwd", "secret", "token", "access_token", "refresh_token",
+    "cookie", "cookies", "authorization", "api_key", "apikey", "bearer", "session_id",
+}
 # Decisions serves itself here, so its own plan can be captured without a terminal.
 _SELF_APP_URL = "http://127.0.0.1:8765"
 _SELF_ROOT = Path(__file__).resolve().parents[3]
@@ -56,6 +64,267 @@ def concrete_route(route: str) -> str:
     if not _ROUTE.fullmatch(value) or ".." in value:
         return ""
     return value
+
+
+def normalize_param_route(route: str) -> str:
+    """Normalize Django/FastAPI/Express parameterized routes to `:param` form."""
+    text = str(route or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if not text:
+        return ""
+    text = _PARAM_TOKEN.sub(lambda m: ":" + (m.group(1) or m.group(2) or m.group(3)), text)
+    if not text.startswith("/"):
+        text = "/" + text
+    text = re.sub(r"/{2,}", "/", text)
+    return "/" if text == "/" else text.rstrip("/")
+
+
+def resolve_concrete_route(
+    route: str,
+    *,
+    sample_params: dict[str, str] | None = None,
+    harvested_routes: dict[str, str] | None = None,
+) -> str:
+    """Resolve a static or parameterized route to a concrete local path."""
+    raw = str(route or "").strip()
+    if not raw:
+        return ""
+    direct = concrete_route(raw)
+    if direct:
+        return direct
+    norm = normalize_param_route(raw)
+    if not norm:
+        return ""
+    if ":" not in norm:
+        return concrete_route(norm)
+    harvested = harvested_routes if isinstance(harvested_routes, dict) else {}
+    for key in (norm, raw):
+        hit = harvested.get(key)
+        if hit and concrete_route(str(hit)):
+            return concrete_route(str(hit))
+    params = sample_params if isinstance(sample_params, dict) else {}
+    if not params:
+        return ""
+
+    def _sub(match: re.Match) -> str:
+        name = match.group(1) or match.group(2) or match.group(3) or ""
+        if name in params and str(params[name]).strip():
+            return str(params[name]).strip()
+        if name.endswith("_id") and "id" in params and str(params["id"]).strip():
+            return str(params["id"]).strip()
+        if name in {"pk", "id"}:
+            alt = "id" if name == "pk" else "pk"
+            if alt in params and str(params[alt]).strip():
+                return str(params[alt]).strip()
+        return match.group(0)
+
+    resolved = _PARAM_TOKEN.sub(_sub, norm)
+    if ":" in resolved:
+        return ""
+    return concrete_route(resolved)
+
+
+def _param_route_matches(pattern: str, concrete: str) -> bool:
+    left = [p for p in normalize_param_route(pattern).split("/") if p]
+    right = [p for p in normalize_param_route(concrete).split("/") if p]
+    if len(left) != len(right):
+        return False
+    for pat, val in zip(left, right):
+        if pat.startswith(":"):
+            if not val or ".." in val:
+                return False
+            continue
+        if pat != val:
+            return False
+    return True
+
+
+def harvest_concrete_links(
+    hrefs: list[str] | tuple[str, ...],
+    parameterized_routes: list[str] | tuple[str, ...],
+    *,
+    static_routes: set[str] | None = None,
+) -> dict[str, str]:
+    """Match concrete hrefs observed on a list/index page to parameterized routes."""
+    patterns = [normalize_param_route(r) for r in parameterized_routes if ":" in normalize_param_route(r)]
+    if not patterns:
+        return {}
+    reserved = {normalize_param_route(r) for r in (static_routes or set()) if r}
+    found: dict[str, str] = {}
+    for raw in hrefs or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        parsed = urlparse(text)
+        if parsed.scheme and parsed.scheme not in {"http", "https"}:
+            continue
+        path = concrete_route(parsed.path or "")
+        if not path or path == "/" or path in reserved:
+            continue
+        norm_path = normalize_param_route(path)
+        if norm_path in reserved:
+            continue
+        for pat in patterns:
+            if pat in found:
+                continue
+            if _param_route_matches(pat, norm_path):
+                found[pat] = norm_path
+    return found
+
+
+def _capture_config_file(folder: str, root_path: str = "") -> Path:
+    return _planning_dir(folder, root_path) / _CAPTURE_CONFIG_FILE
+
+
+def _strip_secrets(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in obj.items():
+            if str(k).lower() in _SECRET_FIELD_NAMES:
+                continue
+            cleaned[str(k)] = _strip_secrets(v)
+        return cleaned
+    if isinstance(obj, list):
+        return [_strip_secrets(item) for item in obj]
+    return obj
+
+
+def sanitize_capture_config(payload: dict | None) -> dict:
+    """Return a repo-safe capture config with all secrets stripped."""
+    data = payload if isinstance(payload, dict) else {}
+    personas: list[dict] = []
+    for raw in (data.get("personas") or [])[:12]:
+        if not isinstance(raw, dict):
+            continue
+        name = re.sub(r"[^A-Za-z0-9 _.-]", "", str(raw.get("name") or "")).strip()[:48]
+        if not name:
+            continue
+        has_creds = bool(
+            raw.get("has_credentials")
+            or any(str(k).lower() in _SECRET_FIELD_NAMES and raw.get(k) for k in raw)
+            or (isinstance(raw.get("headers"), dict) and any(str(k).lower() in _SECRET_FIELD_NAMES for k in raw["headers"]))
+        )
+        safe_headers = {}
+        if isinstance(raw.get("headers"), dict):
+            for hk, hv in raw["headers"].items():
+                if str(hk).lower() in _SECRET_FIELD_NAMES:
+                    continue
+                if isinstance(hv, str) and len(hv) <= 200:
+                    safe_headers[str(hk)[:64]] = hv
+        persona = {
+            "name": name,
+            "role": str(raw.get("role") or "user")[:32],
+            "auth_zone": str(raw.get("auth_zone") or "workspace")[:24],
+            "login_route": concrete_route(str(raw.get("login_route") or "")) if raw.get("login_route") else "",
+            "has_credentials": has_creds,
+        }
+        if safe_headers:
+            persona["headers"] = safe_headers
+        personas.append(persona)
+    sample_params: dict[str, str] = {}
+    if isinstance(data.get("sample_params"), dict):
+        for k, v in list(data["sample_params"].items())[:64]:
+            key = re.sub(r"[^A-Za-z0-9_]", "", str(k or ""))[:48]
+            val = str(v or "").strip()[:120]
+            if key and val and ".." not in val and "/" not in val:
+                sample_params[key] = val
+    harvested: dict[str, str] = {}
+    if isinstance(data.get("harvested_routes"), dict):
+        for k, v in list(data["harvested_routes"].items())[:200]:
+            pat = normalize_param_route(str(k or ""))
+            val = concrete_route(str(v or ""))
+            if pat and ":" in pat and val:
+                harvested[pat] = val
+    return {
+        "v": 1,
+        "personas": personas,
+        "sample_params": sample_params,
+        "harvested_routes": harvested,
+    }
+
+
+def load_capture_config(folder: str, root_path: str = "") -> dict:
+    """Read planning/capture-config.json (or .planning/capture-config.json) safely."""
+    candidates: list[Path] = []
+    if str(folder or "").strip() or str(root_path or "").strip():
+        try:
+            candidates.append(_capture_config_file(folder, root_path))
+        except ValueError:
+            pass
+    legacy = _legacy_dir(folder)
+    if legacy is not None:
+        candidates.append(legacy / _CAPTURE_CONFIG_FILE)
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            continue
+        if isinstance(raw, dict):
+            return sanitize_capture_config(raw)
+    return {"v": 1, "personas": [], "sample_params": {}, "harvested_routes": {}}
+
+
+def save_capture_config(folder: str, payload: dict, root_path: str = "", *, project_id: int | None = None) -> dict:
+    """Persist repo-safe capture config (secrets never written into planning/)."""
+    # Store any supplied session cookies/headers outside the repo in ~/.decisions/capture-sessions/.
+    if project_id is not None and isinstance(payload, dict):
+        for raw in (payload.get("personas") or [])[:12]:
+            if not isinstance(raw, dict):
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", str(raw.get("name") or "").lower()).strip("-")
+            secret_blob = {
+                k: v for k, v in raw.items()
+                if str(k).lower() in _SECRET_FIELD_NAMES and v
+            }
+            if isinstance(raw.get("headers"), dict):
+                secret_headers = {
+                    hk: hv for hk, hv in raw["headers"].items()
+                    if str(hk).lower() in _SECRET_FIELD_NAMES and hv
+                }
+                if secret_headers:
+                    secret_blob["headers"] = secret_headers
+            if slug and secret_blob:
+                secret_file = Path.home() / ".decisions" / "capture-sessions" / f"project-{int(project_id)}-{slug}.json"
+                secret_file.parent.mkdir(parents=True, exist_ok=True)
+                secret_file.write_text(json.dumps(secret_blob, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                try:
+                    os.chmod(secret_file, 0o600)
+                except OSError:
+                    pass
+    clean = sanitize_capture_config(payload)
+    path = _capture_config_file(folder, root_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(clean, indent=2, sort_keys=True) + "\n"
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".capture-config-", delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, path)
+        staged = None
+    finally:
+        if staged is not None and staged.exists():
+            staged.unlink()
+    return clean
+
+
+def workspace_capture_config(workspace_id: int) -> dict:
+    workspace, project = _load(workspace_id)
+    return load_capture_config(project.folder_location or "", str(workspace.get("root_path") or ""))
+
+
+def save_workspace_capture_config(workspace_id: int, payload: dict) -> dict:
+    workspace, project = _load(workspace_id)
+    return save_capture_config(
+        project.folder_location or "",
+        payload,
+        str(workspace.get("root_path") or ""),
+        project_id=int(project.id),
+    )
 
 
 def _host(value: str) -> str:
@@ -182,26 +451,39 @@ def describe_targets(running: bool, sessions: list | None, startup_instructions:
             "production_url": prod, "reason": reason}
 
 
-def capture_plan(targets: dict, *, lane: str, route: str, saved: bool, stale: bool = False, force: bool = False) -> dict:
+def capture_plan(
+    targets: dict,
+    *,
+    lane: str,
+    route: str,
+    saved: bool,
+    stale: bool = False,
+    force: bool = False,
+    sample_params: dict[str, str] | None = None,
+    harvested_routes: dict[str, str] | None = None,
+) -> dict:
     """Choose read, grab, or skip. Does not launch a browser.
 
     Prefers a saved image on disk. A hash mismatch (stale=True) does not
     recapture; only force=True (Rescan images) overwrites an existing file.
+    Parameterized routes are resolved using harvested concrete links or sample_params.
     """
     if saved and not force:
         return {"action": "read", "url": "", "reason": ""}
-    if lane not in {"public", "auth", "app", "frontend", "backend"}:
+    if lane not in {"public", "auth", "app", "frontend", "backend", "workspace", "share", "admin"}:
         return {"action": "skip", "url": "", "reason": "This is not a page capture."}
-    path = concrete_route(route)
+    path = resolve_concrete_route(route, sample_params=sample_params, harvested_routes=harvested_routes)
     if not path:
         return {"action": "skip", "url": "", "reason": "This route has no concrete page to open."}
-    is_backend = lane == "backend"
+    is_backend = lane in {"backend", "admin"}
     base = targets.get("backend_url") if is_backend else targets.get("frontend_url")
+    if not base and is_backend:
+        base = targets.get("frontend_url")
     if base:
-        return {"action": "grab", "url": str(base).rstrip("/") + path, "reason": ""}
+        return {"action": "grab", "url": str(base).rstrip("/") + path, "concrete_route": path, "reason": ""}
     prod = str(targets.get("production_url") or "").rstrip("/")
     if prod:
-        return {"action": "grab", "url": prod + path, "reason": ""}
+        return {"action": "grab", "url": prod + path, "concrete_route": path, "reason": ""}
     if not targets.get("terminals_up"):
         return {"action": "skip", "url": "", "reason": targets.get("reason") or TERMINALS_DOWN}
     which = "backend" if is_backend else "frontend"
@@ -337,9 +619,12 @@ def _shot_records(folder: str, root_path: str = "", hashes: dict[str, str] | Non
             url = str(meta.get("url") or "")
             from urllib.parse import urlparse
             route = urlparse(url).path or ""
+            health = meta.get("health") if isinstance(meta.get("health"), dict) else {}
             records[path.stem] = {
                 "captured_at": captured, "current": current, "name": path.name,
                 "url": url, "route": route,
+                "concrete_url": str(health.get("concrete_url") or url),
+                "health": health,
             }
     return records
 
@@ -438,6 +723,9 @@ def interface_shot_status(workspace_id: int) -> dict:
     for name, row in shots.items():
         row["image"] = _image_url(int(workspace_id), name)
         row["thumb"] = row["image"] + "?thumb=1"
+        if has_before_shot(project.folder_location or "", name, root_path):
+            row["before_available"] = True
+            row["before_url"] = row["image"] + "/before"
         saved_path = _find_saved(project.folder_location or "", name, root_path)
         if saved_path is not None and isinstance(_read_meta(saved_path).get("layouts"), dict) and _read_meta(saved_path).get("layouts"):
             row["stencil"] = row["image"] + "?stencil=1"
@@ -636,6 +924,154 @@ def interface_shot_file(workspace_id: int, screen_id: str, *, thumb: bool = Fals
     return path, _IMAGE[path.suffix.lower()]
 
 
+def _before_shot_path(folder: str, screen_id: str, root_path: str = "", *, phone: bool = False) -> Path:
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        raise ValueError("Invalid page id.")
+    name = f"{sid}.phone.before.png" if phone else f"{sid}.before.png"
+    return _planning_dir(folder, root_path) / name
+
+
+def _find_before_shot(folder: str, screen_id: str, root_path: str = "", *, phone: bool = False) -> Path | None:
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        return None
+    name = f"{sid}.phone.before.png" if phone else f"{sid}.before.png"
+    dirs = []
+    if str(folder or "").strip() or str(root_path or "").strip():
+        try:
+            dirs.append(_planning_dir(folder, root_path))
+        except ValueError:
+            pass
+    legacy = _legacy_dir(folder)
+    if legacy is not None:
+        dirs.append(legacy)
+    for directory in dirs:
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def has_before_shot(folder: str, screen_id: str, root_path: str = "", *, phone: bool = False) -> bool:
+    """Return True if an archived before screenshot exists for screen_id."""
+    return _find_before_shot(folder, screen_id, root_path, phone=phone) is not None
+
+
+def _atomic_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dst.parent, prefix=".before-", suffix=dst.suffix, delete=False) as tmp:
+            staged = Path(tmp.name)
+        shutil.copy2(src, staged)
+        os.replace(staged, dst)
+        staged = None
+    finally:
+        if staged is not None and staged.exists():
+            staged.unlink(missing_ok=True)
+
+
+def archive_before_shot(folder: str, screen_id: str, root_path: str = "") -> bool:
+    """Archive the current desktop (and phone, if present) shot as .before.png before recapture."""
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        raise ValueError("Invalid page id.")
+    current = _find_saved(folder, sid, root_path)
+    if current is None or not current.is_file():
+        return False
+    desktop_before = _before_shot_path(folder, sid, root_path, phone=False)
+    _atomic_copy(current, desktop_before)
+    phone_current = current.with_name(f"{current.stem}.phone.png")
+    if phone_current.is_file():
+        phone_before = _before_shot_path(folder, sid, root_path, phone=True)
+        _atomic_copy(phone_current, phone_before)
+    return True
+
+
+def interface_shot_before_file(workspace_id: int, screen_id: str, *, phone: bool = False) -> tuple[Path, str]:
+    """Serve the archived .before.png (or .phone.before.png) for one screen."""
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        raise ValueError("Invalid page id.")
+    folder, root_path = _workspace_dirs(workspace_id)
+    path = _find_before_shot(folder, sid, root_path, phone=phone)
+    if path is None:
+        raise LookupError("No before screenshot for that page.")
+    return path, "image/png"
+
+
+def clear_before_shot(workspace_id: int, screen_id: str) -> dict:
+    """Remove archived desktop and phone before snapshots when the user clicks Keep."""
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        raise ValueError("Invalid page id.")
+    folder, root_path = _workspace_dirs(workspace_id)
+    removed = False
+    for phone in (False, True):
+        path = _find_before_shot(folder, sid, root_path, phone=phone)
+        if path is not None and path.is_file():
+            path.unlink(missing_ok=True)
+            removed = True
+    return {"screen_id": sid, "cleared": removed, "before_available": False}
+
+
+def diff_recapture_interface_shot(workspace_id: int, *, screen_id: str, route: str = "", lane: str = "") -> dict:
+    """Archive existing shot as .before.png, recapture, and return before/after diff metadata."""
+    sid = str(screen_id or "").strip()
+    if not _SCREEN.fullmatch(sid):
+        raise ValueError("Invalid page id.")
+    workspace, project = _load(workspace_id)
+    folder = project.folder_location or ""
+    root_path = str(workspace.get("root_path") or "")
+
+    resolved_route = str(route or "").strip()
+    resolved_lane = str(lane or "").strip()
+    if not resolved_route or not resolved_lane:
+        sitemap = workspace.get("sitemap") if isinstance(workspace.get("sitemap"), dict) else {}
+        for node in sitemap.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            if str(node.get("id") or "") == sid or str(node.get("screen_id") or "") == sid:
+                if not resolved_route:
+                    resolved_route = str(node.get("route") or "").strip()
+                if not resolved_lane:
+                    resolved_lane = str(node.get("lane") or node.get("auth_zone") or "public").strip()
+                break
+    if not resolved_lane:
+        resolved_lane = "backend" if resolved_route.startswith("/admin") else "public"
+
+    archive_before_shot(folder, sid, root_path)
+    shot_res = capture_interface_shot(
+        workspace_id,
+        screen_id=sid,
+        route=resolved_route,
+        lane=resolved_lane,
+        force=True,
+    )
+    elements: list[dict] = []
+    try:
+        from distr.core.planning import dom_inspector
+        el_map = dom_inspector.workspace_element_map(workspace_id, sid)
+        if isinstance(el_map, dict) and isinstance(el_map.get("elements"), list):
+            elements = el_map["elements"]
+    except Exception:
+        logger.debug("Diff recapture: element map load skipped", exc_info=True)
+
+    before_avail = has_before_shot(folder, sid, root_path)
+    base_img = _image_url(workspace_id, sid)
+    return {
+        "screen_id": sid,
+        "before_available": before_avail,
+        "before_url": f"{base_img}/before" if before_avail else "",
+        "after_url": shot_res.get("image") or "",
+        "health": shot_res.get("health") or {},
+        "elements": elements,
+        "captured_at": shot_res.get("captured_at") or "",
+        "reason": shot_res.get("reason") or "",
+    }
+
+
 # Viewport capture: 1440x900 at retina scale, settled page, no interactive dismissals.
 _SHOT_VIEWPORT = {"width": 1440, "height": 900}
 _SHOT_SCALE = 2
@@ -819,6 +1255,34 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                     )
                     context.add_init_script(_SHOT_STEALTH)
                     page = _prepare_shot_page(context, allowed_hosts)
+                    console_errors: list[str] = []
+                    failed_requests = [0]
+
+                    def _on_console(msg):
+                        try:
+                            if msg.type == "error":
+                                console_errors.append(str(msg.text or "")[:200])
+                        except Exception:
+                            pass
+
+                    def _on_pageerror(err):
+                        console_errors.append(str(err or "")[:200])
+
+                    def _on_reqfail(_req):
+                        failed_requests[0] += 1
+
+                    def _on_resp(resp):
+                        try:
+                            if resp.status >= 400:
+                                failed_requests[0] += 1
+                        except Exception:
+                            pass
+
+                    page.on("console", _on_console)
+                    page.on("pageerror", _on_pageerror)
+                    page.on("requestfailed", _on_reqfail)
+                    page.on("response", _on_resp)
+
                     deadline = time.monotonic() + (_SHOT_PAGE_MS / 1000)
                     response = _open_shot_url(page, url, allowed_hosts, deadline)
                     _wait_for_shot(page, deadline)
@@ -827,9 +1291,14 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                     context.close()
                 # Full-page PNG so Final render matches the full scrollable Stencil layout height.
                 page.screenshot(path=str(dest), type="png", full_page=True)
+                mobile_overflow = False
                 try:
                     page.set_viewport_size({"width": 390, "height": 844})
                     page.wait_for_timeout(450)
+                    try:
+                        mobile_overflow = bool(page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 2"))
+                    except Exception:
+                        mobile_overflow = False
                     page.screenshot(path=str(dest.with_name(f"{dest.stem}.phone.png")), type="png", full_page=True)
                 except Exception:
                     logger.debug("Interface shot: phone screenshot skipped", exc_info=True)
@@ -838,6 +1307,26 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                         page.set_viewport_size(dict(_SHOT_VIEWPORT))
                     except Exception:
                         pass
+                harvested_hrefs: list[str] = []
+                try:
+                    raw_hrefs = page.evaluate("() => [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => a.getAttribute('href') || '')")
+                    if isinstance(raw_hrefs, list):
+                        harvested_hrefs = [str(item) for item in raw_hrefs if isinstance(item, str)]
+                except Exception:
+                    harvested_hrefs = []
+                status_code = int(response.status) if response is not None and getattr(response, "status", None) else 200
+                redirected_to_login = not _same_page(page, url)
+                health_info = {
+                    "status_code": status_code,
+                    "redirected_to_login": redirected_to_login,
+                    "console_errors": {
+                        "count": len(console_errors),
+                        "messages": console_errors[:5],
+                    },
+                    "failed_requests": int(failed_requests[0]),
+                    "mobile_overflow": mobile_overflow,
+                    "concrete_url": str(page.url or url),
+                }
                 try:
                     from distr.core.planning.dom_cues import _JS_READ, _normalise
 
@@ -874,6 +1363,15 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                         cue = {**cue, "_controls": found}
                 except Exception:
                     logger.debug("Interface shot: controls not read", exc_info=True)
+                try:
+                    from distr.core.planning import dom_inspector
+
+                    raw_el_map = page.evaluate(dom_inspector.JS_EXTRACT_ELEMENTS)
+                    if isinstance(raw_el_map, dict) and raw_el_map.get("elements"):
+                        cue = {**cue, "_elements": dom_inspector.normalize_element_map(raw_el_map)}
+                except Exception:
+                    logger.debug("Interface shot: DOM elements not read", exc_info=True)
+                cue = {**cue, "_health": health_info, "_harvested_hrefs": harvested_hrefs}
                 last_error = None
                 break
             except Exception as exc:
@@ -930,11 +1428,15 @@ def clear_interface_shots(workspace_id: int) -> dict:
     return {"cleared": cleared, "saved": []}
 
 
-def shot_payload(cue: dict, *, url: str, screen_id: str, wire_hash: str, stamp: str) -> dict:
-    """The sidecar JSON saved beside a page image: its cues, layout tiers, controls and look."""
-    payload = {"captured_at": stamp, "url": url, "screen_id": screen_id, "wire_hash": wire_hash}
+def shot_payload(cue: dict, *, url: str, screen_id: str, wire_hash: str, stamp: str, health: dict | None = None) -> dict:
+    """The sidecar JSON saved beside a page image: its cues, layout tiers, controls, health and look."""
+    payload: dict = {"captured_at": stamp, "url": url, "screen_id": screen_id, "wire_hash": wire_hash}
+    cue_health = None
     if cue:
         cue = dict(cue)
+        cue.pop("_harvested_hrefs", None)
+        cue.pop("_elements", None)
+        cue_health = cue.pop("_health", None)
         style_found = cue.pop("_style", None)
         if style_found:
             payload["style"] = style_found
@@ -946,7 +1448,32 @@ def shot_payload(cue: dict, *, url: str, screen_id: str, wire_hash: str, stamp: 
         if layouts:
             payload["layouts"] = layouts
             payload["layout"] = {**(layout_meta or {}), "captured_at": stamp}
-        payload["cues"] = cue
+        if cue:
+            payload["cues"] = cue
+    merged_health = health if isinstance(health, dict) else (cue_health if isinstance(cue_health, dict) else None)
+    if merged_health:
+        raw_console = merged_health.get("console_errors")
+        if isinstance(raw_console, dict):
+            console_obj = {
+                "count": int(raw_console.get("count") or 0),
+                "messages": [str(m)[:200] for m in (raw_console.get("messages") or [])[:5]],
+            }
+        elif isinstance(raw_console, list):
+            console_obj = {
+                "count": len(raw_console),
+                "messages": [str(m)[:200] for m in raw_console[:5]],
+            }
+        else:
+            console_obj = {"count": int(raw_console or 0), "messages": []}
+        payload["health"] = {
+            "status_code": int(merged_health.get("status_code") or 200),
+            "redirected_to_login": bool(merged_health.get("redirected_to_login")),
+            "console_errors": console_obj,
+            "failed_requests": int(merged_health.get("failed_requests") or 0),
+            "mobile_overflow": bool(merged_health.get("mobile_overflow")),
+            "concrete_url": str(merged_health.get("concrete_url") or url),
+            "captured_at": str(merged_health.get("captured_at") or stamp),
+        }
     return payload
 
 
@@ -956,14 +1483,18 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
         raise ValueError("Invalid page id.")
     workspace, project = _load(workspace_id)
     root_path = str(workspace.get("root_path") or "")
+    folder = project.folder_location or ""
     targets = _targets_for(project)
-    saved = _find_saved(project.folder_location or "", screen_id, root_path)
+    saved = _find_saved(folder, screen_id, root_path)
     hashes = _wire_hashes(workspace)
     meta = _read_meta(saved) if saved is not None else {}
     expected = hashes.get(screen_id)
+    capture_cfg = load_capture_config(folder, root_path)
     plan = capture_plan(
         targets, lane=str(lane or ""), route=str(route or ""),
         saved=saved is not None, force=bool(force),
+        sample_params=capture_cfg.get("sample_params"),
+        harvested_routes=capture_cfg.get("harvested_routes"),
     )
     image = _image_url(workspace_id, screen_id)
     captured_at = str(meta.get("captured_at") or "")
@@ -974,11 +1505,11 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
             return {"image": "", "reason": str(recent.get("reason") or "The page did not load."),
                     "captured_at": "", "current": False}
     if plan["action"] == "read":
-        return {"image": image, "reason": "", "captured_at": captured_at, "current": True}
+        return {"image": image, "reason": "", "captured_at": captured_at, "current": True, "health": meta.get("health") or {}}
     if plan["action"] != "grab":
         return {"image": image if saved is not None else "", "reason": plan["reason"],
                 "captured_at": captured_at, "current": False}
-    dest = _planning_dir(project.folder_location or "", root_path) / f"{screen_id}.png"
+    dest = _planning_dir(folder, root_path) / f"{screen_id}.png"
     allowed = set(_LOCAL_HOSTS)
     if targets.get("production_url"):
         allowed.add(_host(targets["production_url"]))
@@ -994,10 +1525,34 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
         _record_attempt(workspace_id, screen_id, reason)
         return {"image": "", "reason": reason, "captured_at": "", "current": False}
     _record_attempt(workspace_id, screen_id, None)
+    # Harvest concrete links from this captured page for any parameterized routes in the sitemap.
+    harvested_hrefs = cue.get("_harvested_hrefs") if isinstance(cue, dict) else None
+    if harvested_hrefs:
+        sitemap_nodes = (workspace.get("sitemap") or {}).get("nodes") or []
+        all_routes = [str(n.get("route") or "") for n in sitemap_nodes if n.get("route")]
+        param_routes = [r for r in all_routes if ":" in normalize_param_route(r)]
+        static_routes = {normalize_param_route(r) for r in all_routes if ":" not in normalize_param_route(r)}
+        newly_harvested = harvest_concrete_links(harvested_hrefs, param_routes, static_routes=static_routes)
+        if newly_harvested:
+            merged_harvest = {**(capture_cfg.get("harvested_routes") or {}), **newly_harvested}
+            if merged_harvest != (capture_cfg.get("harvested_routes") or {}):
+                try:
+                    save_capture_config(folder, {**capture_cfg, "harvested_routes": merged_harvest}, root_path)
+                except OSError:
+                    logger.debug("Interface shot: harvested routes not persisted", exc_info=True)
     stamp = datetime.now(timezone.utc).isoformat()
+    raw_elements = cue.get("_elements") if isinstance(cue, dict) else None
+    if isinstance(raw_elements, dict):
+        try:
+            from distr.core.planning import dom_inspector
+
+            page_source = dom_inspector._page_source_file_for_screen(workspace, screen_id)
+            dom_inspector.save_element_map(folder, screen_id, raw_elements, root_path, source_file=page_source)
+        except Exception:
+            logger.debug("Interface shot: DOM element map not persisted", exc_info=True)
     payload = shot_payload(cue, url=plan["url"], screen_id=screen_id, wire_hash=expected or "", stamp=stamp)
     _write_meta(dest, payload)
-    return {"image": image, "reason": "", "captured_at": stamp, "current": True}
+    return {"image": image, "reason": "", "captured_at": stamp, "current": True, "health": payload.get("health") or {}}
 
 
 def interface_shot_stencil(workspace_id: int, screen_id: str) -> dict:
@@ -1044,10 +1599,14 @@ def interface_shot_stencil(workspace_id: int, screen_id: str) -> dict:
         "landmarks": landmarks,
         "has_phone": phone_file.is_file(),
     } if stencil_lines else {}
+    before_avail = has_before_shot(folder, screen_id, root_path)
+    base_img = _image_url(int(workspace_id), screen_id)
     return {
         "screen_id": screen_id,
-        "image": _image_url(int(workspace_id), screen_id),
-        "phone_image": (_image_url(int(workspace_id), screen_id) + "?phone=1") if phone_file.is_file() else "",
+        "image": base_img,
+        "phone_image": (base_img + "?phone=1") if phone_file.is_file() else "",
+        "before_available": before_avail,
+        "before_url": (base_img + "/before") if before_avail else "",
         "captured_at": str(meta.get("captured_at") or ""),
         "url": str(meta.get("url") or ""),
         "has_stencil": bool(stencil_lines),
@@ -1116,3 +1675,9 @@ def save_interface_layout(workspace_id: int, nodes: dict) -> dict:
         if staged is not None and staged.exists():
             staged.unlink()
     return {"nodes": clean}
+
+def capture_page_state(browser, job, destination, *, allowed_origins, fixture=None):
+    """Stage a Phase 2 result without replacing current interface shots or sessions."""
+    from .state_capture import capture
+    return capture(browser, job, Path(destination), allowed_origins, fixture)
+

@@ -72,6 +72,90 @@ def format_menu_title(title: str) -> str:
     return public_conversation_title(title)
 
 
+def _truncate_menu_topic(topic: str, *, max_words: int = 5) -> str:
+    """Keep a tray-menu topic compact (3-5 words max, truncated cleanly with ellipsis)."""
+    cleaned = " ".join((topic or "").split()).strip()
+    if not cleaned:
+        return ""
+    words = cleaned.split(" ")
+    if len(words) <= max_words:
+        return cleaned
+    trimmed = " ".join(words[:max_words]).rstrip(",.;:!?-")
+    return f"{trimmed}..."
+
+
+def format_agent_menu_label(
+    agent_name: Optional[str],
+    topic: Optional[str],
+    *,
+    max_words: int = 5,
+) -> str:
+    """Format an Agents submenu entry as ``Agent Name - Topic`` (max 5-word topic)."""
+    name = (agent_name or "").strip()
+    cleaned_topic = format_menu_title(topic or "")
+    if not name:
+        return _truncate_menu_topic(cleaned_topic, max_words=max_words)
+    topic_lower = cleaned_topic.lower()
+    if (
+        not cleaned_topic
+        or topic_lower == "new conversation"
+        or topic_lower == name.lower()
+    ):
+        return name
+    if topic_lower.startswith(f"{name.lower()} - "):
+        cleaned_topic = cleaned_topic[len(name) + 3 :].strip()
+    elif topic_lower.startswith(f"{name.lower()}: "):
+        cleaned_topic = cleaned_topic[len(name) + 2 :].strip()
+    short_topic = _truncate_menu_topic(cleaned_topic, max_words=max_words)
+    if not short_topic:
+        return name
+    return f"{name} - {short_topic}"
+
+
+def get_agents_for_menu(limit: int = 20) -> list[tuple[int, str]]:
+    """Return available agents for the Agents tray submenu as ``(main_chat_id, label)``.
+
+    Each label is formatted as ``Agent Name - Topic`` (or ``Agent Name`` when
+    no topic exists yet), ordered to match the Agents sidebar.
+    """
+    from sqlalchemy import func
+    from distr.core.db import ChatAgent, ChatAgentPrefs
+
+    with get_session() as session:
+        agent_rows = (
+            session.query(ChatAgent, Chat)
+            .outerjoin(ChatAgentPrefs, ChatAgentPrefs.agent_id == ChatAgent.id)
+            .join(Chat, Chat.id == ChatAgent.main_chat_id)
+            .filter(
+                Chat.parent_id.is_(None),
+                Chat.is_archived.is_(False),
+                Chat.is_hidden.is_(False),
+            )
+            .order_by(
+                func.coalesce(ChatAgentPrefs.sort_order, 999999).asc(),
+                ChatAgent.id.asc(),
+            )
+            .limit(max(1, int(limit)))
+            .all()
+        )
+        rows: list[tuple[int, str]] = []
+        seen_chat_ids: set[int] = set()
+        for agent, chat in agent_rows:
+            if int(chat.id) in seen_chat_ids:
+                continue
+            try:
+                params = json.loads(chat.params or "{}")
+            except (TypeError, ValueError):
+                params = {}
+            if is_plan_chat(chat) or isinstance(params.get("development"), dict):
+                continue
+            seen_chat_ids.add(int(chat.id))
+            rows.append((int(chat.id), format_agent_menu_label(agent.name, chat.title)))
+        if rows:
+            return rows
+    return get_recent_chats_for_menu(limit=limit)
+
+
 def get_recent_chats_for_menu(limit: int = 5) -> list[tuple[int, str]]:
     """Return ordinary Chat conversations, never Development work threads."""
     with get_session() as session:
@@ -274,14 +358,16 @@ def get_development_boards_for_menu(
 
 
 def get_planning_projects_for_menu() -> list[tuple[int, str, str]]:
-    """Return projects the Planning hub can open, in hub order.
+    """Return projects that actually have explored planning content, in hub order.
 
-    The hub shows a card for each non-archived board whose
-    ``default_project_id`` points at an existing project. This menu lists
-    each of those projects once. The row is
-    ``(project_id, project_name, board_key)``, and ``board_key`` is the
-    first linked board in hub order, which is the plan view the hub opens.
+    A project is included only when it has a linked non-archived board AND at
+    least one planning workspace containing a non-archived plan item with
+    content, a project spec, or a page node.
     """
+    from sqlalchemy import func
+    from distr.core.db.workflow import PlanItem, PlanWorkspace
+    from distr.core.db.planning_engine import PlanPageNode, PlanProjectSpec
+
     with get_session() as session:
         boards = (
             session.query(KanbanBoard)
@@ -290,10 +376,58 @@ def get_planning_projects_for_menu() -> list[tuple[int, str, str]]:
             .all()
         )
         project_ids = {int(board.default_project_id) for board in boards if board.default_project_id}
+        if not project_ids:
+            return []
+
+        workspaces = (
+            session.query(PlanWorkspace.id, PlanWorkspace.project_id)
+            .filter(PlanWorkspace.project_id.in_(project_ids))
+            .all()
+        )
+        ws_to_project = {int(ws_id): int(pid) for ws_id, pid in workspaces if pid is not None}
+        if not ws_to_project:
+            return []
+
+        ws_ids = set(ws_to_project.keys())
+        explored_ws_ids: set[int] = set()
+        for (ws_id,) in (
+            session.query(PlanItem.workspace_id)
+            .filter(
+                PlanItem.workspace_id.in_(ws_ids),
+                (PlanItem.status.is_(None)) | (PlanItem.status != "archived"),
+                func.length(func.trim(func.coalesce(PlanItem.content, ""))) > 0,
+            )
+            .distinct()
+            .all()
+        ):
+            explored_ws_ids.add(int(ws_id))
+        for (ws_id,) in (
+            session.query(PlanProjectSpec.workspace_id)
+            .filter(PlanProjectSpec.workspace_id.in_(ws_ids))
+            .distinct()
+            .all()
+        ):
+            explored_ws_ids.add(int(ws_id))
+        for (ws_id,) in (
+            session.query(PlanPageNode.workspace_id)
+            .filter(PlanPageNode.workspace_id.in_(ws_ids))
+            .distinct()
+            .all()
+        ):
+            explored_ws_ids.add(int(ws_id))
+
+        explored_project_ids = {
+            ws_to_project[ws_id] for ws_id in explored_ws_ids if ws_id in ws_to_project
+        }
+        if not explored_project_ids:
+            return []
+
         projects = {
             int(project.id): project
-            for project in session.query(Project).filter(Project.deleted_at.is_(None), Project.id.in_(project_ids)).all()
-        } if project_ids else {}
+            for project in session.query(Project)
+            .filter(Project.deleted_at.is_(None), Project.id.in_(explored_project_ids))
+            .all()
+        }
         rows: list[tuple[int, str, str]] = []
         seen: set[int] = set()
         for board in boards:
@@ -343,6 +477,7 @@ def get_recent_actions_for_menu(limit: int = 10) -> list[tuple[int, str, bool]]:
 logger = logging.getLogger(__name__)
 
 RECENT_CHATS_MENU_LIMIT = 5
+AGENTS_MENU_LIMIT = 20
 RECENT_ACTIONS_MENU_LIMIT = 10
 SNIPPETS_MENU_LIMIT = 20
 AUTOMATIONS_MENU_LIMIT = 15
@@ -354,6 +489,21 @@ def is_whatsapp_enabled_in_settings() -> bool:
     from distr.core.kanban.whatsapp_relay_sync import is_whatsapp_account_connected
 
     return is_whatsapp_account_connected()
+
+
+def is_telegram_connected_in_settings(settings: Optional[dict[str, Any]] = None) -> bool:
+    """Return True when a Telegram account is linked in app settings."""
+    try:
+        resolved = settings if isinstance(settings, dict) else (load_settings_from_db() or {})
+        accounts = resolved.get("connected_accounts") or []
+        return any(
+            isinstance(acc, dict)
+            and acc.get("provider") == "telegram"
+            and bool(acc.get("app_user_id") or acc.get("user_id"))
+            for acc in accounts
+        )
+    except Exception:
+        return False
 
 
 def get_snippets_for_menu(limit: int = SNIPPETS_MENU_LIMIT) -> list[tuple[int, str, str]]:
@@ -493,15 +643,7 @@ class MenuTrayMixin:
         self.hands_free_action.triggered.connect(self.toggle_hands_free)
         self.menu.addAction(self.hands_free_action)
 
-        self.voice_processing_action = QAction("Echo Cancellation (AEC)", self.menu)
-        self.voice_processing_action.setToolTip(
-            "On by default in hands-free mode and off in push-to-talk. "
-            "Changing listening mode restores its default."
-        )
-        self.voice_processing_action.setCheckable(True)
-        self.voice_processing_action.triggered.connect(self._toggle_voice_processing_from_menu)
-        self.menu.addAction(self.voice_processing_action)
-        self.menu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
+        self.menu.addSeparator()
 
         self.live_desktop_action = QAction("Basejump Live", self.menu)
         self.live_desktop_action.setToolTip(
@@ -511,6 +653,14 @@ class MenuTrayMixin:
         self.live_desktop_action.setChecked(False)
         self.live_desktop_action.triggered.connect(self.toggle_live_desktop)
         self.menu.addAction(self.live_desktop_action)
+
+        self.pin_active_window_action = QAction("Pin Basejump to Active Window", self.menu)
+        self.pin_active_window_action.setToolTip(
+            "Isolate Basejump Live input and capture to the currently active native window (Window-Only mode)."
+        )
+        self.pin_active_window_action.setCheckable(True)
+        self.pin_active_window_action.setChecked(False)
+        self.pin_active_window_action.triggered.connect(self.toggle_pin_active_window)
         self.menu.aboutToShow.connect(self._sync_live_desktop_action)
 
         self.menu.addSeparator()
@@ -532,15 +682,13 @@ class MenuTrayMixin:
 
         self.chat_submenu.addSeparator()
 
-        self.new_chat_action = QAction("New agent conversation", self.chat_submenu)
-        self.new_chat_action.triggered.connect(self.handle_new_chat)
+        self.new_chat_action = QAction("Create New Agent", self.chat_submenu)
+        self.new_chat_action.triggered.connect(
+            lambda: self._open_web_url("/agents/?create_agent=1")
+        )
         self.chat_submenu.addAction(self.new_chat_action)
 
-        self.chat_submenu.addSeparator()
-
-        self.chat_id_menu_item = QAction("No active agent", self.chat_submenu)
-        self.chat_id_menu_item.setEnabled(False)
-        self.chat_submenu.addAction(self.chat_id_menu_item)
+        self.chat_id_menu_item = None
 
         self._recent_chats_separator = self.chat_submenu.addSeparator()
         self._recent_chat_actions: list[QAction] = []
@@ -558,27 +706,12 @@ class MenuTrayMixin:
         self.development_submenu.addAction(self.open_development_action)
         self.development_submenu.addSeparator()
 
-        self.projects_submenu = QtWidgets.QMenu("Boards", self.development_submenu)
-        self.projects_menu_action = self.development_submenu.addMenu(self.projects_submenu)
-        self.manage_projects_action = QAction("Manage Boards", self.projects_submenu)
-        self.manage_projects_action.triggered.connect(
-            lambda: self._open_web_url("/development/")
-        )
-        self.projects_submenu.addAction(self.manage_projects_action)
-        self._projects_list_separator = self.projects_submenu.addSeparator()
-        self._project_menu_actions: list[QAction] = []
-        self.projects_submenu.aboutToShow.connect(self._rebuild_project_menu_items)
-
-        self.terminals_submenu = QtWidgets.QMenu("Terminals", self.development_submenu)
-        self.terminals_menu_action = self.development_submenu.addMenu(self.terminals_submenu)
-        self.manage_terminals_action = QAction("Manage Terminals", self.terminals_submenu)
-        self.manage_terminals_action.triggered.connect(
-            lambda: self._open_web_url("/development/terminals/")
-        )
-        self.terminals_submenu.addAction(self.manage_terminals_action)
-        self._terminals_list_separator = self.terminals_submenu.addSeparator()
-        self._terminal_menu_actions: list[QAction] = []
-        self.terminals_submenu.aboutToShow.connect(self._rebuild_terminal_menu_items)
+        # Order matches the left-hand sidebar in the Development web UI:
+        # New Thread, Incoming, Automations, Terminals, Reports, Planning, Pinned Threads, Boards.
+        self.new_development_action = QAction("New Thread", self.development_submenu)
+        self.new_development_action.triggered.connect(lambda: self._open_web_url("/development/new/"))
+        self.development_submenu.addAction(self.new_development_action)
+        self.development_submenu.addSeparator()
 
         self.incoming_submenu = QtWidgets.QMenu("Incoming", self.development_submenu)
         self.incoming_menu_action = self.development_submenu.addMenu(self.incoming_submenu)
@@ -593,17 +726,77 @@ class MenuTrayMixin:
         )
         self.incoming_submenu.addAction(self.sync_incoming_whatsapp_action)
         self.incoming_submenu.aboutToShow.connect(self._rebuild_kanban_menu_items)
-        self.development_submenu.removeAction(self.incoming_menu_action)
-        self.incoming_menu_action = self.development_submenu.insertMenu(
-            self.projects_menu_action, self.incoming_submenu
+
+        self.automations_submenu = QtWidgets.QMenu("Automations", self.development_submenu)
+        self.automations_menu_action = self.development_submenu.addMenu(
+            self.automations_submenu
         )
+        self.manage_automations_action = QAction("Manage Automations", self.automations_submenu)
+        self.manage_automations_action.triggered.connect(
+            lambda: self._open_web_url("/development/automations/")
+        )
+        self.automations_submenu.addAction(self.manage_automations_action)
+        self._automations_list_separator = self.automations_submenu.addSeparator()
+        self._automation_menu_actions: list[QAction] = []
+        self.automations_submenu.aboutToShow.connect(self._rebuild_automation_menu_items)
+
+        self.terminals_submenu = QtWidgets.QMenu("Terminals", self.development_submenu)
+        self.terminals_menu_action = self.development_submenu.addMenu(self.terminals_submenu)
+        self.manage_terminals_action = QAction("Manage Terminals", self.terminals_submenu)
+        self.manage_terminals_action.triggered.connect(
+            lambda: self._open_web_url("/development/terminals/")
+        )
+        self.terminals_submenu.addAction(self.manage_terminals_action)
+        self._terminals_list_separator = self.terminals_submenu.addSeparator()
+        self._terminal_menu_actions: list[QAction] = []
+        self.terminals_submenu.aboutToShow.connect(self._rebuild_terminal_menu_items)
+
+        self.reports_action = QAction("Reports", self.development_submenu)
+        self.reports_action.triggered.connect(
+            lambda: self._open_web_url("/development/reports/")
+        )
+        self.development_submenu.addAction(self.reports_action)
 
         self.planning_submenu = QtWidgets.QMenu("Planning", self.development_submenu)
         self._planning_menu_actions: list[QAction] = []
         self.planning_submenu.aboutToShow.connect(self._rebuild_planning_menu_items)
-        self.planning_menu_action = self.development_submenu.insertMenu(
-            self.incoming_menu_action, self.planning_submenu
+        self.planning_menu_action = self.development_submenu.addMenu(self.planning_submenu)
+
+        self.development_submenu.addSeparator()
+        self.pinned_development_submenu = QtWidgets.QMenu(
+            "Pinned Threads", self.development_submenu
         )
+        self.pinned_development_menu_action = self.development_submenu.addMenu(
+            self.pinned_development_submenu
+        )
+        self.pinned_development_menu_action.setVisible(False)
+        self._pinned_development_thread_actions: list[QAction] = []
+        self.pinned_development_submenu.aboutToShow.connect(
+            self._rebuild_pinned_development_menu_items
+        )
+
+        self.projects_submenu = QtWidgets.QMenu("Boards", self.development_submenu)
+        self.projects_menu_action = self.development_submenu.addMenu(self.projects_submenu)
+        self.manage_projects_action = QAction("Manage Boards", self.projects_submenu)
+        self.manage_projects_action.triggered.connect(
+            lambda: self._open_web_url("/development/")
+        )
+        self.projects_submenu.addAction(self.manage_projects_action)
+        self._projects_list_separator = self.projects_submenu.addSeparator()
+        self._project_menu_actions: list[QAction] = []
+        self.projects_submenu.aboutToShow.connect(self._rebuild_project_menu_items)
+
+        # Compatibility aliases retained for settings and older EULA wiring.
+        self.kanban_submenu = self.incoming_submenu
+        self.kanban_menu_action = self.incoming_menu_action
+        self.manage_kanban_action = self.incoming_menu_action
+        self.kanban_manage_messages_action = self.manage_incoming_action
+        self.kanban_sync_messages_action = self.sync_incoming_whatsapp_action
+        self._kanban_board_menu_actions: list[QAction] = []
+
+        self._recent_development_separator = self.development_submenu.addSeparator()
+        self._recent_development_separator.setVisible(False)
+        self._development_thread_actions: list[QAction] = []
 
         self.actions_submenu = QtWidgets.QMenu("Actions", self.menu)
         self.actions_menu_action = self.menu.addMenu(self.actions_submenu)
@@ -627,67 +820,23 @@ class MenuTrayMixin:
         self._recent_action_actions: list[QAction] = []
         self.actions_submenu.aboutToShow.connect(self._rebuild_recent_action_menu_items)
 
-        self.snippets_submenu = QtWidgets.QMenu("Snippets", self.menu)
-        self.snippets_menu_action = self.menu.addMenu(self.snippets_submenu)
-        self.manage_snippets_action = QAction("Manage Snippets", self.snippets_submenu)
+        self.snippets_submenu = None
+        self.manage_snippets_action = QAction("Manage Snippets", self.menu)
         self.manage_snippets_action.triggered.connect(lambda: self._open_web_url("/snippets/"))
-        self.snippets_submenu.addAction(self.manage_snippets_action)
-        self._snippets_list_separator = self.snippets_submenu.addSeparator()
+        self.menu.addAction(self.manage_snippets_action)
+        self.snippets_menu_action = self.manage_snippets_action
         self._snippet_menu_actions: list[QAction] = []
-        self.snippets_submenu.aboutToShow.connect(self._rebuild_snippet_menu_items)
 
-        self.automations_submenu = QtWidgets.QMenu("Automations", self.development_submenu)
-        self.automations_menu_action = self.development_submenu.addMenu(
-            self.automations_submenu
-        )
-        self.manage_automations_action = QAction("Manage Automations", self.automations_submenu)
-        self.manage_automations_action.triggered.connect(
-            lambda: self._open_web_url("/development/automations/")
-        )
-        self.automations_submenu.addAction(self.manage_automations_action)
-        self._automations_list_separator = self.automations_submenu.addSeparator()
-        self._automation_menu_actions: list[QAction] = []
-        self.automations_submenu.aboutToShow.connect(self._rebuild_automation_menu_items)
-        self.development_submenu.removeAction(self.automations_menu_action)
-        self.automations_menu_action = self.development_submenu.insertMenu(
-            self.projects_menu_action, self.automations_submenu
-        )
+        self.menu.addSeparator()
 
-        # Compatibility aliases retained for settings and older EULA wiring.
-        self.kanban_submenu = self.incoming_submenu
-        self.kanban_menu_action = self.incoming_menu_action
-        self.manage_kanban_action = self.incoming_menu_action
-        self.kanban_manage_messages_action = self.manage_incoming_action
-        self.kanban_sync_messages_action = self.sync_incoming_whatsapp_action
-        self._kanban_board_menu_actions: list[QAction] = []
+        self.monk_mode_action = QAction("Monk Mode", self.menu)
+        self.monk_mode_action.setCheckable(True)
+        self.monk_mode_action.triggered.connect(self._toggle_monk_mode_from_menu)
+        self.menu.addAction(self.monk_mode_action)
 
-        self.manage_workflows_action = QAction("Workflows", self.development_submenu)
-        self.manage_workflows_action.triggered.connect(
-            lambda: self._open_web_url("/development/workflows/")
-        )
-        self.development_submenu.insertAction(
-            self.projects_menu_action, self.manage_workflows_action
-        )
-
-        self.development_submenu.addSeparator()
-        self.pinned_development_submenu = QtWidgets.QMenu(
-            "Pinned Threads", self.development_submenu
-        )
-        self.pinned_development_menu_action = self.development_submenu.addMenu(
-            self.pinned_development_submenu
-        )
-        self.pinned_development_menu_action.setVisible(False)
-        self._pinned_development_thread_actions: list[QAction] = []
-        self.pinned_development_submenu.aboutToShow.connect(
-            self._rebuild_pinned_development_menu_items
-        )
-        self.development_submenu.addSeparator()
-        self.new_development_action = QAction("New Thread", self.development_submenu)
-        self.new_development_action.triggered.connect(lambda: self._open_web_url("/development/new/"))
-        self.development_submenu.addAction(self.new_development_action)
-        self._recent_development_separator = self.development_submenu.addSeparator()
-        self._recent_development_separator.setVisible(False)
-        self._development_thread_actions: list[QAction] = []
+        self.telegram_status_action = QAction("Link Telegram...", self.menu)
+        self.telegram_status_action.triggered.connect(self._open_telegram_settings_from_menu)
+        self.menu.addAction(self.telegram_status_action)
         self.development_submenu.aboutToShow.connect(
             self._refresh_development_menu_visibility
         )
@@ -753,10 +902,17 @@ class MenuTrayMixin:
         )
         self.preferences_submenu.addAction(self.manage_preferences_action)
         self.preferences_submenu.addSeparator()
-        self.monk_mode_action = QAction("Monk Mode", self.preferences_submenu)
-        self.monk_mode_action.setCheckable(True)
-        self.monk_mode_action.triggered.connect(self._toggle_monk_mode_from_menu)
-        self.preferences_submenu.addAction(self.monk_mode_action)
+        self.voice_processing_action = QAction("Echo Cancellation (AEC)", self.preferences_submenu)
+        self.voice_processing_action.setToolTip(
+            "On by default in hands-free mode and off in push-to-talk. "
+            "Changing listening mode restores its default."
+        )
+        self.voice_processing_action.setCheckable(True)
+        self.voice_processing_action.triggered.connect(self._toggle_voice_processing_from_menu)
+        self.preferences_submenu.addAction(self.voice_processing_action)
+        self.preferences_submenu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
+        self.menu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
+        self.preferences_submenu.addSeparator()
         self.manage_monk_mode_action = QAction("Manage Monk Mode", self.preferences_submenu)
         self.manage_monk_mode_action.triggered.connect(
             lambda: self._open_web_url("/settings#monk")
@@ -901,6 +1057,42 @@ class MenuTrayMixin:
         if getattr(self, "_live_desktop_active", False) and not running:
             self._live_desktop_active = False
         self._set_live_desktop_checked(running)
+        pin_act = getattr(self, "pin_active_window_action", None)
+        if pin_act is not None:
+            pinned = bool(bridge is not None and getattr(getattr(bridge, "_window_only_guard", None), "pin", None) is not None)
+            pin_act.blockSignals(True)
+            pin_act.setChecked(pinned)
+            pin_act.blockSignals(False)
+
+    def toggle_pin_active_window(self, checked: bool = False) -> None:
+        """Toggle BaseJump Window-Only isolation pin on the active native window."""
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        if bridge is None:
+            return
+        if not checked:
+            bridge.unpin_window()
+            return
+        try:
+            from distr.core.agent.services.live.live_control import get_frontmost_app_info
+
+            info = get_frontmost_app_info() or {}
+            pid = int(info.get("pid") or 0)
+            wid = str(info.get("window_id") or info.get("id") or "1")
+            bounds = info.get("bounds") or {"x": 0, "y": 0, "width": 1280, "height": 800}
+            tok = f"pin-{pid}-{wid}"
+            bridge.pin_active_window(
+                {
+                    "pid": pid or 1,
+                    "window_id": wid,
+                    "token": tok,
+                    "frame": bounds,
+                    "display_id": str(info.get("display_id") or "primary"),
+                },
+                expected_token=tok,
+            )
+        except Exception as exc:
+            logger.warning("Basejump Live: could not pin active window: %s", exc)
+            bridge.unpin_window()
 
     def _close_live_desktop_notice(self) -> None:
         box = getattr(self, "_live_desktop_notice_box", None)
@@ -1179,6 +1371,10 @@ class MenuTrayMixin:
             )
             if hasattr(bridge, "chat_turn_synced"):
                 bridge.chat_turn_synced.connect(self._on_live_chat_turn_synced)
+            if hasattr(bridge, "native_tts_talking_changed"):
+                bridge.native_tts_talking_changed.connect(self._on_live_native_tts_talking)
+            if hasattr(bridge, "native_tts_levels"):
+                bridge.native_tts_levels.connect(self._on_live_native_tts_levels)
             bridge.event_received.connect(self._on_live_desktop_event)
             bridge.confirmation_requested.connect(self._on_live_desktop_confirmation)
             bridge.confirmation_cleared.connect(self._close_live_desktop_confirmation)
@@ -1467,6 +1663,28 @@ class MenuTrayMixin:
             summary_text = self._build_live_stop_summary_speech(bridge, elapsed_s)
             self._speak_live_stop_summary(summary_text)
 
+    def _on_live_native_tts_talking(self, active: bool) -> None:
+        """Keep Oracle avatar lip-sync active during native BaseJump Live audio output."""
+        dispatcher = getattr(self, "_event_dispatcher", None)
+        if active:
+            if dispatcher is not None:
+                dispatcher.fire_hook("talking", trigger="basejump_live:native_audio")
+            return
+        if dispatcher is not None:
+            dispatcher.revert_hook("talking", trigger="basejump_live:native_audio_stop")
+        reset_lip = getattr(self, "reset_lip_sync", None)
+        if callable(reset_lip):
+            reset_lip()
+
+    def _on_live_native_tts_levels(self, levels: list, bands: list, hop_ms: int) -> None:
+        """Feed live 20 ms RMS + 3-band levels from BaseJump Live native audio into Oracle lip-sync."""
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None and not getattr(lip_sync, "is_active", False):
+            self._on_live_native_tts_talking(True)
+        push_tts = getattr(self, "push_tts_levels", None)
+        if callable(push_tts):
+            push_tts(levels, bands=bands or None, hop_ms=int(hop_ms or 20))
+
     def _on_live_desktop_event(self, event: Any) -> None:
         """Untick the menu item when Live stops by itself (Esc Esc, error, disconnect)."""
         if not getattr(self, "_live_desktop_active", False):
@@ -1554,12 +1772,12 @@ class MenuTrayMixin:
         self._resume_main_voice_after_live()
         self._set_live_desktop_checked(False)
 
-    def toggle_listening(self):
-        if self.listen_action.isChecked():
+    def toggle_listening(self, checked=None):
+        target = bool(checked) if isinstance(checked, bool) else bool(self.listen_action.isChecked())
+        if target:
             self.enable_tray()
         else:
             self.disable_tray()
-        self.save_listening_state()
 
     def on_eula_accepted(self):
         """Handle EULA acceptance - update menu to enable all features."""
@@ -1628,6 +1846,7 @@ class MenuTrayMixin:
             self.kanban_manage_messages_action,
             self.kanban_sync_messages_action,
             self.step_runner_action,
+            self.reports_action,
             self.planning_menu_action,
             self.projects_menu_action,
             self.manage_projects_action,
@@ -1649,6 +1868,11 @@ class MenuTrayMixin:
             *self._preferences_section_actions,
             self.hands_free_action,
         ]
+
+        # Keep Listening checkbox and label aligned with live state
+        sync_listening = getattr(self, "_sync_listening_menu_state", None)
+        if callable(sync_listening):
+            sync_listening()
 
         # Hands-free availability depends on listening state
         self.hands_free_action.setEnabled(eula_accepted and self.is_listening)
@@ -1675,17 +1899,13 @@ class MenuTrayMixin:
             else:
                 self.hands_free_action.setToolTip("")
 
-        # Check for unsubmitted new chat and disable "New agent conversation" if exists
-        try:
-            if self._has_unsubmitted_new_chat():
-                self.new_chat_action.setEnabled(False)
-                self.new_chat_action.setToolTip("Finish the current conversation first")
-            elif eula_accepted:
-                # Only re-enable if EULA is accepted
-                self.new_chat_action.setEnabled(True)
-                self.new_chat_action.setToolTip("")
-        except Exception as e:
-            logger.error(f"Error checking unsubmitted chat in menu update: {e}")
+        # Keep "Create New Agent" enabled whenever EULA is accepted (it opens the modal).
+        if getattr(self, "new_chat_action", None) is not None and eula_accepted:
+            self.new_chat_action.setEnabled(True)
+            self.new_chat_action.setToolTip("")
+
+        # Update Telegram link status item (checked & read-only when linked; opens Preferences when not)
+        self._refresh_telegram_status_action(fresh_settings, eula_accepted)
 
         # Update recording menu state
         self._update_recording_menu_state()
@@ -1769,7 +1989,7 @@ class MenuTrayMixin:
         self.chat_id_menu_item.setText(format_chat_short_hash(chat_id))
 
     def _rebuild_recent_chat_menu_items(self) -> None:
-        """Refresh the five most recent chats with a tick on the active one."""
+        """Refresh the available agents list with a tick on the active one."""
         if not getattr(self, "chat_submenu", None):
             return
 
@@ -1786,9 +2006,9 @@ class MenuTrayMixin:
         self._update_chat_id_display(current_chat_id)
 
         try:
-            recent_chats = get_recent_chats_for_menu(RECENT_CHATS_MENU_LIMIT)
+            recent_chats = get_agents_for_menu(AGENTS_MENU_LIMIT)
         except Exception as e:
-            logger.error("Failed to load recent chats for menu: %s", e)
+            logger.error("Failed to load agents for menu: %s", e)
             recent_chats = []
 
         self._recent_chats_separator.setVisible(bool(recent_chats))
@@ -1880,8 +2100,45 @@ class MenuTrayMixin:
             self.planning_submenu.addAction(project_action)
             self._planning_menu_actions.append(project_action)
 
+    def _refresh_telegram_status_action(
+        self,
+        settings: Optional[dict[str, Any]] = None,
+        eula_accepted: Optional[bool] = None,
+    ) -> None:
+        action = getattr(self, "telegram_status_action", None)
+        if action is None:
+            return
+        if eula_accepted is None:
+            eula_accepted = bool((getattr(self, "settings", None) or {}).get("accepted_eula", False))
+        connected = is_telegram_connected_in_settings(settings)
+        action.blockSignals(True)
+        if connected:
+            action.setText("Telegram Connected")
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.setEnabled(False)
+            action.setToolTip("Telegram is linked to this app")
+        else:
+            action.setText("Link Telegram...")
+            action.setCheckable(False)
+            action.setChecked(False)
+            action.setEnabled(bool(eula_accepted))
+            action.setToolTip(
+                ""
+                if eula_accepted
+                else "Accept EULA in Preferences to enable this feature"
+            )
+        action.blockSignals(False)
+
+    def _open_telegram_settings_from_menu(self) -> None:
+        if not self._check_eula_accepted():
+            return
+        if is_telegram_connected_in_settings():
+            return
+        self._open_web_url("/settings#thirdparty")
+
     def _rebuild_terminal_menu_items(self) -> None:
-        """Build checkable project terminal toggles from current process state."""
+        """Build checkable project terminal toggles for projects with saved terminal commands."""
         if not getattr(self, "terminals_submenu", None):
             return
 
@@ -1891,7 +2148,11 @@ class MenuTrayMixin:
         self._terminal_menu_actions.clear()
 
         try:
-            projects = get_projects_for_menu()
+            projects = [
+                row
+                for row in get_projects_for_menu()
+                if row[2] or row[3]
+            ]
         except Exception as e:
             logger.error("Failed to load project terminals for menu: %s", e)
             projects = []
@@ -1908,12 +2169,10 @@ class MenuTrayMixin:
             terminal_action = QAction(title, self.terminals_submenu)
             terminal_action.setCheckable(True)
             terminal_action.setChecked(bool(running))
-            terminal_action.setEnabled(eula_accepted and has_startup)
+            terminal_action.setEnabled(eula_accepted and (has_startup or running))
             terminal_action.setToolTip(
                 "Stop terminals" if running else "Start terminals"
             )
-            if not has_startup:
-                terminal_action.setToolTip("Add terminal commands in Manage Terminals first")
             terminal_action.triggered.connect(
                 lambda checked=False, pid=project_id: self._handle_project_from_menu(int(pid))
             )

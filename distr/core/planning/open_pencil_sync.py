@@ -1,0 +1,1025 @@
+"""DOM-to-OpenPencil scene compiler, persistence helpers, and scene diff engine.
+
+Compiles captured DOM element maps (planning/<screen_id>.elements.json) into
+structured OpenPencil-compatible .pen JSON scenes, persists them alongside a
+baseline snapshot in planning/scenes/, and computes structured visual diffs
+with file:line source provenance for the Plan Agent.
+
+Note: This module is intentionally separate from distr/core/open_pencil/reader.py
+so the read-only fail-closed @open-pencil/cli inspection bridge remains untouched.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from distr.core.planning.dom_inspector import (
+    _clean_source_hint,
+    enrich_element_sources,
+    normalize_element_map,
+)
+
+_SCREEN_RE = re.compile(r"^[A-Za-z][\w-]{0,63}$")
+_PX_RE = re.compile(r"(-?\d+(?:\.\d+)?)px", re.IGNORECASE)
+_RGB_RE = re.compile(
+    r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)",
+    re.IGNORECASE,
+)
+_HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+
+_CONTAINER_TAGS = {
+    "header", "nav", "main", "section", "form", "article", "aside", "footer",
+    "div", "ul", "ol", "table", "fieldset", "dialog",
+}
+_TEXT_TAGS = {
+    "h1", "h2", "h3", "h4", "h5", "h6", "p", "a", "label", "span",
+    "li", "small", "strong", "em", "code", "th", "td", "figcaption",
+    "blockquote", "legend",
+}
+_COMPONENT_TAGS = {"button", "input", "select", "textarea"}
+_COMPONENT_ROLES = {"button", "tab", "checkbox", "radio", "switch", "textbox", "combobox", "searchbox"}
+_MEDIA_TAGS = {"img", "svg", "video", "canvas", "picture"}
+
+_MOVE_RESIZE_THRESHOLD_PX = 2.0
+
+
+def _validate_screen_id(screen_id: str) -> str:
+    sid = str(screen_id or "").strip()
+    if not _SCREEN_RE.fullmatch(sid):
+        raise ValueError("Invalid screen_id.")
+    return sid
+
+
+def _parse_px(value: Any, default: float = 0.0) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return default
+    m = _PX_RE.search(text)
+    if m:
+        try:
+            return round(float(m.group(1)), 2)
+        except ValueError:
+            return default
+    try:
+        return round(float(text), 2)
+    except ValueError:
+        return default
+
+
+def _parse_padding(value: Any) -> dict[str, float]:
+    text = str(value or "").strip()
+    if not text:
+        return {"top": 0.0, "right": 0.0, "bottom": 0.0, "left": 0.0}
+    nums = [round(float(m.group(1)), 2) for m in _PX_RE.finditer(text)]
+    if not nums:
+        return {"top": 0.0, "right": 0.0, "bottom": 0.0, "left": 0.0}
+    if len(nums) == 1:
+        t = r = b = l = nums[0]
+    elif len(nums) == 2:
+        t = b = nums[0]
+        r = l = nums[1]
+    elif len(nums) == 3:
+        t, r, b = nums[0], nums[1], nums[2]
+        l = r
+    else:
+        t, r, b, l = nums[0], nums[1], nums[2], nums[3]
+    return {"top": t, "right": r, "bottom": b, "left": l}
+
+
+def _normalize_color(value: Any) -> str:
+    """Normalize CSS color to hex (#rrggbb) or rgba(...) string; empty if transparent."""
+    text = str(value or "").strip()
+    if not text or text.lower() in {"transparent", "none", "initial", "inherit", "currentcolor"}:
+        return ""
+    if _HEX_RE.fullmatch(text):
+        low = text.lower()
+        if len(low) == 4:
+            return f"#{low[1]*2}{low[2]*2}{low[3]*2}"
+        return low
+    m = _RGB_RE.fullmatch(text)
+    if m:
+        r = max(0, min(255, int(m.group(1))))
+        g = max(0, min(255, int(m.group(2))))
+        b = max(0, min(255, int(m.group(3))))
+        alpha_raw = m.group(4)
+        if alpha_raw is not None:
+            try:
+                alpha = float(alpha_raw)
+            except ValueError:
+                alpha = 1.0
+            if alpha <= 0.01:
+                return ""
+            if alpha < 0.99:
+                return f"rgba({r}, {g}, {b}, {round(alpha, 2)})"
+        return f"#{r:02x}{g:02x}{b:02x}"
+    return text[:40]
+
+
+def _make_fills(color_raw: Any) -> list[dict[str, Any]]:
+    color = _normalize_color(color_raw)
+    if not color:
+        return []
+    return [{"type": "SOLID", "color": color}]
+
+
+def _rect_contains(outer: dict[str, float], inner: dict[str, float], tol: float = 2.0) -> bool:
+    return (
+        outer["x"] - tol <= inner["x"]
+        and outer["y"] - tol <= inner["y"]
+        and outer["x"] + outer["w"] + tol >= inner["x"] + inner["w"]
+        and outer["y"] + outer["h"] + tol >= inner["y"] + inner["h"]
+    )
+
+
+def _infer_layout_mode(
+    tag: str,
+    display: str,
+    children_rects: list[dict[str, float]],
+) -> str:
+    disp = str(display or "").lower()
+    if len(children_rects) >= 2:
+        xs = [r["x"] for r in children_rects]
+        ys = [r["y"] for r in children_rects]
+        span_x = max(xs) - min(xs)
+        span_y = max(ys) - min(ys)
+        if "flex" in disp or "grid" in disp:
+            return "HORIZONTAL" if span_x > span_y else "VERTICAL"
+        if span_x > span_y and span_y <= 16:
+            return "HORIZONTAL"
+        if span_y > 4:
+            return "VERTICAL"
+    if "flex" in disp or "grid" in disp:
+        if tag in {"nav", "header"}:
+            return "HORIZONTAL"
+        return "VERTICAL"
+    if tag in {"nav", "header"} and children_rects:
+        return "HORIZONTAL"
+    if children_rects:
+        return "VERTICAL"
+    return "NONE"
+
+
+def _node_display_name(tag: str, text: str, role: str, index: int) -> str:
+    label_tag = (role or tag or "node").upper()
+    snippet = re.sub(r"\s+", " ", str(text or "")).strip()[:36]
+    if snippet:
+        return f"{label_tag}: {snippet}"
+    return f"{label_tag} #{index}"
+
+
+def _classify_node_type(tag: str, role: str, has_children: bool) -> str:
+    if has_children or tag in _CONTAINER_TAGS:
+        return "FRAME"
+    if tag in _COMPONENT_TAGS or role in _COMPONENT_ROLES:
+        return "COMPONENT"
+    if tag in _MEDIA_TAGS:
+        return "RECTANGLE"
+    if tag in _TEXT_TAGS:
+        return "TEXT"
+    return "RECTANGLE"
+
+
+def _collect_design_tokens(elements: list[dict[str, Any]]) -> dict[str, list[str]]:
+    colors_seen: list[str] = []
+    colors_set: set[str] = set()
+    font_sizes: set[float] = set()
+    spacings: set[float] = set()
+    radii: set[float] = set()
+
+    for el in elements:
+        st = el.get("styles") if isinstance(el.get("styles"), dict) else {}
+        for key in ("color", "bg"):
+            col = _normalize_color(st.get(key))
+            if col and col not in colors_set:
+                colors_set.add(col)
+                colors_seen.append(col)
+        fs = _parse_px(st.get("fontSize"), 0.0)
+        if fs > 0:
+            font_sizes.add(fs)
+        gap = _parse_px(st.get("gap"), 0.0)
+        if gap > 0:
+            spacings.add(gap)
+        pad = _parse_padding(st.get("padding"))
+        for val in pad.values():
+            if val > 0:
+                spacings.add(val)
+        rad = _parse_px(st.get("radius"), 0.0)
+        if rad > 0:
+            radii.add(rad)
+
+    def _fmt_px(val: float) -> str:
+        return f"{int(val)}px" if float(val).is_integer() else f"{val}px"
+
+    return {
+        "colors": colors_seen[:32],
+        "font_sizes": [_fmt_px(v) for v in sorted(font_sizes)][:24],
+        "spacing": [_fmt_px(v) for v in sorted(spacings)][:24],
+        "radii": [_fmt_px(v) for v in sorted(radii)][:16],
+    }
+
+
+def _count_nodes(node: dict[str, Any]) -> int:
+    total = 1
+    for child in node.get("children") or []:
+        if isinstance(child, dict):
+            total += _count_nodes(child)
+    return total
+
+
+def compile_dom_to_pen_scene(
+    element_map: dict[str, Any] | None,
+    *,
+    screen_id: str,
+    label: str = "",
+    route: str = "",
+    source_file: str = "",
+) -> dict[str, Any]:
+    """Compile a captured DOM elements map into an OpenPencil-compatible .pen scene document."""
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(screen_id or "screen"))[:64] or "screen"
+    norm = normalize_element_map(element_map, source_file=source_file)
+    vp = norm["viewport"]
+    elements = norm["elements"]
+    resolved_source = str(source_file or norm.get("source_file") or "").strip()
+    page_name = str(label or sid).strip()
+
+    # Build containment tree using bounding boxes + original DOM z-order.
+    # Each item tracks its original index, rect, and area.
+    indexed: list[dict[str, Any]] = []
+    for idx, el in enumerate(elements):
+        rect = el["rect"]
+        area = float(rect["w"]) * float(rect["h"])
+        indexed.append({
+            "idx": idx,
+            "el": el,
+            "rect": rect,
+            "area": area,
+            "is_container_tag": el["tag"] in _CONTAINER_TAGS,
+        })
+
+    children_by_parent: dict[int | None, list[int]] = {None: []}
+    for i in range(len(indexed)):
+        children_by_parent[i] = []
+
+    for child_i, child in enumerate(indexed):
+        best_parent: int | None = None
+        best_area = float("inf")
+        for cand_i, cand in enumerate(indexed):
+            if cand_i == child_i:
+                continue
+            if not cand["is_container_tag"]:
+                continue
+            if not _rect_contains(cand["rect"], child["rect"]):
+                continue
+            # Strictly larger area, or equal area with earlier DOM order when child is not a container.
+            if cand["area"] > child["area"] or (
+                cand["area"] == child["area"]
+                and cand["idx"] < child["idx"]
+                and not child["is_container_tag"]
+            ):
+                if cand["area"] < best_area or (
+                    cand["area"] == best_area
+                    and best_parent is not None
+                    and cand["idx"] > indexed[best_parent]["idx"]
+                ):
+                    best_area = cand["area"]
+                    best_parent = cand_i
+        children_by_parent[best_parent].append(child_i)
+
+    used_ids: set[str] = {f"frame-{sid}"}
+
+    def _unique_id(raw_id: str, fallback_idx: int) -> str:
+        base = re.sub(r"[^A-Za-z0-9_-]", "", str(raw_id or f"el-{fallback_idx + 1}"))[:48] or f"el-{fallback_idx + 1}"
+        cand = base
+        suffix = 2
+        while cand in used_ids:
+            cand = f"{base}-{suffix}"
+            suffix += 1
+        used_ids.add(cand)
+        return cand
+
+    def _build_node(item_idx: int) -> dict[str, Any]:
+        info = indexed[item_idx]
+        el = info["el"]
+        rect = info["rect"]
+        st = el.get("styles") if isinstance(el.get("styles"), dict) else {}
+        child_indices = sorted(children_by_parent.get(item_idx, []), key=lambda i: indexed[i]["idx"])
+        child_nodes = [_build_node(ci) for ci in child_indices]
+        tag = str(el.get("tag") or "div").lower()
+        role = str(el.get("role") or "").lower()
+        node_type = _classify_node_type(tag, role, has_children=bool(child_nodes))
+        node_id = _unique_id(el.get("id") or "", info["idx"])
+        provenance = {
+            "selector": str(el.get("selector") or tag),
+            "tag": tag,
+            "role": role,
+            "source_hint": _clean_source_hint(el.get("source_hint")),
+        }
+
+        node: dict[str, Any] = {
+            "id": node_id,
+            "name": _node_display_name(tag, el.get("text") or "", role, info["idx"] + 1),
+            "type": node_type,
+            "x": rect["x"],
+            "y": rect["y"],
+            "width": rect["w"],
+            "height": rect["h"],
+            "provenance": provenance,
+        }
+
+        radius = _parse_px(st.get("radius"), 0.0)
+        padding = _parse_padding(st.get("padding"))
+        gap = _parse_px(st.get("gap"), 0.0)
+        font_size = _parse_px(st.get("fontSize"), 0.0)
+        font_weight = str(st.get("fontWeight") or "").strip()
+
+        if node_type == "FRAME":
+            child_rects = [indexed[ci]["rect"] for ci in child_indices]
+            node["layoutMode"] = _infer_layout_mode(tag, st.get("display") or "", child_rects)
+            node["itemSpacing"] = gap
+            node["padding"] = padding
+            node["fills"] = _make_fills(st.get("bg"))
+            node["cornerRadius"] = radius
+            node["children"] = child_nodes
+        elif node_type == "TEXT":
+            node["characters"] = str(el.get("text") or "")
+            node["fontSize"] = font_size or 14.0
+            node["fontWeight"] = font_weight or "400"
+            node["fills"] = _make_fills(st.get("color"))
+        else:
+            # COMPONENT or RECTANGLE
+            fills = _make_fills(st.get("bg")) or _make_fills(st.get("color"))
+            node["fills"] = fills
+            node["cornerRadius"] = radius
+            node["padding"] = padding
+            if el.get("text"):
+                node["characters"] = str(el.get("text") or "")
+            if font_size > 0:
+                node["fontSize"] = font_size
+            if font_weight:
+                node["fontWeight"] = font_weight
+            if node_type == "COMPONENT":
+                node["componentKind"] = role or tag
+
+        return node
+
+    top_indices = sorted(children_by_parent[None], key=lambda i: indexed[i]["idx"])
+    top_nodes = [_build_node(i) for i in top_indices]
+
+    root_frame: dict[str, Any] = {
+        "id": f"frame-{sid}",
+        "name": page_name,
+        "type": "FRAME",
+        "x": 0.0,
+        "y": 0.0,
+        "width": float(vp["width"]),
+        "height": float(vp["height"]),
+        "layoutMode": "VERTICAL" if top_nodes else "NONE",
+        "itemSpacing": 0.0,
+        "padding": {"top": 0.0, "right": 0.0, "bottom": 0.0, "left": 0.0},
+        "fills": [{"type": "SOLID", "color": "#ffffff"}],
+        "cornerRadius": 0.0,
+        "provenance": {
+            "selector": "body",
+            "tag": "body",
+            "role": "document",
+            "source_hint": {"file": resolved_source, "line": 1, "match_kind": "page"} if resolved_source else {},
+        },
+        "children": top_nodes,
+    }
+
+    design_tokens = _collect_design_tokens(elements)
+    exported_at = datetime.now(timezone.utc).isoformat()
+
+    return {
+        "format": "open-pencil-scene",
+        "version": "1.0",
+        "exported_at": exported_at,
+        "document": {
+            "id": f"doc-{sid}",
+            "name": page_name,
+            "screen_id": sid,
+            "route": str(route or "").strip(),
+            "source_file": resolved_source,
+            "viewport": {"width": int(vp["width"]), "height": int(vp["height"])},
+            "pages": [
+                {
+                    "id": f"page-{sid}",
+                    "name": page_name,
+                    "frames": [root_frame],
+                }
+            ],
+            "design_tokens": design_tokens,
+        },
+    }
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any], prefix: str = ".pen-") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, sort_keys=False) + "\n"
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False
+        ) as stream:
+            staged = Path(stream.name)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, path)
+        staged = None
+    finally:
+        if staged is not None and staged.exists():
+            staged.unlink()
+
+
+def _scenes_dir(project_root: str | Path) -> Path:
+    root = Path(project_root).expanduser().resolve()
+    return root / "planning" / "scenes"
+
+
+def _load_elements_for_project(
+    project_root: Path,
+    screen_id: str,
+    *,
+    planning_dir: Path | None = None,
+) -> dict[str, Any] | None:
+    candidates: list[Path] = [
+        project_root / "planning" / f"{screen_id}.elements.json",
+        project_root / ".planning" / f"{screen_id}.elements.json",
+    ]
+    if planning_dir is not None:
+        candidates.insert(0, Path(planning_dir) / f"{screen_id}.elements.json")
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            continue
+        if isinstance(raw, dict):
+            return raw
+    return None
+
+
+def _count_tokens(design_tokens: dict[str, Any] | None) -> int:
+    if not isinstance(design_tokens, dict):
+        return 0
+    return sum(
+        len(v) for v in design_tokens.values() if isinstance(v, list)
+    )
+
+
+def _root_frame_of(scene: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(scene, dict):
+        return None
+    doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
+    pages = doc.get("pages") if isinstance(doc.get("pages"), list) else []
+    if not pages or not isinstance(pages[0], dict):
+        return None
+    frames = pages[0].get("frames") if isinstance(pages[0].get("frames"), list) else []
+    if not frames or not isinstance(frames[0], dict):
+        return None
+    return frames[0]
+
+
+def export_screen_scene(
+    project_root: str | Path,
+    screen_id: str,
+    *,
+    label: str = "",
+    route: str = "",
+    source_file: str = "",
+    planning_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Compile and atomically write planning/scenes/<screen_id>.pen and .baseline.pen."""
+    sid = _validate_screen_id(screen_id)
+    root = Path(project_root).expanduser().resolve()
+    raw_elements = _load_elements_for_project(
+        root,
+        sid,
+        planning_dir=Path(planning_dir) if planning_dir else None,
+    )
+    if raw_elements is not None:
+        norm = normalize_element_map(raw_elements, source_file=source_file)
+        if root.is_dir():
+            norm = enrich_element_sources(norm, root)
+    else:
+        norm = None
+
+    scene = compile_dom_to_pen_scene(
+        norm,
+        screen_id=sid,
+        label=label,
+        route=route,
+        source_file=source_file,
+    )
+
+    scenes_dir = _scenes_dir(root)
+    scene_path = scenes_dir / f"{sid}.pen"
+    baseline_path = scenes_dir / f"{sid}.baseline.pen"
+    _atomic_write_json(scene_path, scene, prefix=".pen-scene-")
+    _atomic_write_json(baseline_path, scene, prefix=".pen-base-")
+
+    root_frame = _root_frame_of(scene)
+    node_count = _count_nodes(root_frame) if root_frame else 0
+    tokens = (scene.get("document") or {}).get("design_tokens") or {}
+    token_count = _count_tokens(tokens)
+    exported_at = str(scene.get("exported_at") or "")
+
+    return {
+        "scene_path": scene_path.relative_to(root).as_posix(),
+        "baseline_path": baseline_path.relative_to(root).as_posix(),
+        "node_count": node_count,
+        "token_count": token_count,
+        "exported_at": exported_at,
+        "scene": scene,
+    }
+
+
+def _read_pen_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise LookupError(f"OpenPencil scene not found: {path.name}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(f"Could not parse OpenPencil scene JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("OpenPencil scene file must contain a JSON object.")
+    return raw
+
+
+def load_screen_scene_status(project_root: str | Path, screen_id: str) -> dict[str, Any]:
+    """Return status, design tokens, and compiled root frame for a screen's .pen scene."""
+    sid = _validate_screen_id(screen_id)
+    root = Path(project_root).expanduser().resolve()
+    scenes_dir = _scenes_dir(root)
+    scene_path = scenes_dir / f"{sid}.pen"
+    baseline_path = scenes_dir / f"{sid}.baseline.pen"
+    rel_scene = scene_path.relative_to(root).as_posix()
+
+    if not scene_path.is_file():
+        return {
+            "exists": False,
+            "scene_path": rel_scene,
+            "exported_at": "",
+            "node_count": 0,
+            "token_count": 0,
+            "has_unsynced_changes": False,
+            "design_tokens": {"colors": [], "font_sizes": [], "spacing": [], "radii": []},
+            "root_frame": None,
+        }
+
+    scene = _read_pen_json(scene_path)
+    root_frame = _root_frame_of(scene)
+    doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
+    tokens = doc.get("design_tokens") if isinstance(doc.get("design_tokens"), dict) else {}
+    has_unsynced = False
+    if baseline_path.is_file():
+        try:
+            baseline = _read_pen_json(baseline_path)
+            has_unsynced = bool(diff_open_pencil_scenes(baseline, scene).get("has_changes"))
+        except (LookupError, ValueError):
+            has_unsynced = False
+
+    return {
+        "exists": True,
+        "scene_path": rel_scene,
+        "exported_at": str(scene.get("exported_at") or ""),
+        "node_count": _count_nodes(root_frame) if root_frame else 0,
+        "token_count": _count_tokens(tokens),
+        "has_unsynced_changes": has_unsynced,
+        "design_tokens": {
+            "colors": list(tokens.get("colors") or []),
+            "font_sizes": list(tokens.get("font_sizes") or []),
+            "spacing": list(tokens.get("spacing") or []),
+            "radii": list(tokens.get("radii") or []),
+        },
+        "root_frame": root_frame,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Scene Diff Engine
+# ---------------------------------------------------------------------------
+
+def _iter_scene_nodes(scene: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(scene, dict):
+        return []
+    doc = scene.get("document") if isinstance(scene.get("document"), dict) else scene
+    pages = doc.get("pages") if isinstance(doc.get("pages"), list) else []
+    collected: list[dict[str, Any]] = []
+
+    def _walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        collected.append(node)
+        for child in node.get("children") or []:
+            _walk(child)
+
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        for frame in page.get("frames") or []:
+            _walk(frame)
+    return collected
+
+
+def _node_rect(node: dict[str, Any]) -> dict[str, float]:
+    def _num(val: Any) -> float:
+        try:
+            return round(float(val), 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return {
+        "x": _num(node.get("x")),
+        "y": _num(node.get("y")),
+        "w": _num(node.get("width", node.get("w"))),
+        "h": _num(node.get("height", node.get("h"))),
+    }
+
+
+def _node_provenance(node: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    prov = node.get("provenance") if isinstance(node.get("provenance"), dict) else {}
+    selector = str(prov.get("selector") or "").strip()
+    source_hint = _clean_source_hint(prov.get("source_hint"))
+    return selector, source_hint
+
+
+def _style_snapshot(node: dict[str, Any]) -> dict[str, Any]:
+    snap: dict[str, Any] = {}
+    for key in ("fills", "color", "fontSize", "fontWeight", "padding", "itemSpacing", "cornerRadius"):
+        if key in node:
+            snap[key] = node.get(key)
+    return snap
+
+
+def diff_open_pencil_scenes(baseline: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Diff two OpenPencil scene documents and classify structural, layout, text, and style edits."""
+    base_nodes = _iter_scene_nodes(baseline)
+    curr_nodes = _iter_scene_nodes(current)
+
+    base_by_id: dict[str, dict[str, Any]] = {}
+    base_by_sel: dict[str, dict[str, Any]] = {}
+    for node in base_nodes:
+        nid = str(node.get("id") or "").strip()
+        sel, _ = _node_provenance(node)
+        if nid and nid not in base_by_id:
+            base_by_id[nid] = node
+        if sel and sel not in base_by_sel:
+            base_by_sel[sel] = node
+
+    matched_base_ids: set[int] = set()
+    added: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    moved_or_resized: list[dict[str, Any]] = []
+    text_edits: list[dict[str, Any]] = []
+    style_edits: list[dict[str, Any]] = []
+
+    for curr in curr_nodes:
+        nid = str(curr.get("id") or "").strip()
+        sel, curr_hint = _node_provenance(curr)
+        base = base_by_id.get(nid) if nid else None
+        if base is None and sel:
+            cand = base_by_sel.get(sel)
+            if cand is not None and id(cand) not in matched_base_ids:
+                base = cand
+
+        if base is None:
+            added.append({
+                "id": nid,
+                "name": str(curr.get("name") or nid or "Node"),
+                "type": str(curr.get("type") or "RECTANGLE"),
+                "rect": _node_rect(curr),
+                "text": str(curr.get("characters") or ""),
+            })
+            continue
+
+        matched_base_ids.add(id(base))
+        base_sel, base_hint = _node_provenance(base)
+        eff_sel = sel or base_sel
+        eff_hint = curr_hint or base_hint
+        node_name = str(curr.get("name") or base.get("name") or nid)
+
+        # 1. Moved or resized (> 2px delta)
+        b_rect = _node_rect(base)
+        c_rect = _node_rect(curr)
+        dx = round(c_rect["x"] - b_rect["x"], 2)
+        dy = round(c_rect["y"] - b_rect["y"], 2)
+        dw = round(c_rect["w"] - b_rect["w"], 2)
+        dh = round(c_rect["h"] - b_rect["h"], 2)
+        if any(abs(d) > _MOVE_RESIZE_THRESHOLD_PX for d in (dx, dy, dw, dh)):
+            moved_or_resized.append({
+                "id": nid or str(base.get("id") or ""),
+                "name": node_name,
+                "selector": eff_sel,
+                "before_rect": b_rect,
+                "after_rect": c_rect,
+                "delta": {"dx": dx, "dy": dy, "dw": dw, "dh": dh},
+                "source_hint": eff_hint,
+            })
+
+        # 2. Text edits
+        b_text = str(base.get("characters") or "")
+        c_text = str(curr.get("characters") or "")
+        if ("characters" in base or "characters" in curr) and b_text != c_text:
+            text_edits.append({
+                "id": nid or str(base.get("id") or ""),
+                "name": node_name,
+                "before": b_text,
+                "after": c_text,
+                "selector": eff_sel,
+                "source_hint": eff_hint,
+            })
+
+        # 3. Style edits
+        b_style = _style_snapshot(base)
+        c_style = _style_snapshot(curr)
+        changes: dict[str, dict[str, Any]] = {}
+        for prop in sorted(set(b_style.keys()) | set(c_style.keys())):
+            if b_style.get(prop) != c_style.get(prop):
+                changes[prop] = {"before": b_style.get(prop), "after": c_style.get(prop)}
+        if changes:
+            style_edits.append({
+                "id": nid or str(base.get("id") or ""),
+                "name": node_name,
+                "changes": changes,
+                "selector": eff_sel,
+                "source_hint": eff_hint,
+            })
+
+    for base in base_nodes:
+        if id(base) in matched_base_ids:
+            continue
+        base_sel, base_hint = _node_provenance(base)
+        removed.append({
+            "id": str(base.get("id") or ""),
+            "name": str(base.get("name") or base.get("id") or "Node"),
+            "type": str(base.get("type") or "RECTANGLE"),
+            "selector": base_sel,
+            "source_hint": base_hint,
+        })
+
+    total_changes = (
+        len(added)
+        + len(removed)
+        + len(moved_or_resized)
+        + len(text_edits)
+        + len(style_edits)
+    )
+    parts: list[str] = []
+    if added:
+        parts.append(f"{len(added)} added")
+    if removed:
+        parts.append(f"{len(removed)} removed")
+    if moved_or_resized:
+        parts.append(f"{len(moved_or_resized)} moved/resized")
+    if text_edits:
+        parts.append(f"{len(text_edits)} text edit{'s' if len(text_edits) != 1 else ''}")
+    if style_edits:
+        parts.append(f"{len(style_edits)} style edit{'s' if len(style_edits) != 1 else ''}")
+    summary = ", ".join(parts) if parts else "No edits detected"
+
+    return {
+        "has_changes": total_changes > 0,
+        "total_changes": total_changes,
+        "added": added,
+        "removed": removed,
+        "moved_or_resized": moved_or_resized,
+        "text_edits": text_edits,
+        "style_edits": style_edits,
+        "summary": summary,
+    }
+
+
+def _fmt_source_hint(hint: Any) -> str:
+    clean = _clean_source_hint(hint)
+    if clean.get("file"):
+        return f"source={clean['file']}:{clean['line']}"
+    return ""
+
+
+def format_scene_diff_for_agent(
+    diff: dict[str, Any] | None,
+    *,
+    screen_id: str = "",
+    route: str = "",
+) -> str:
+    """Format a structured OpenPencil scene diff into a concise markdown brief for the Plan Agent."""
+    if not isinstance(diff, dict) or not diff.get("has_changes"):
+        return ""
+
+    header_parts = ["## OpenPencil Visual Diff"]
+    meta_parts = []
+    if screen_id:
+        meta_parts.append(f"screen={screen_id}")
+    if route:
+        meta_parts.append(f"route={route}")
+    meta_parts.append(f"changes={int(diff.get('total_changes') or 0)} ({diff.get('summary') or ''})")
+    lines = [" ".join(header_parts), " | ".join(meta_parts)]
+
+    added = diff.get("added") or []
+    if added:
+        lines.append("### Added Nodes")
+        for item in added[:20]:
+            r = item.get("rect") or {}
+            rect_str = f"{int(r.get('w', 0))}x{int(r.get('h', 0))}@{int(r.get('x', 0))},{int(r.get('y', 0))}"
+            txt = f' | text="{item["text"]}"' if item.get("text") else ""
+            lines.append(f"- [{item.get('type', 'NODE')}] {item.get('name', '')} | box={rect_str}{txt}")
+
+    removed = diff.get("removed") or []
+    if removed:
+        lines.append("### Removed Nodes")
+        for item in removed[:20]:
+            parts = [item.get("name", "")]
+            if item.get("selector"):
+                parts.append(f"selector=`{item['selector']}`")
+            src = _fmt_source_hint(item.get("source_hint"))
+            if src:
+                parts.append(src)
+            lines.append("- " + " | ".join(p for p in parts if p))
+
+    moved = diff.get("moved_or_resized") or []
+    if moved:
+        lines.append("### Moved / Resized")
+        for item in moved[:20]:
+            b = item.get("before_rect") or {}
+            a = item.get("after_rect") or {}
+            parts = [
+                item.get("name", ""),
+                f"before={int(b.get('w', 0))}x{int(b.get('h', 0))}@{int(b.get('x', 0))},{int(b.get('y', 0))}",
+                f"after={int(a.get('w', 0))}x{int(a.get('h', 0))}@{int(a.get('x', 0))},{int(a.get('y', 0))}",
+            ]
+            if item.get("selector"):
+                parts.append(f"selector=`{item['selector']}`")
+            src = _fmt_source_hint(item.get("source_hint"))
+            if src:
+                parts.append(src)
+            lines.append("- " + " | ".join(p for p in parts if p))
+
+    text_edits = diff.get("text_edits") or []
+    if text_edits:
+        lines.append("### Text Edits")
+        for item in text_edits[:20]:
+            parts = [
+                item.get("name", ""),
+                f'"{item.get("before", "")}" -> "{item.get("after", "")}"',
+            ]
+            if item.get("selector"):
+                parts.append(f"selector=`{item['selector']}`")
+            src = _fmt_source_hint(item.get("source_hint"))
+            if src:
+                parts.append(src)
+            lines.append("- " + " | ".join(p for p in parts if p))
+
+    style_edits = diff.get("style_edits") or []
+    if style_edits:
+        lines.append("### Style Edits")
+        for item in style_edits[:20]:
+            chg = item.get("changes") if isinstance(item.get("changes"), dict) else {}
+            chg_summary = ", ".join(
+                f"{k}: {v.get('before')} -> {v.get('after')}"
+                for k, v in list(chg.items())[:6]
+            )
+            parts = [item.get("name", ""), chg_summary]
+            if item.get("selector"):
+                parts.append(f"selector=`{item['selector']}`")
+            src = _fmt_source_hint(item.get("source_hint"))
+            if src:
+                parts.append(src)
+            lines.append("- " + " | ".join(p for p in parts if p))
+
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Workspace-scoped service wrappers for HTTP routes
+# ---------------------------------------------------------------------------
+
+def _resolve_safe_scene_override(project_root: Path, raw_scene_path: str) -> Path:
+    """Validate an optional user-supplied .pen path override strictly inside project_root."""
+    text = str(raw_scene_path or "").strip()
+    if not text:
+        raise ValueError("Empty scene_path override.")
+    if any(ch in text for ch in ("\x00", "\r", "\n")):
+        raise ValueError("Invalid characters in scene_path.")
+    if "://" in text or text.lower().startswith(("http:", "https:", "file:", "data:")):
+        raise ValueError("Remote URLs are not allowed for scene_path.")
+    raw_path = Path(text)
+    if ".." in raw_path.parts:
+        raise PermissionError("Path traversal is not allowed for scene_path.")
+    candidate = (raw_path if raw_path.is_absolute() else (project_root / raw_path)).resolve()
+    root_resolved = project_root.resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise PermissionError("scene_path must stay inside the linked project folder.") from exc
+    if candidate.suffix.lower() != ".pen":
+        raise ValueError("scene_path must point to a .pen file.")
+    if not candidate.is_file():
+        raise LookupError(f"OpenPencil scene file not found: {candidate.name}")
+    return candidate
+
+
+def _screen_meta_from_workspace(workspace: dict[str, Any], screen_id: str) -> tuple[str, str, str]:
+    sitemap = workspace.get("sitemap") if isinstance(workspace.get("sitemap"), dict) else {}
+    for node in sitemap.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        if str(node.get("id") or "") == screen_id or str(node.get("screen_id") or "") == screen_id:
+            label = str(node.get("label") or node.get("name") or "").strip()
+            route = str(node.get("route") or "").strip()
+            source_file = str(node.get("source_file") or node.get("template") or node.get("file") or "").strip()
+            return label, route, source_file
+    return "", "", ""
+
+
+def workspace_export_scene(
+    workspace_id: int,
+    screen_id: str,
+    *,
+    label: str = "",
+    route: str = "",
+    source_file: str = "",
+) -> dict[str, Any]:
+    """Export one workspace screen's DOM map to planning/scenes/<screen_id>.pen."""
+    from distr.core.planning.iface_shots import _load
+
+    sid = _validate_screen_id(screen_id)
+    workspace, project = _load(workspace_id)
+    folder = str(project.folder_location or "").strip()
+    if not folder:
+        raise ValueError("Project has no local folder configured.")
+    ws_label, ws_route, ws_source = _screen_meta_from_workspace(workspace, sid)
+    root_path = str(workspace.get("root_path") or "").strip()
+    return export_screen_scene(
+        folder,
+        sid,
+        label=label or ws_label,
+        route=route or ws_route,
+        source_file=source_file or ws_source,
+        planning_dir=root_path or None,
+    )
+
+
+def workspace_scene_status(workspace_id: int, screen_id: str) -> dict[str, Any]:
+    """Return .pen scene status, tokens, and compiled tree for one workspace screen."""
+    from distr.core.planning.iface_shots import _load
+
+    sid = _validate_screen_id(screen_id)
+    _workspace, project = _load(workspace_id)
+    folder = str(project.folder_location or "").strip()
+    if not folder:
+        raise ValueError("Project has no local folder configured.")
+    return load_screen_scene_status(folder, sid)
+
+
+def workspace_scene_diff(
+    workspace_id: int,
+    screen_id: str,
+    *,
+    scene_path: str = "",
+) -> dict[str, Any]:
+    """Diff a screen's current .pen scene (or safe local override) against its .baseline.pen."""
+    from distr.core.planning.iface_shots import _load
+
+    sid = _validate_screen_id(screen_id)
+    workspace, project = _load(workspace_id)
+    folder = str(project.folder_location or "").strip()
+    if not folder:
+        raise ValueError("Project has no local folder configured.")
+    root = Path(folder).expanduser().resolve()
+    scenes_dir = _scenes_dir(root)
+    baseline_path = scenes_dir / f"{sid}.baseline.pen"
+    if not baseline_path.is_file():
+        raise LookupError(f"No exported .pen baseline found for screen '{sid}'. Export .pen first.")
+
+    if str(scene_path or "").strip():
+        target_path = _resolve_safe_scene_override(root, scene_path)
+    else:
+        target_path = scenes_dir / f"{sid}.pen"
+        if not target_path.is_file():
+            raise LookupError(f"No .pen scene found for screen '{sid}'. Export .pen first.")
+
+    baseline_doc = _read_pen_json(baseline_path)
+    current_doc = _read_pen_json(target_path)
+    diff = diff_open_pencil_scenes(baseline_doc, current_doc)
+    _label, ws_route, _source = _screen_meta_from_workspace(workspace, sid)
+    route = ws_route or str((current_doc.get("document") or {}).get("route") or "")
+    agent_prompt = format_scene_diff_for_agent(diff, screen_id=sid, route=route)
+
+    return {
+        "screen_id": sid,
+        "scene_path": target_path.relative_to(root).as_posix(),
+        "baseline_path": baseline_path.relative_to(root).as_posix(),
+        "has_changes": diff["has_changes"],
+        "total_changes": diff["total_changes"],
+        "summary": diff["summary"],
+        "diff": diff,
+        "agent_prompt": agent_prompt,
+    }

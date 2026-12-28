@@ -1065,6 +1065,20 @@ def register_routes(router, templates):
                             }
                             if item.get("review_notice"):
                                 state["waiting_prompt"] = item["review_notice"]
+            summary_source = str(state.get("response") or state.get("summary") or state.get("waiting_prompt") or "")
+            if summary_source or state.get("status"):
+                from distr.core.comms.thread_summary import build_thread_executive_summary
+
+                exec_status = str(state.get("status") or "completed").strip().lower()
+                state = {
+                    **state,
+                    "executive_summary": build_thread_executive_summary(
+                        summary_source,
+                        status=exec_status,
+                        verification=state.get("verification") if isinstance(state.get("verification"), dict) else None,
+                        needs_input=bool(state.get("checkpoint") or exec_status in {"waiting", "blocked", "needs_input"}),
+                    ),
+                }
             return JSONResponse({**state, "stop_pending": state.get("stop_pending") is True,
                                  "exact_stop": stop, "exact_steer": steer})
         except LookupError as exc:
@@ -1646,6 +1660,97 @@ def register_routes(router, templates):
             return JSONResponse({"success": True, **data})
         except Exception as e:
             logger.error("Workflow telemetry failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/development/chats/{chat_id}/swarm")
+    async def development_chat_swarm_status(chat_id: int, limit: int = 40):
+        """Return live swarm state: active subagents, file leases, blackboard notes, and Laya calibration."""
+        def _snapshot() -> dict:
+            from distr.core.laya_calibration import calibrated_thresholds_for_project
+            from distr.core.laya_runtime import get_mode as laya_get_mode
+            from distr.core.trust.gate import trust_kernel_mode
+            from distr.core.workflow.subagent_runtime import list_subagents
+            from distr.core.workflow.swarm_runtime import SwarmBlackboard, get_global_file_leases
+
+            subs = list_subagents(chat_id)
+            leases = get_global_file_leases().active_leases(chat_id)
+            with SwarmBlackboard() as board:
+                messages = board.read(chat_id, limit=max(1, min(200, int(limit))))
+
+            project_key = ""
+            try:
+                from distr.core.db import Chat, get_session
+                from distr.core.workflow.development_threads import development_thread_metadata
+
+                with get_session() as db:
+                    chat = db.get(Chat, int(chat_id))
+                    if chat is not None:
+                        meta = development_thread_metadata(chat)
+                        project_key = str(meta.get("project_name") or meta.get("project_id") or "").strip()
+            except Exception:
+                project_key = ""
+
+            calibration = (
+                calibrated_thresholds_for_project(project_key)
+                if project_key
+                else {"calibration_state": "baseline", "trust_profile": {}}
+            )
+            return {
+                "success": True,
+                "chat_id": int(chat_id),
+                "laya_mode": laya_get_mode(),
+                "trust_kernel_mode": trust_kernel_mode(),
+                "subagents": subs,
+                "active_leases": leases,
+                "blackboard": messages,
+                "calibration": calibration,
+            }
+
+        try:
+            payload = await asyncio.to_thread(_snapshot)
+            return JSONResponse(payload)
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except Exception as e:
+            logger.error("Development swarm status failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/development/projects/{project_id}/relay-scorecard")
+    async def development_project_relay_scorecard(project_id: str, window: int = 100, limit: int = 20):
+        """Return Relay Engine cost-per-verified-ticket scorecard, savings, and Laya calibration."""
+        def _load() -> dict:
+            from distr.core.trust.relay_ledger import RelayCostLedger
+
+            project_key = str(project_id or "").strip()
+            if project_key.isdigit():
+                try:
+                    from distr.core.db import get_session
+                    from distr.core.db.projects import Project
+
+                    with get_session() as db:
+                        proj = db.get(Project, int(project_key))
+                        if proj is not None and getattr(proj, "name", None):
+                            project_key = str(proj.name).strip()
+                except Exception:
+                    pass
+
+            with RelayCostLedger() as ledger:
+                scorecard = ledger.project_scorecard(project_key, window=max(1, min(1000, int(window))))
+                recent = ledger.recent_runs(project_key, limit=max(1, min(100, int(limit))))
+
+            return {
+                "success": True,
+                "project_id": str(project_id),
+                "project_key": project_key.lower(),
+                "scorecard": scorecard,
+                "recent_runs": recent,
+            }
+
+        try:
+            payload = await asyncio.to_thread(_load)
+            return JSONResponse(payload)
+        except Exception as e:
+            logger.error("Development relay scorecard failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
 
     @router.get("/workflows/studio/tasks/{chat_id}/subagents")

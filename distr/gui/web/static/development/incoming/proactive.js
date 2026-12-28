@@ -5,11 +5,28 @@ const KIND_META = {
     automation_health: { label: 'Automation failing', tone: 'warn' },
     disk_hygiene: { label: 'Downloads cleanup', tone: 'info' },
     disk_space: { label: 'Low disk space', tone: 'warn' },
+    risk: { label: 'Risk', tone: 'warn' },
+    'tool-hint': { label: 'Tool hint', tone: 'info' },
+    tool_hint: { label: 'Tool hint', tone: 'info' },
+    'practical-note': { label: 'Practical note', tone: 'info' },
+    practical_note: { label: 'Practical note', tone: 'info' },
+    'dropped-thread': { label: 'Dropped thread', tone: 'warn' },
+    dropped_thread: { label: 'Dropped thread', tone: 'warn' },
+    'creative-angle': { label: 'Idea', tone: 'info' },
+    creative_angle: { label: 'Idea', tone: 'info' },
 };
 
 function kindMeta(kind) {
     const key = String(kind || '').trim().toLowerCase();
-    return KIND_META[key] || { label: key.replace(/_/g, ' ') || 'Suggestion', tone: 'info' };
+    return KIND_META[key] || { label: key.replace(/[_-]+/g, ' ') || 'Suggestion', tone: 'info' };
+}
+
+function cleanCardTitle(rawTitle, kind, metaLabel) {
+    const t = String(rawTitle || '').trim();
+    if (!t) return '';
+    const norm = (s) => String(s || '').toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+    if (norm(t) === norm(kind) || norm(t) === norm(metaLabel)) return '';
+    return t;
 }
 
 function relativeTime(epochSeconds) {
@@ -31,6 +48,7 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
         status: '',
         statusError: false,
         busyIds: new Set(),
+        openMenuId: null,
         expandedTrashIds: new Set(),
         confirmTrashIds: new Set(),
         selectedFiles: new Map(), // suggestionId -> Set<filename>
@@ -183,21 +201,84 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
                 body: {},
             });
             state.items = state.items.filter((row) => Number(row.id) !== id);
-            state.status = `Opened investigation thread "${data?.title || 'Investigation'}".`;
+            state.status = `Opened Development thread "${data?.title || 'Development thread'}".`;
             state.statusError = false;
-            actions.toast?.('Opened Development thread for investigation.');
+            actions.toast?.('Opened Development thread.');
             if (data?.thread_url && typeof window !== 'undefined') {
                 window.location.assign(data.thread_url);
                 return;
             }
         } catch (error) {
-            state.status = error?.data?.error || error?.message || 'Could not open an investigation thread.';
+            state.status = error?.data?.error || error?.message || 'Could not open a Development thread.';
             state.statusError = true;
+            actions.toast?.(state.status, 'error');
         } finally {
             state.busyIds.delete(id);
             render();
             onChange?.();
         }
+    }
+
+    async function sendToAgent(id) {
+        if (state.busyIds.has(id)) return;
+        state.busyIds.add(id);
+        render();
+        try {
+            const data = await actions.api(`/development/incoming/value-suggestions/${id}/send-to-agent`, {
+                method: 'POST',
+                body: {},
+            });
+            state.items = state.items.filter((row) => Number(row.id) !== id);
+            state.status = 'Sent note to your active agent.';
+            state.statusError = false;
+            actions.toast?.('Sent to Agent.');
+            if (typeof window !== 'undefined') {
+                window.location.assign(data?.agent_url || '/agents/');
+                return;
+            }
+        } catch (error) {
+            state.status = error?.data?.error || error?.message || 'Could not send note to agent.';
+            state.statusError = true;
+            actions.toast?.(state.status, 'error');
+        } finally {
+            state.busyIds.delete(id);
+            render();
+            onChange?.();
+        }
+    }
+
+    async function copyNoteText(text) {
+        const value = String(text || '').trim();
+        if (!value) return;
+        if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(value);
+                actions.toast?.('Copied note to clipboard.');
+                return;
+            } catch (_) {
+                // Fall back to execCommand below when clipboard API is blocked.
+            }
+        }
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = value;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            ta.style.pointerEvents = 'none';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) {
+                actions.toast?.('Copied note to clipboard.');
+                return;
+            }
+        } catch (_) {
+            // Fall through to error toast.
+        }
+        actions.toast?.('Could not copy note to clipboard.', 'error');
     }
 
     async function trashConfirmedFiles(id) {
@@ -247,15 +328,13 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
         const meta = kindMeta(kind);
         const rubric = item.rubric && typeof item.rubric === 'object' ? item.rubric : {};
         const payload = rubric.payload && typeof rubric.payload === 'object' ? rubric.payload : {};
-        const title = String(rubric.title || meta.label);
+        const title = cleanCardTitle(rubric.title, kind, meta.label);
         const busy = state.busyIds.has(id);
         const created = relativeTime(item.created_at);
 
         let filesSection = '';
         let primaryAction = '';
-        if (kind === 'site_health' || kind === 'automation_health') {
-            primaryAction = `<button type="button" class="proposal-btn primary" data-proactive-investigate="${id}" ${busy ? 'disabled' : ''}>${busy ? 'Opening...' : 'Investigate'}</button>`;
-        } else if (kind === 'disk_hygiene') {
+        if (kind === 'disk_hygiene') {
             const topItems = Array.isArray(payload.top_items) ? payload.top_items : [];
             const selected = state.selectedFiles.get(id) || new Set();
             const expanded = state.expandedTrashIds.has(id);
@@ -291,6 +370,32 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
                 }
             }
         }
+        if (!primaryAction) {
+            const menuOpen = state.openMenuId === id;
+            const devLabel = (kind === 'site_health' || kind === 'automation_health') ? 'Investigate in Development' : 'Open in Development';
+            primaryAction = `
+                <div class="proactive-menu-wrap${menuOpen ? ' open' : ''}">
+                    <button type="button" class="proactive-sendto-btn" data-proactive-menu-toggle="${id}" aria-haspopup="menu" aria-expanded="${menuOpen ? 'true' : 'false'}" ${busy ? 'disabled' : ''}>
+                        <span>${busy ? 'Working...' : 'Actions'}</span>
+                        <svg class="proactive-sendto-dots" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="proactive-context-menu${menuOpen ? '' : ' hidden'}" role="menu" aria-label="Note actions">
+                        <button type="button" class="proactive-menu-item" role="menuitem" data-proactive-investigate="${id}" ${busy ? 'disabled' : ''}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                            <span>${esc(devLabel)}</span>
+                        </button>
+                        <button type="button" class="proactive-menu-item" role="menuitem" data-proactive-send-agent="${id}" ${busy ? 'disabled' : ''}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                            <span>Ask Agent</span>
+                        </button>
+                        <button type="button" class="proactive-menu-item" role="menuitem" data-proactive-copy="${id}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span>Copy note</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
 
         const hostPill = payload.host
             ? `<span class="proactive-detail-pill">${esc(payload.host)}</span>`
@@ -300,19 +405,20 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
                 ? `<span class="proactive-detail-pill">${esc(String(payload.free_gb))} GB free</span>`
                 : '';
 
-        return `<article class="proposal-card proactive-card" data-proactive-id="${id}">
+        return `<article class="proposal-card proactive-card${state.openMenuId === id ? ' menu-open' : ''}" data-proactive-id="${id}">
             <div class="proactive-card-head">
                 <span class="proactive-kind-badge ${esc(meta.tone)}">${esc(meta.label)}</span>
                 ${hostPill}
                 ${created ? `<time class="proactive-card-time">${esc(created)}</time>` : ''}
             </div>
-            <h3 class="proactive-card-title">${esc(title)}</h3>
+            ${title ? `<h3 class="proactive-card-title">${esc(title)}</h3>` : ''}
             <p class="proactive-card-text">${esc(item.text || '')}</p>
             ${filesSection}
             <div class="proactive-card-actions">
                 ${primaryAction}
-                <button type="button" class="proposal-btn ghost" data-proactive-dismiss="${id}" ${busy ? 'disabled' : ''}>Dismiss</button>
-                <button type="button" class="proposal-btn ghost" data-proactive-mute="${esc(kind)}" ${busy ? 'disabled' : ''}>Mute ${esc(meta.label.toLowerCase())}</button>
+                <button type="button" class="proactive-dismiss-icon" data-proactive-dismiss="${id}" title="Dismiss" aria-label="Dismiss suggestion" ${busy ? 'disabled' : ''}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
             </div>
         </article>`;
     }
@@ -326,6 +432,12 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
             scanBtn.disabled = state.scanning;
             scanBtn.textContent = state.scanning ? 'Scanning...' : 'Scan now';
             scanBtn.setAttribute('aria-busy', String(state.scanning));
+        }
+
+        const headerEl = el('incoming-proactive-header');
+        if (headerEl) {
+            const hasHeaderContent = Boolean(state.status) || state.mutedKinds.length > 0;
+            headerEl.classList.toggle('hidden', !hasHeaderContent);
         }
 
         const statusEl = el('incoming-proactive-status');
@@ -387,10 +499,51 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
             state.confirmTrashIds.delete(id);
             render();
         });
+        document.addEventListener('click', (event) => {
+            if (state.openMenuId === null) return;
+            if (!event.target.closest('.proactive-menu-wrap')) {
+                state.openMenuId = null;
+                render();
+            }
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && state.openMenuId !== null) {
+                state.openMenuId = null;
+                render();
+            }
+        });
         listEl?.addEventListener('click', (event) => {
+            const toggleBtn = event.target.closest('[data-proactive-menu-toggle]');
+            if (toggleBtn) {
+                event.stopPropagation();
+                const id = Number(toggleBtn.dataset.proactiveMenuToggle);
+                state.openMenuId = state.openMenuId === id ? null : id;
+                render();
+                return;
+            }
+            const copyBtn = event.target.closest('[data-proactive-copy]');
+            if (copyBtn) {
+                event.stopPropagation();
+                const id = Number(copyBtn.dataset.proactiveCopy);
+                const item = state.items.find((row) => Number(row.id) === id);
+                const text = item?.text || '';
+                copyNoteText(text);
+                state.openMenuId = null;
+                render();
+                return;
+            }
             const investigateBtn = event.target.closest('[data-proactive-investigate]');
             if (investigateBtn) {
+                event.stopPropagation();
+                state.openMenuId = null;
                 investigateItem(Number(investigateBtn.dataset.proactiveInvestigate));
+                return;
+            }
+            const sendAgentBtn = event.target.closest('[data-proactive-send-agent]');
+            if (sendAgentBtn) {
+                event.stopPropagation();
+                state.openMenuId = null;
+                sendToAgent(Number(sendAgentBtn.dataset.proactiveSendAgent));
                 return;
             }
             const reviewBtn = event.target.closest('[data-proactive-review-files]');
@@ -434,6 +587,7 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
     return {
         bindEvents,
         load,
+        scanNow,
         render,
         count: () => state.items.length,
     };

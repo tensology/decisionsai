@@ -204,3 +204,42 @@ def test_openrouter_disables_reasoning_on_voice_turns_only() -> None:
     svc._speaker_enabled = False
     text_kwargs = svc._chat_completion_compatibility_kwargs(None)
     assert "reasoning" not in text_kwargs["extra_body"]
+
+
+def test_system_wide_humor_and_prosody_directives_present() -> None:
+    from pathlib import Path
+    from distr.core.agent.constants import DEFAULT_PERSONA
+    from distr.core.agent.services.llm.voice_turn_policy import voice_prosody_instruction
+
+    root = Path(__file__).resolve().parents[2]
+    full_prompt = (root / "distr/core/agent/services/llm/system_prompt.txt").read_text(encoding="utf-8").lower()
+    lite_prompt = (root / "distr/core/agent/services/llm/system_prompt_lite.txt").read_text(encoding="utf-8").lower()
+    persona = DEFAULT_PERSONA.lower()
+    prosody = voice_prosody_instruction().lower()
+
+    for text in (full_prompt, lite_prompt, persona):
+        assert "dark" in text and "humor" in text
+        assert "greeting" in text or "greetings" in text
+
+    assert "<laugh>" in prosody
+    assert "<chuckle>" in prosody
+    assert "<whisper>" in prosody
+    assert "<excited>" in prosody
+
+
+def test_anthropic_kv_compiler_injects_voice_prosody_into_turn_context() -> None:
+    from distr.core.agent.services.llm.kv_prompt_compiler import compile_anthropic_turn_for_kv_cache
+    from distr.core.agent.services.llm.voice_turn_policy import voice_prosody_instruction
+
+    hint = voice_prosody_instruction()
+    cached_system, compiled_msgs, _, static_prefix = compile_anthropic_turn_for_kv_cache(
+        {"role": "system", "static_prefix": "Base prompt.", "dynamic_suffix": ""},
+        [{"role": "user", "content": "Hey there"}],
+        None,
+        brevity_instruction=hint,
+        cache_control={"type": "ephemeral"},
+        inject_turn_context=True,
+    )
+    assert static_prefix == "Base prompt."
+    assert "Voice delivery:" not in str(cached_system)
+    assert "Voice delivery:" in str(compiled_msgs[-1]["content"])

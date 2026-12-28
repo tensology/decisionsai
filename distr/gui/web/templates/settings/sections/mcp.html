@@ -1,55 +1,54 @@
 <!-- MCP servers tab (R7) -->
 <div class="mb-4">
-    <div class="mb-3 text-sm text-white">What would you like to do?</div>
-    <div class="mb-4 inline-flex rounded-md border border-[#565869] overflow-hidden">
-        <button type="button" id="mcp-mode-command" class="px-3 py-2 text-sm bg-[#f97316] text-white">
+    <div class="mb-3 inline-flex rounded-md border border-white/15 overflow-hidden">
+        <button type="button" id="mcp-mode-command" class="px-3 py-1.5 text-xs font-medium bg-[#f97316] text-white">
             Enter a command
         </button>
-        <button type="button" id="mcp-mode-json" class="px-3 py-2 text-sm bg-[#111827] text-[#d1d5db] border-l border-[#565869] hover:bg-[#1f2937]">
+        <button type="button" id="mcp-mode-json" class="px-3 py-1.5 text-xs font-medium bg-[#10162f] text-[#d1d5db] border-l border-white/15 hover:bg-[#152054]">
             Paste MCP JSON
         </button>
     </div>
 
-    <div id="mcp-form-command" class="rounded-lg border border-[#565869] bg-[#111827]/70 p-4">
-        <label for="mcp-manual-command" class="block text-sm font-medium text-white mb-2">Enter Command</label>
-        <textarea id="mcp-manual-command" rows="6"
-                  class="w-full resize-y bg-[#0d1117] border border-[#565869] rounded-md px-3 py-2 text-sm text-white font-mono"
+    <div id="mcp-form-command" class="rounded-md border border-white/10 bg-[#10162f] p-3">
+        <label for="mcp-manual-command" class="block text-xs font-medium text-[#d1d5db] mb-1.5">Command</label>
+        <textarea id="mcp-manual-command" rows="4"
+                  class="w-full resize-y bg-[#0d142c] border border-white/15 rounded-md px-3 py-2 text-sm text-white font-mono focus:border-[#f97316] focus:outline-none"
                   placeholder="npx -y @upstash/context7-mcp@latest"></textarea>
-        <div class="mt-3 flex justify-end">
+        <div class="mt-2.5 flex justify-end">
             <button type="button" id="mcp-add-command"
-                    class="px-4 py-2 rounded-md text-sm font-medium bg-[#565869] text-[#ececf1] hover:bg-[#7a7c8c] transition-colors">
+                    class="px-4 py-1.5 rounded-md text-xs font-semibold bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
                 Add command
             </button>
         </div>
     </div>
 
-    <div id="mcp-form-json" class="rounded-lg border border-[#565869] bg-[#111827]/70 p-4 hidden">
-        <label for="mcp-import-json" class="block text-sm font-medium text-white mb-2">Paste MCP JSON</label>
-        <textarea id="mcp-import-json" rows="6"
-                  class="w-full resize-y bg-[#0d1117] border border-[#565869] rounded-md px-3 py-2 text-sm text-white font-mono"
+    <div id="mcp-form-json" class="rounded-md border border-white/10 bg-[#10162f] p-3 hidden">
+        <label for="mcp-import-json" class="block text-xs font-medium text-[#d1d5db] mb-1.5">MCP JSON</label>
+        <textarea id="mcp-import-json" rows="4"
+                  class="w-full resize-y bg-[#0d142c] border border-white/15 rounded-md px-3 py-2 text-sm text-white font-mono focus:border-[#f97316] focus:outline-none"
                   placeholder='{"mcpServers":{"context7":{"command":"npx","args":["-y","@upstash/context7-mcp@latest"]}}}'></textarea>
-        <div class="mt-3 flex justify-end">
+        <div class="mt-2.5 flex justify-end">
             <button type="button" id="mcp-import-json-btn"
-                    class="px-4 py-2 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
+                    class="px-4 py-1.5 rounded-md text-xs font-semibold bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
                 Import JSON
             </button>
         </div>
     </div>
 </div>
 
-<div class="space-y-4 mb-6">
+<div class="space-y-3 mb-4">
     <div class="flex items-center justify-between gap-3 flex-wrap">
         <p id="mcp-import-status" class="text-xs text-[#fcd9bd]"></p>
         <div class="flex items-center gap-2 flex-wrap">
             <button type="button" id="mcp-open-server-mode"
-                    class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
+                    class="shrink-0 px-3 py-1.5 rounded-md text-xs font-medium bg-[#152054] border border-white/15 text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
                 Decisions MCP server
             </button>
             <button type="button" id="mcp-view-local-commands"
-                    class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
+                    class="shrink-0 px-3 py-1.5 rounded-md text-xs font-medium bg-[#152054] border border-white/15 text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
                 View local commands
             </button>
         </div>
     </div>
-    <div id="mcp-servers-mount" class="space-y-4"></div>
+    <div id="mcp-servers-mount" class="space-y-3"></div>
 </div>

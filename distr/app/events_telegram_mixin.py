@@ -99,6 +99,22 @@ class EventsTelegramMixin:
                             return
                     except Exception:
                         logger.exception("[Telegram] Voice workflow interaction routing failed")
+                    try:
+                        from distr.core.integrations.telegram.telegram_reflex import try_handle_reflex
+
+                        reflex = try_handle_reflex(str(transcript))
+                        if reflex.handled:
+                            self.telegram_manager._stop_typing_loop()
+                            self.telegram_manager.send_to_telegram(
+                                text=reflex.text,
+                                audio_file_path=reflex.audio_file_path,
+                                screenshot_path=reflex.screenshot_path,
+                                document_path=reflex.document_path,
+                                reply_markup=reflex.reply_markup,
+                            )
+                            return
+                    except Exception:
+                        logger.debug("[Telegram] Voice reflex fast-path skipped", exc_info=True)
                 # Route through the batch buffer so input_type="voice" is
                 # propagated to _flush_telegram_batch → _current_input_type,
                 # which downstream consumers read to decide text vs voice response.

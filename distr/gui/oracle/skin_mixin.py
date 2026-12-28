@@ -631,25 +631,65 @@ class OracleSkinMixin:
         if os.path.exists(icon_path) and hasattr(self, 'tray_icon') and self.tray_icon:
             self.tray_icon.setIcon(QtGui.QIcon(icon_path))
 
-    def enable_tray(self):
-        """Enable listening and update tray icon (respects recording state)"""
-        self.is_listening = True
-        self.listen_action.setChecked(True)
-        self.listen_action.setText("Listening")
-        signal_manager.voice_set_is_listening.emit(True)
-        self._update_tray_icon()
-        self.save_listening_state()
+    def _sync_listening_menu_state(self):
+        """Keep the Listening menu item and dependent Hands-Free state in sync."""
+        enabled = bool(getattr(self, "is_listening", True))
+        listen_action = getattr(self, "listen_action", None)
+        if listen_action is not None:
+            listen_action.blockSignals(True)
+            listen_action.setChecked(enabled)
+            listen_action.setText("Listening" if enabled else "Not Listening")
+            listen_action.blockSignals(False)
+        hands_free_action = getattr(self, "hands_free_action", None)
+        if hands_free_action is not None:
+            eula_accepted = bool((getattr(self, "settings", None) or {}).get("accepted_eula", True))
+            hands_free_action.setEnabled(eula_accepted and enabled)
 
-    def disable_tray(self):
-        """Disable listening and update tray icon (respects recording state)"""
-        self.is_listening = False
-        self.listen_action.setChecked(False)
-        self.listen_action.setText("Not Listening")
-        signal_manager.voice_set_is_listening.emit(False)
-        # Fire idle hook to reset visuals via skin system
-        self._event_dispatcher.fire_hook("idle", trigger="oracle:disable_tray")
+    def enable_tray(self, *, persist: bool = True, notify_agent: bool = True):
+        """Enable listening and update tray icon (respects recording state)."""
+        self.is_listening = True
+        self._voice_capture_blocked_not_listening = False
+        self._sync_listening_menu_state()
+        if notify_agent:
+            signal_manager.voice_set_is_listening.emit(True)
+        if getattr(self, "is_hands_free", False):
+            dispatcher = getattr(self, "_event_dispatcher", None)
+            if dispatcher is not None:
+                dispatcher.fire_hook("hands_free_listening", trigger="oracle:enable_tray")
+            ambient = getattr(self, "_apply_ambient_hands_free_glow", None)
+            if callable(ambient):
+                ambient()
         self._update_tray_icon()
-        self.save_listening_state()
+        if persist:
+            self.save_listening_state()
+
+    def disable_tray(self, *, persist: bool = True, notify_agent: bool = True):
+        """Disable listening, cancel any active capture state, and update tray icon."""
+        self.is_listening = False
+        self._voice_capture_blocked_not_listening = False
+        ptt_timer = getattr(self, "ptt_delay_timer", None)
+        if ptt_timer is not None and hasattr(ptt_timer, "isActive") and ptt_timer.isActive():
+            ptt_timer.stop()
+        self.ptt_requested = False
+        self._dictation_hotkey_active = False
+        if getattr(self, "is_dictating", False):
+            self.is_dictating = False
+            updater = getattr(self, "_update_dictation_menu_state", None)
+            if callable(updater):
+                updater()
+        self._sync_listening_menu_state()
+        if notify_agent:
+            signal_manager.voice_set_is_listening.emit(False)
+        # Fire idle hook to reset visuals via skin system
+        dispatcher = getattr(self, "_event_dispatcher", None)
+        if dispatcher is not None:
+            dispatcher.fire_hook("idle", trigger="oracle:disable_tray")
+        clear_ambient = getattr(self, "_clear_ambient_hands_free_glow", None)
+        if callable(clear_ambient):
+            clear_ambient()
+        self._update_tray_icon()
+        if persist:
+            self.save_listening_state()
 
     def save_listening_state(self):
         """Save the current listening state to settings"""

@@ -1562,7 +1562,7 @@ def build_plan(
 # The sitemap never reads React routes or JS page modules.
 # ---------------------------------------------------------------------------
 
-_SITEMAP_VERSION = 5   # 5: default junk-page skip rules (cached v4 maps rebuild)
+_SITEMAP_VERSION = 6   # 6: strict endpoint filtering, auth_zone, reality, source_file/line, orphans
 _SITEMAP_EDGE_KINDS = ("parent", "navigation", "journey", "auth", "redirect", "success", "failure")
 _SITEMAP_STATUSES = ("verified", "inferred", "incomplete", "missing")
 _MAX_SITEMAP_SOURCES = 2800
@@ -1591,27 +1591,89 @@ _URL_TAG = re.compile(r"""\{%\s*url\s+['\"]([^'\"]+)['\"]""")
 _ANCHOR = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.IGNORECASE | re.DOTALL)
 _HREF = re.compile(r"""href\s*=\s*['\"]([^'\"#]+)['\"]""", re.IGNORECASE)
 _AUTH_DECORATOR = re.compile(
-    r"@(?:[\w\.]+\.)?(?:login_required|permission_required|user_passes_test|staff_member_required)\b"
+    r"@(?:[\w\.]+\.)?(?:login_required|permission_required|user_passes_test|staff_member_required|superuser_required)\b"
 )
-_AUTH_MIXIN = re.compile(r"\b(?:LoginRequiredMixin|PermissionRequiredMixin|UserPassesTestMixin)\b")
+_ADMIN_AUTH_HINT = re.compile(
+    r"\b(?:staff_member_required|superuser_required|StaffRequiredMixin|SuperuserRequiredMixin|is_staff|is_superuser)\b"
+)
+_AUTH_MIXIN = re.compile(r"\b(?:LoginRequiredMixin|PermissionRequiredMixin|UserPassesTestMixin|StaffRequiredMixin|SuperuserRequiredMixin)\b")
+_POST_ONLY_DECORATOR = re.compile(
+    r"""@(?:[\w\.]+\.)?(?:require_POST|require_http_methods\(\s*\[\s*['"](?:POST|PUT|PATCH|DELETE)['"]\s*\]\s*\))"""
+)
+_HTMX_ACTION_HINT = re.compile(
+    r"\b(?:HX-Trigger|HX-Redirect|HX-Refresh|HttpResponseNoContent)\b|HttpResponse\(\s*status\s*=\s*204\b"
+)
 _SCAFFOLD_NAME = re.compile(
     r"(?:^|/)(?:base|layout|skeleton|header|footer|nav|navbar|sidebar)(?:[._-][^/]+)?\.html$",
     re.IGNORECASE,
 )
 _ENDPOINT_VIEWS = re.compile(
-    r"(?:^|\.)(?:RedirectView|redirect|robots_txt|serve_nocache_media)$",
+    r"(?:^|\.)(?:RedirectView|redirect|robots_txt|serve_nocache_media)$"
+    r"|(?:Reverse|Action|API|Webhook|Callback|Export|Download|Parse|Confirm|Extend|Clearance|Toggle|Ajax)View$"
+    r"|ViewSet$",
     re.IGNORECASE,
 )
 _ENDPOINT_ROUTES = re.compile(
-    r"(?:/robots\.txt|/sitemap\.xml|/media/|/static/|/favicon\.ico)(?:/|$)",
+    r"(?:/robots\.txt|/sitemap\.xml|/media/|/static/|/favicon\.ico|/api/|/ajax/|/webhook/)(?:/|$)"
+    r"|/(?:parse|confirm|extend|clearance|reverse|toggle|archive|unarchive|approve|reject|cancel|webhook|callback|export|download)/?$",
+    re.IGNORECASE,
+)
+_SHARE_ROUTE = re.compile(
+    r"^/(?:share|preview|public-link|invite|guest|client-portal|client-share)(?:/|$)"
+    r"|/(?:share|preview|brochure|itinerary|proposal)/:(?:token|share_token|uuid)\b"
+    r"|:(?:share_token|preview_token)\b",
+    re.IGNORECASE,
+)
+_ADMIN_ROUTE = re.compile(
+    r"^/(?:admin|staff|ops|superuser|manage|backoffice)(?:/|$)",
+    re.IGNORECASE,
+)
+_WORKSPACE_ROUTE = re.compile(
+    r"^/(?:dashboard|workspace|account|profile|settings|billing|orders|charters|trips|clients|invoices|quotes|holds|passports|projects|boards|portal|app|members|messages|notifications|my-[^/]*)(?:/|$)",
     re.IGNORECASE,
 )
 
 
-def _looks_like_endpoint(view_name: str, route: str) -> bool:
+def _looks_like_endpoint(
+    view_name: str,
+    route: str,
+    *,
+    methods: Iterable[str] | None = None,
+    view_meta: dict[str, Any] | None = None,
+) -> bool:
+    if view_meta and (view_meta.get("endpoint") or view_meta.get("post_only") or view_meta.get("htmx_action")):
+        return True
     if _ENDPOINT_VIEWS.search(str(view_name or "")):
         return True
-    return bool(_ENDPOINT_ROUTES.search(str(route or "")))
+    if _ENDPOINT_ROUTES.search(str(route or "")):
+        return True
+    if methods:
+        normalized = {str(m).upper() for m in methods if str(m or "").strip()}
+        if normalized and not (normalized & {"GET", "HEAD"}):
+            return True
+    return False
+
+
+def classify_auth_zone(
+    route: str,
+    *,
+    view_meta: dict[str, Any] | None = None,
+    template: str = "",
+    url_name: str = "",
+    auth: bool = False,
+) -> str:
+    """Classify a page into public | workspace | share | admin."""
+    norm = _normalize_route(route) if route else ""
+    tmpl = str(template or "").lstrip("/").lower()
+    name = str(url_name or "").lower()
+    meta = view_meta if isinstance(view_meta, dict) else {}
+    if _ADMIN_ROUTE.search(norm) or tmpl.startswith("admin/") or meta.get("admin_auth"):
+        return "admin"
+    if _SHARE_ROUTE.search(norm) or any(tok in name for tok in ("public_share", "share_link", "client_preview", "preview_token")):
+        return "share"
+    if auth or meta.get("auth") or _WORKSPACE_ROUTE.search(norm):
+        return "workspace"
+    return "public"
 
 
 def _limitation_affects_pages(row: dict[str, Any] | str) -> bool:
@@ -1770,7 +1832,7 @@ def _parse_url_maps(files: list[Path], root: Path) -> list[dict[str, str]]:
             if not view or view in {"redirect", "serve"}:
                 continue
             name = next((_ast_string(item.value) for item in call.keywords if item.arg == "name"), None)
-            declarations[path].append((route, name or view, view))
+            declarations[path].append((route, name or view, view, getattr(call, "lineno", None)))
 
     children = {}
     mounted = set()
@@ -1789,12 +1851,13 @@ def _parse_url_maps(files: list[Path], root: Path) -> list[dict[str, str]]:
     def visit(path, prefix, ancestors):
         if path in ancestors or len(rows) >= _MAX_SITEMAP_NODES:
             return
-        for route, name, view in declarations[path]:
+        for route, name, view, lineno in declarations[path]:
             full_route = _normalize_route(prefix.rstrip("/") + route)
             if full_route.startswith(("/api", "/static")) or "/admin" in full_route:
                 continue
             rows.setdefault((full_route, name), {"route": full_route, "url_name": name, "view": view,
-                                                 "source": path.relative_to(root).as_posix()})
+                                                 "source": path.relative_to(root).as_posix(),
+                                                 "line": lineno})
             if len(rows) >= _MAX_SITEMAP_NODES:
                 return
         for mount, child in children[path]:
@@ -1826,7 +1889,8 @@ def _parse_views(files: list[Path], root: Path) -> dict[str, dict[str, Any]]:
             header = text[max(0, start - 400):start]
             body = text[start:stop]
             decorators = _decorators(header)
-            auth = any(_AUTH_DECORATOR.search(item) for item in decorators) or bool(_AUTH_MIXIN.search(body if kind == "class" else header))
+            auth = any(_AUTH_DECORATOR.search(item) for item in decorators) or bool(kind == "class" and _AUTH_MIXIN.search(body))
+            admin_auth = any(_ADMIN_AUTH_HINT.search(item) for item in decorators) or bool(kind == "class" and _ADMIN_AUTH_HINT.search(body))
             template = ""
             render_match = _RENDER_TEMPLATE.search(body)
             attr_match = _TEMPLATE_ATTR.search(body)
@@ -1835,6 +1899,17 @@ def _parse_views(files: list[Path], root: Path) -> dict[str, dict[str, Any]]:
             elif attr_match:
                 template = attr_match.group(1).strip()
             explicit = bool(template)
+            post_only = bool(
+                any(_POST_ONLY_DECORATOR.search(item) for item in decorators)
+                or (
+                    kind == "class"
+                    and not template
+                    and re.search(r"(?m)^\s+def\s+(?:post|put|patch|delete)\s*\(", body)
+                    and not re.search(r"(?m)^\s+def\s+get\s*\(", body)
+                )
+            )
+            htmx_action = bool(not template and _HTMX_ACTION_HINT.search(body))
+            lineno = text[:start].count("\n") + 1
             success, failure, other = _split_outcome_regions(body)
             entry = views.get(name)
             if entry and entry.get("template"):
@@ -1844,12 +1919,20 @@ def _parse_views(files: list[Path], root: Path) -> dict[str, dict[str, Any]]:
                 "kind": kind,
                 "template": template,
                 "explicit_template": explicit,
+                "post_only": post_only,
+                "htmx_action": htmx_action,
+                "admin_auth": admin_auth,
+                "line": lineno,
                 # A page view names a template. A view that does not, and that
                 # renders no markup, is an endpoint - whether it uses
                 # JsonResponse or a project-local api_response() helper.
                 "endpoint": bool(
-                    not template
-                    and (_JSON_RESPONSE.search(body) or not _MARKUP_HINT.search(body))
+                    post_only
+                    or htmx_action
+                    or (
+                        not template
+                        and (_JSON_RESPONSE.search(body) or not _MARKUP_HINT.search(body))
+                    )
                 ),
                 "auth": auth,
                 "success": _REDIRECT_TARGET.findall(success),
@@ -2423,3 +2506,8 @@ def _compose_template_cue(key: str, templates: dict[str, dict[str, str]]) -> dic
         else:
             _merge_cues(composed, cue)
     return composed
+
+def scan_inventory_sources(project_root: Path) -> dict:
+    """Opt-in, lossless route evidence. Never warm or replace the canvas cache."""
+    from .inventory_sources import discover
+    return discover(project_root.resolve())

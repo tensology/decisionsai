@@ -129,3 +129,96 @@ def record_turn_trust_receipt(
         )
     except Exception:
         logger.debug("Turn trust receipt failed for chat %s", chat_id, exc_info=True)
+
+
+def evaluate_turn_blind_trust(
+    *,
+    original_request: str,
+    project_name: str,
+    project_folder: str,
+    task_class: str = "general",
+    trust_contract: dict[str, Any] | None = None,
+    test_passed: bool = True,
+    audit_only: bool = False,
+    rolled_back: bool = False,
+    git_diff: str | None = None,
+    trust_mode: str | None = None,
+    autonomy_db_path: str | None = None,
+) -> dict[str, Any]:
+    """Run Blind Adversarial Verification and update EarnedAutonomyStore for a completed turn.
+
+    In ``enforce`` mode, a ``broken`` blind verdict marks ``blocked=True`` so callers
+    can hold QA promotion or escalate. In ``shadow`` / ``off`` mode, findings are
+    recorded for observability and trust scoring without blocking completion.
+    """
+    import subprocess
+    from distr.core.trust.blind_verifier import verify_patch_blindly
+    from distr.core.trust.earned_autonomy import EarnedAutonomyStore
+    from distr.core.trust.gate import trust_kernel_mode
+    from distr.core.work_intake.acceptance_compiler import AcceptanceContract
+
+    mode = str(trust_mode if trust_mode is not None else trust_kernel_mode() or "off").strip().lower()
+    diff_text = git_diff
+    if diff_text is None and project_folder:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(project_folder), "diff", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            diff_text = proc.stdout if proc.returncode == 0 else ""
+        except Exception:
+            diff_text = ""
+    diff_text = str(diff_text or "")
+
+    forbidden = tuple(
+        str(p).strip()
+        for p in ((trust_contract or {}).get("forbidden_paths") or (".env", ".git/", "~/.ssh"))
+        if str(p).strip()
+    )
+    import hashlib
+    req_summary = str(original_request or "")[:240]
+    contract = AcceptanceContract(
+        work_item_id=str((trust_contract or {}).get("work_item_id") or project_name or "dev-turn"),
+        source_channel="development",
+        assertions=(req_summary,) if req_summary else (),
+        forbidden_paths=forbidden,
+        needs_clarification=False,
+        contract_hash=hashlib.sha256(req_summary.encode("utf-8")).hexdigest()[:16],
+    )
+    verdict_info = verify_patch_blindly(
+        original_request=str(original_request or ""),
+        contract=contract,
+        git_diff=diff_text,
+        test_passed=bool(test_passed),
+        audit_only=bool(audit_only),
+    )
+    blind_caught = verdict_info["verdict"] == "broken"
+
+    profile: dict[str, Any] = {}
+    project_key = str(project_name or project_folder or "default").strip()
+    try:
+        with EarnedAutonomyStore(db_path=autonomy_db_path) as store:
+            store.record_outcome(
+                project_key,
+                str(task_class or "general"),
+                passed=bool(test_passed and not blind_caught and not rolled_back),
+                rolled_back=bool(rolled_back),
+                blind_caught=blind_caught,
+            )
+            profile = store.trust_profile(project_key, str(task_class or "general"))
+    except Exception:
+        logger.debug("EarnedAutonomyStore update failed for %s", project_key, exc_info=True)
+
+    return {
+        "mode": mode,
+        "verdict": verdict_info["verdict"],
+        "approved_for_qa": verdict_info["approved_for_qa"],
+        "findings": list(verdict_info["findings"]),
+        "evidence_hash": verdict_info["evidence_hash"],
+        "blind_caught": blind_caught,
+        "blocked": bool(mode == "enforce" and blind_caught),
+        "trust_profile": profile,
+    }

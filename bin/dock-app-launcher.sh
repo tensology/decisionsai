@@ -1,5 +1,5 @@
 #!/bin/bash
-# DecisionsAI.app — CFBundleExecutable template (copied into decisions.app/Contents/MacOS/decisions).
+# Dock entry point, invoked from bin/ by the native stub or from a legacy bundle.
 
 set -u
 
@@ -18,8 +18,14 @@ if [ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null)" = "1" ]; then
     exec /usr/bin/arch -arm64 /bin/bash "$0" "$@"
 fi
 
-APP_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PROJECT_ROOT="$(cd "$APP_ROOT/.." && pwd)"
+LAUNCHER_DIR="$(cd "$(dirname "$0")" && pwd -P)" || exit 1
+if [[ "$LAUNCHER_DIR" == */Contents/MacOS ]]; then
+    APP_ROOT="$(cd "$LAUNCHER_DIR/../.." && pwd -P)" || exit 1
+    PROJECT_ROOT="$(cd "$APP_ROOT/.." && pwd -P)" || exit 1
+else
+    PROJECT_ROOT="$(cd "$LAUNCHER_DIR/.." && pwd -P)" || exit 1
+    APP_ROOT="$PROJECT_ROOT/decisions.app"
+fi
 LOG_DIR="$HOME/.decisions/logs"
 LOG_FILE="$LOG_DIR/launcher.log"
 RUN_DIR="$HOME/.decisions/run"

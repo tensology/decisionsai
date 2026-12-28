@@ -235,7 +235,7 @@
   "lip_sync": {
     "enabled": true,
     "anchor_x": 0.502,
-    "anchor_y": 0.354,
+    "anchor_y": 0.352,
     "width": 0.14,
     "height": 0.098,
     "base_animation": "idle.webm",

@@ -752,8 +752,8 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                         continue
 
                     # Clean text to remove markdown formatting (**, *, _, `, etc.) before TTS
-                    # This prevents the TTS from saying "asterisk asterisk" when it sees **bold**
-                    cleaned_sentence = clean_text_for_tts(sentence)
+                    # while preserving allowlisted prosody tags for render_for_kokoro().
+                    cleaned_sentence = clean_text_for_tts(sentence, preserve_prosody_tags=True)
 
                     logger.debug(f"TTS: Queueing sentence: '{cleaned_sentence[:50]}...'")
                     self._route_telegram_flags()

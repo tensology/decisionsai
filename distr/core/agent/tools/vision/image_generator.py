@@ -56,9 +56,83 @@ def get_dropped_images() -> List[str]:
         return []
 
 
-def image_to_base64(image_path: str) -> Optional[str]:
-    """Convert an image file to base64 string."""
+_IMAGE_CONTEXT_FILE = Path.home() / ".decisions" / "cache" / "last_image_context.json"
+
+
+def remember_image_context(
+    *,
+    uploaded_path: Optional[str] = None,
+    generated_path: Optional[str] = None,
+) -> None:
+    """Persist the latest uploaded and generated image paths so follow-up re-renders survive turns and restarts."""
     try:
+        state = load_image_context()
+        changed = False
+        if uploaded_path and os.path.exists(uploaded_path) and is_image_file(uploaded_path):
+            state["last_uploaded_image"] = str(uploaded_path)
+            changed = True
+        if generated_path and os.path.exists(generated_path) and is_image_file(generated_path):
+            state["last_generated_image"] = str(generated_path)
+            changed = True
+        if changed:
+            import time as _time
+            state["updated_at"] = _time.time()
+        _IMAGE_CONTEXT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _IMAGE_CONTEXT_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except Exception as e:
+        logger.debug("Could not persist image context: %s", e)
+
+
+def load_image_context() -> dict:
+    """Load persisted last uploaded / generated image paths (only existing image files)."""
+    try:
+        if not _IMAGE_CONTEXT_FILE.exists():
+            return {}
+        raw = json.loads(_IMAGE_CONTEXT_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for key in ("last_uploaded_image", "last_generated_image"):
+            val = raw.get(key)
+            if isinstance(val, str) and val and os.path.exists(val) and is_image_file(val):
+                out[key] = val
+        if isinstance(raw.get("updated_at"), (int, float)):
+            out["updated_at"] = float(raw["updated_at"])
+        return out
+    except Exception:
+        return {}
+
+
+def has_recent_image_context(max_age_seconds: float = 86400.0) -> bool:
+    """Return True if an uploaded or generated image was recorded recently (default 24h)."""
+    import time as _time
+
+    ctx = load_image_context()
+    if not (ctx.get("last_uploaded_image") or ctx.get("last_generated_image")):
+        return False
+    updated_at = ctx.get("updated_at")
+    if isinstance(updated_at, (int, float)):
+        return (_time.time() - float(updated_at)) <= max_age_seconds
+    return True
+
+
+def image_to_base64(image_path: str, max_side: int = 1280) -> Optional[str]:
+    """Convert an image file to base64 string, downscaling oversized images to avoid API token limits."""
+    try:
+        try:
+            from PIL import Image
+            import io
+
+            with Image.open(image_path) as im:
+                w, h = im.size
+                if max(w, h) > max_side or os.path.getsize(image_path) > 1_500_000:
+                    im = im.convert("RGB")
+                    im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    im.save(buf, format="JPEG", quality=88)
+                    return base64.b64encode(buf.getvalue()).decode("utf-8")
+        except Exception:
+            pass
         with open(image_path, 'rb') as image_file:
             image_data = image_file.read()
             base64_data = base64.b64encode(image_data).decode('utf-8')
@@ -167,23 +241,64 @@ class ImageGeneratorTool(BaseTool):
         self._llm_service = llm_service
         self._last_error = None  # Store last error message for user-friendly reporting
     
-    def _get_image_llm_config(self) -> tuple[Optional[str], Optional[str]]:
-        """Get Image LLM provider and model from settings."""
+    def _resolve_image_provider_candidates(self) -> list[tuple[str, str]]:
+        """Return prioritized (provider, model) candidates from configured settings.
+
+        Always puts the user's explicit Image LLM setting first, then appends
+        configured fallback providers (OpenRouter, Kie.ai, Pixazo, OpenAI) so
+        image generation still works even if the image slot is unset or a
+        provider returns an error.
+        """
+        candidates: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def _add(provider: str, model: str) -> None:
+            p = (provider or "").strip()
+            m = (model or "").strip()
+            if not p or not m:
+                return
+            key = (p.lower(), m.lower())
+            if key not in seen:
+                seen.add(key)
+                candidates.append((p, m))
+
         try:
             from distr.core.settings import load_settings_from_db
-            settings = load_settings_from_db()
-            image_provider = settings.get('image_llm_provider', 'Ollama')
-            image_model = settings.get('image_llm_model', '').strip()
-            
-            if image_model:
-                logger.info(f"ImageGeneratorTool: Found Image LLM - Provider: {image_provider}, Model: {image_model}")
-                return (image_provider, image_model)
-            else:
-                logger.warning(f"ImageGeneratorTool: Image LLM model not configured")
-                return (None, None)
+            from distr.core.third_party_keys import kie_api_key, pixazo_api_key
+
+            settings = load_settings_from_db() or {}
+            explicit_provider = (settings.get("image_llm_provider") or "").strip()
+            explicit_model = (settings.get("image_llm_model") or "").strip()
+            if explicit_provider and explicit_model:
+                _add(explicit_provider, explicit_model)
+
+            if (settings.get("openrouter_key") or "").strip():
+                _add("openrouter", "google/gemini-nano-banana-3")
+                _add("openrouter", "google/gemini-3.1-flash-image")
+            if bool(settings.get("kie_enabled", True)) and kie_api_key():
+                _add("kie", "flux-2/pro-text-to-image")
+            if bool(settings.get("pixazo_enabled", True)) and pixazo_api_key():
+                _add("pixazo", "flux-schnell")
+            if bool(settings.get("openai_enabled", False)) and (settings.get("openai_key") or "").strip():
+                _add("openai", "gpt-image-1")
         except Exception as e:
-            logger.warning(f"ImageGeneratorTool: Error loading image LLM settings: {e}")
-            return (None, None)
+            logger.warning("ImageGeneratorTool: Error resolving image LLM candidates: %s", e)
+
+        return candidates
+
+    def _get_image_llm_config(self) -> tuple[Optional[str], Optional[str]]:
+        """Get Image LLM provider and model from settings (with configured fallback)."""
+        candidates = self._resolve_image_provider_candidates()
+        if candidates:
+            provider, model = candidates[0]
+            logger.info(
+                "ImageGeneratorTool: Resolved Image LLM - Provider: %s, Model: %s",
+                provider,
+                model,
+            )
+            return (provider, model)
+        logger.warning("ImageGeneratorTool: No image generation provider/model configured")
+        return (None, None)
     
     def _generate_with_openai(
         self,
@@ -604,32 +719,81 @@ class ImageGeneratorTool(BaseTool):
         if not prompt:
             return "Error: No prompt provided. Please describe what image you want to generate."
         
-        # Get Image LLM configuration
-        image_provider, image_model = self._get_image_llm_config()
-        
-        if not image_provider or not image_model:
-            return "Error: Image LLM not configured. Please set the Image LLM provider and model in settings."
+        # Get Image LLM configuration (primary + configured fallbacks)
+        candidates = self._resolve_image_provider_candidates()
+        if not candidates:
+            return "Error: Image LLM not configured. Please set an Image LLM provider/model or add an OpenRouter, Kie.ai, or Pixazo API key in Settings."
+        image_provider, image_model = candidates[0]
         
         logger.info(f"ImageGenerator: Using Image LLM - Provider: {image_provider}, Model: {image_model}")
         
-        # Get reference images - ONLY if explicitly provided or user asks to use reference
-        # Do NOT auto-include images - they might be for vision/analysis, not generation reference
+        # Get reference images - ONLY if explicitly provided or user asks to use/edit/regenerate reference
         ref_images = []
         prompt_lower = prompt.lower()
-        wants_reference = any(word in prompt_lower for word in ['reference', 'based on', 'like this', 'similar to', 'use the image', 'use this image', 'using the image'])
+        wants_reference = any(
+            word in prompt_lower
+            for word in (
+                'reference',
+                'based on',
+                'like this',
+                'similar to',
+                'use the image',
+                'use this image',
+                'using the image',
+                'regenerate',
+                're-generate',
+                'rerender',
+                're-render',
+                'redesign',
+                're-design',
+                'reimagine',
+                'edit this',
+                'modify this',
+                'transform this',
+                'keep everything',
+                'just make those',
+                'make those mod',
+                'above here',
+                'previous',
+                'original',
+            )
+        )
         
         if reference_images:
             # Parse comma-separated list - explicitly provided
             ref_images = [img.strip() for img in reference_images.split(',') if img.strip()]
             logger.info(f"Using {len(ref_images)} explicitly provided reference image(s)")
-        elif wants_reference:
-            # Only check for dropped images if user asks for reference
-            dropped_images = get_dropped_images()
-            if dropped_images:
-                ref_images = dropped_images
-                logger.info(f"Using {len(ref_images)} dropped image(s) as reference (user requested)")
+        elif wants_reference or (has_recent_image_context() and "from scratch" not in prompt_lower):
+            # Check active uploaded/Telegram image, last generated image, and persisted image context (cap to 2)
+            persisted = load_image_context()
+            ordered_candidates = []
+            for attr in ("_current_uploaded_image_path", "_last_uploaded_image_path"):
+                candidate_path = getattr(self._llm_service, attr, None) if self._llm_service else None
+                if candidate_path:
+                    ordered_candidates.append(candidate_path)
+            if ImageGeneratorTool._last_generated_image:
+                ordered_candidates.append(ImageGeneratorTool._last_generated_image)
+            if persisted.get("last_generated_image"):
+                ordered_candidates.append(persisted["last_generated_image"])
+            if persisted.get("last_uploaded_image"):
+                ordered_candidates.append(persisted["last_uploaded_image"])
+
+            seen_refs = set()
+            for candidate_path in ordered_candidates:
+                if candidate_path and candidate_path not in seen_refs and os.path.exists(candidate_path) and is_image_file(candidate_path):
+                    seen_refs.add(candidate_path)
+                    ref_images.append(candidate_path)
+                    if len(ref_images) >= 2:
+                        break
+            if ref_images:
+                logger.info("Using %d active/persisted reference image(s): %s", len(ref_images), ref_images)
             else:
-                logger.info("User requested reference but no dropped images found")
+                dropped_images = get_dropped_images()
+                if dropped_images:
+                    ref_images = dropped_images[-2:]
+                    logger.info(f"Using {len(ref_images)} dropped image(s) as reference (user requested)")
+                else:
+                    logger.info("User requested reference but no uploaded, generated, or dropped images found")
         
         # Validate reference images exist
         valid_ref_images = []
@@ -649,25 +813,33 @@ class ImageGeneratorTool(BaseTool):
         # when used with modalities: ["image", "text"] - don't confuse with vision/analysis models
         from distr.core.chat import provider_slug
 
-        provider_key = provider_slug(image_provider)
         image_b64 = None
-
-        if provider_key == "openai":
-            image_b64 = self._generate_with_openai(prompt, image_model, valid_ref_images, style)
-        elif provider_key == "ollama":
-            image_b64 = self._generate_with_ollama(prompt, image_model, valid_ref_images, style)
-        elif provider_key == "openrouter":
-            image_b64 = self._generate_with_openrouter(prompt, image_model, valid_ref_images, style)
-        elif provider_key == "pixazo":
-            if valid_ref_images:
-                return "Error: Pixazo image-to-image is not wired in image_generator yet. Use MCP pixazo-media or a text-only prompt."
-            image_b64 = self._generate_with_pixazo(prompt, image_model, style)
-        elif provider_key == "kie":
-            image_b64 = self._generate_with_kie(prompt, image_model, style)
-        elif provider_key == "anthropic":
-            return "Error: Anthropic doesn't support image generation. Anthropic only supports vision (image analysis), not image creation. Please use OpenAI, Ollama, OpenRouter, Pixazo, or Kie.ai for image generation."
-        else:
-            return f"Error: Unsupported image generation provider: {image_provider}. Supported providers: OpenAI, Ollama, OpenRouter, Pixazo, Kie.ai."
+        provider_key = provider_slug(image_provider)
+        for cand_provider, cand_model in candidates:
+            cand_key = provider_slug(cand_provider)
+            if cand_key == "pixazo" and valid_ref_images:
+                # Pixazo text-to-image does not support reference images; try other candidates first
+                continue
+            image_provider, image_model, provider_key = cand_provider, cand_model, cand_key
+            if cand_key == "openai":
+                image_b64 = self._generate_with_openai(prompt, cand_model, valid_ref_images, style)
+            elif cand_key == "ollama":
+                image_b64 = self._generate_with_ollama(prompt, cand_model, valid_ref_images, style)
+            elif cand_key == "openrouter":
+                image_b64 = self._generate_with_openrouter(prompt, cand_model, valid_ref_images, style)
+            elif cand_key == "pixazo":
+                image_b64 = self._generate_with_pixazo(prompt, cand_model, style)
+            elif cand_key == "kie":
+                image_b64 = self._generate_with_kie(prompt, cand_model, style)
+            elif cand_key == "anthropic":
+                continue
+            if image_b64:
+                break
+            logger.warning(
+                "ImageGenerator: Candidate %s/%s failed; trying next configured provider if available",
+                cand_provider,
+                cand_model,
+            )
         
         if not image_b64:
             # Log detailed error for debugging
@@ -729,6 +901,7 @@ class ImageGeneratorTool(BaseTool):
                 # Also store in a global location for cross-thread access
                 # This is used by the Telegram response handler
                 ImageGeneratorTool._last_generated_image = str(temp_copy)
+                remember_image_context(generated_path=str(temp_copy))
                 
                 logger.info(f"📸 Generated image stored for sending: {temp_copy}")
             except Exception as e:

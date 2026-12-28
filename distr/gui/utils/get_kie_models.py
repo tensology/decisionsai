@@ -126,7 +126,10 @@ def kie_generate_media_url(
         model_id = model_id[4:]
 
     input_payload: dict[str, Any] = {"prompt": prompt.strip()}
-    if kind == "video" and duration_sec:
+    if kind == "image":
+        input_payload.setdefault("aspect_ratio", "1:1")
+        input_payload.setdefault("resolution", "1K")
+    elif kind == "video" and duration_sec:
         input_payload["duration"] = str(int(duration_sec))
 
     create_resp = requests.post(

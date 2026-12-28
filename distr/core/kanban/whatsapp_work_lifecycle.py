@@ -800,6 +800,22 @@ def begin_post_completion_gates(
     }
 
 
+def _sanitize_telegram_prompt(text: str, *, max_line_chars: int = 600) -> str:
+    """Sanitize a multi-line Telegram owner prompt while keeping paragraph breaks."""
+    from distr.core.comms import sanitize_owner_text
+
+    paragraphs: list[str] = []
+    for block in str(text or "").split("\n\n"):
+        lines: list[str] = []
+        for raw_line in block.splitlines():
+            clean_line = sanitize_owner_text(raw_line, max_chars=max_line_chars)
+            if clean_line:
+                lines.append(clean_line)
+        if lines:
+            paragraphs.append("\n".join(lines))
+    return "\n\n".join(paragraphs)
+
+
 def notify_telegram_verification(gate: dict[str, Any]) -> bool:
     try:
         from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
@@ -807,8 +823,11 @@ def notify_telegram_verification(gate: dict[str, Any]) -> bool:
         manager = _telegram_manager_from_app()
         if not manager:
             return False
+        text_body = _sanitize_telegram_prompt(
+            str(gate.get("text") or "Verification check ready.")
+        ) or "Verification check ready."
         return bool(manager.send_to_telegram(
-            gate.get("text") or "Verification check ready.",
+            text_body,
             reply_markup=gate.get("reply_markup") or verification_markup(str(gate["token"])),
         ))
     except Exception:
@@ -838,7 +857,7 @@ def _start_deploy_gate(*, lifecycle_id: int, ticket_id: int, run_id: int | None)
     suggest_label = "production" if suggestion == "production" else "development"
     other = "development" if suggestion == "production" else "production"
     prompt = (
-        f"Deploy assist for **{title}** (local decision only — nothing will be deployed).\n\n"
+        f"Deploy assist for **{title}** (local decision only - nothing will be deployed).\n\n"
         f"Based on context I suggest **{suggest_label}**"
         f" (you can still choose {other}).\n\n"
         "Confirm **Production** or **Development**. "
@@ -871,8 +890,11 @@ def notify_telegram_deploy(gate: dict[str, Any]) -> bool:
         if not manager:
             return False
         suggestion = str(gate.get("suggestion") or "development")
+        text_body = _sanitize_telegram_prompt(
+            str(gate.get("text") or "Deploy assist ready.")
+        ) or "Deploy assist ready."
         return bool(manager.send_to_telegram(
-            gate.get("text") or "Deploy assist ready.",
+            text_body,
             reply_markup=gate.get("reply_markup") or deploy_markup(
                 str(gate["token"]), suggestion=suggestion,
             ),
@@ -968,6 +990,7 @@ def prepare_completed_reply(
 
 def notify_telegram_review(review: dict[str, Any]) -> bool:
     try:
+        from distr.core.comms import format_client_message
         from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
         manager = _telegram_manager_from_app()
         if not manager:
@@ -975,9 +998,19 @@ def notify_telegram_review(review: dict[str, Any]) -> bool:
         deploy_bit = ""
         if review.get("deploy_target"):
             deploy_bit = f" (deploy assist: {review['deploy_target']})"
+        contact = str(review.get("contact") or "the client")
+        clean_draft = format_client_message(
+            str(review.get("draft") or ""),
+            contact=contact,
+            channel="whatsapp",
+        ) or str(review.get("draft") or "")
+        raw_body = (
+            f"The work is in QA{deploy_bit}. I prepared this WhatsApp reply for {contact}:\n\n"
+            f"{clean_draft}\n\n{reply_card_instructions()}"
+        )
+        text_body = _sanitize_telegram_prompt(raw_body)
         return bool(manager.send_to_telegram(
-            f"The work is in QA{deploy_bit}. I prepared this WhatsApp reply for {review['contact']}:\n\n"
-            f"{review['draft']}\n\n{reply_card_instructions()}",
+            text_body,
             reply_markup=review_markup(review["token"]),
         ))
     except Exception:
@@ -1149,7 +1182,7 @@ def _reject_verification(
     return {
         "handled": True,
         "text": (
-            "Got it — I will not treat that as verified. "
+            "Got it - I will not treat that as verified. "
             f"Recorded lesson for similar future work:\n{lesson.get('lesson')}\n\n"
             "No client draft will be offered until verification and deploy assist both pass."
         ),
@@ -1206,7 +1239,7 @@ def _settle_deploy(token: str, *, target: str, chat_id: int | str | None) -> dic
             "handled": True,
             "text": (
                 f"Recorded deploy assist as **{normalized}** (nothing was deployed). "
-                "I could not prepare the WhatsApp draft yet — check the source contact/phone."
+                "I could not prepare the WhatsApp draft yet - check the source contact/phone."
             ),
             "action": "deploy_settled",
             "deploy_target": normalized,

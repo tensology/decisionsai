@@ -33,7 +33,17 @@ import uuid
 from PIL import Image
 
 from distr.core.agent.services.live.background_input import MacBackgroundInput
-from distr.core.agent.services.live.basejump_reflex import RefusedTurnTracker
+from distr.core.agent.services.live.basejump_reflex import RefusedTurnTracker, RepeatActionGuard
+from distr.core.agent.services.live.flight_template_recorder import (
+    ShadowTemplateObserver,
+    save_template_json,
+)
+from distr.core.agent.services.live.zoom_grounder import (
+    ZoomBudgetTracker,
+    ZoomRegion,
+    crop_for_zoom,
+    verify_zoom_patch_unchanged,
+)
 from distr.core.agent.services.live.scene_graph import (
     ActionRewindStack,
     AXObserverInvalidator,
@@ -182,6 +192,9 @@ class _ActuatorRunContext:
     scene_revision: int = 0
     last_post_sha256: str = ""
     refused_tracker: RefusedTurnTracker = field(default_factory=lambda: RefusedTurnTracker(max_consecutive_refused=3))
+    repeat_guard: RepeatActionGuard = field(default_factory=RepeatActionGuard)
+    zoom_budget: ZoomBudgetTracker = field(default_factory=ZoomBudgetTracker)
+    shadow_observer: ShadowTemplateObserver = field(default_factory=lambda: ShadowTemplateObserver(min_mutating_steps=2))
     rewind_stack: ActionRewindStack = field(default_factory=ActionRewindStack)
 
 
@@ -689,11 +702,29 @@ class BaseJumpActuator:
             ctx = self._runs.get(run_id)
             return ctx.recorder if ctx is not None else None
 
-    def finish_run(self, run_id: str, reason: str = "completed") -> Optional[Path]:
+    def finish_run(
+        self,
+        run_id: str,
+        reason: str = "completed",
+        *,
+        template_store_dir: Optional[Path] = None,
+    ) -> Optional[Path]:
         with self._lock:
             ctx = self._runs.get(run_id)
         if ctx is None:
             return None
+        try:
+            candidate = ctx.shadow_observer.finalize_candidate()
+            if candidate is not None:
+                from distr.core.agent.services.live.flight_plan import flight_plan_manager
+
+                flight_plan_manager.save_template(candidate)
+                out_dir = template_store_dir or (
+                    Path.home() / ".decisions" / "workspaces" / "projects" / "9" / "flight_templates"
+                )
+                save_template_json(candidate, out_dir)
+        except Exception as exc:
+            logger.debug("ShadowTemplateObserver auto-save skipped: %s", exc)
         return ctx.recorder.finish_run(reason=reason)
 
     def export_run(
@@ -991,6 +1022,15 @@ class BaseJumpActuator:
 
         if raw_verb == "wait":
             return "wait", {"ms": int(step.get("ms") or step.get("duration_ms") or 250)}, ""
+
+        if raw_verb == "zoom":
+            z_args: dict[str, Any] = {}
+            for k in ("x", "y", "w", "h"):
+                if step.get(k) is not None:
+                    z_args[k] = int(step[k])
+            if step.get("quality") is not None:
+                z_args["quality"] = int(step["quality"])
+            return "zoom", z_args, eff_query
 
         return raw_verb, {"target": eff_query}, eff_query
 
@@ -2060,6 +2100,26 @@ class BaseJumpActuator:
                 refused_count=1 if is_refused_step else 0,
             )
 
+            repeat_verdict = None
+            if eff_acted and tool_name not in ("check", "find", "zoom", "wait"):
+                _action_sig = f"{tool_name}:{eff_query or tool_args.get('keys') or tool_args.get('direction') or ''}".strip()
+                _is_stepper = bool(
+                    tool_name in ("scroll", "press_keys")
+                    or (tool_name == "click" and bool(step.get("is_stepper")))
+                    or (tool_name == "fill" and str(tool_args.get("keys") or "").strip().lower() in ("tab", "down", "right", "enter"))
+                )
+                repeat_verdict = ctx.repeat_guard.record(
+                    _action_sig,
+                    is_stepper=_is_stepper,
+                    scene_changed=not frame_reused,
+                )
+                if ok and goal_verified == "yes":
+                    if ctx.shadow_observer._lesson is None:
+                        ctx.shadow_observer.begin_run(ctx.run_id)
+                    ctx.shadow_observer.observe_verified_step(
+                        {"verb": tool_name, "target": eff_query, **tool_args}
+                    )
+
             post_state_dict: dict[str, Any] = {
                 "window_owner": str(post_fg.get("frontmost_owner") or ""),
                 "window_title": str(post_fg.get("window_title") or ""),
@@ -2097,7 +2157,7 @@ class BaseJumpActuator:
                     eff_res_reason = f"direct_{tool_name}_without_element_lookup"
             att_info["resolution_reason"] = eff_res_reason
 
-            is_readonly_obs = tool_name in ("check", "find")
+            is_readonly_obs = tool_name in ("check", "find", "zoom")
             is_pass = bool(ok and (goal_verified == "yes" or (is_readonly_obs and goal_verified in ("yes", "no"))))
 
             payload: dict[str, Any] = {
@@ -2129,6 +2189,13 @@ class BaseJumpActuator:
                     "stopped": True,
                     "consecutive_refused_turns": ctx.refused_tracker.consecutive_refused_turns,
                     "reason": refused_stop_reason,
+                }
+            if repeat_verdict is not None and repeat_verdict.stopped:
+                payload["repeat_action_limit"] = {
+                    "stopped": True,
+                    "repeat_count": repeat_verdict.repeat_count,
+                    "limit": repeat_verdict.limit,
+                    "reason": repeat_verdict.reason,
                 }
             if observation is not None:
                 payload["observation"] = dict(observation)
@@ -3519,6 +3586,85 @@ class BaseJumpActuator:
                 wait_ms = max(10, int(tool_args.get("ms") or 200))
                 await _abortable_sleep(float(wait_ms) / 1000.0, phase="executing_wait", total_ms=wait_ms)
                 action_ok = True
+            elif tool_name == "zoom":
+                def _zoom_resp(
+                    *,
+                    z_ok: bool,
+                    z_status: str,
+                    z_detail: str,
+                    z_obs: Optional[dict[str, Any]] = None,
+                    z_post_pil: Optional[Image.Image] = None,
+                ) -> dict[str, Any]:
+                    return _finalize_response(
+                        ok=z_ok,
+                        status=z_status,
+                        targeting_source="vision",
+                        match_status="unique" if z_ok else "missing",
+                        located_target=None,
+                        candidates=[],
+                        near_misses=[],
+                        scroll_state=None,
+                        contradicted_goal=None,
+                        disagreement=None,
+                        post_fg=pre_fg,
+                        visual_changed=False,
+                        goal_verified="yes" if z_ok else "no",
+                        detail=z_detail,
+                        post_raw_frame=pre_raw,
+                        post_pil=z_post_pil or pre_img,
+                        post_rects=pre_secure_rects,
+                        agent_behavior="acted" if z_ok else "stopped",
+                        goal_gate_record=gate_pre,
+                        acted=False,
+                        observation=z_obs,
+                    )
+
+                ok_budget, budget_reason = ctx.zoom_budget.consume()
+                if not ok_budget:
+                    return _zoom_resp(z_ok=False, z_status="refused_zoom_limit", z_detail=budget_reason)
+                try:
+                    z_region = ZoomRegion.from_mapping(tool_args)
+                except ValueError as exc:
+                    return _zoom_resp(z_ok=False, z_status="refused_invalid_zoom_region", z_detail=str(exc))
+                if pre_img is None:
+                    return _zoom_resp(
+                        z_ok=False,
+                        z_status="refused_no_frame",
+                        z_detail="Cannot zoom: no screen frame available.",
+                    )
+                # Fresh capture to verify patch did not mutate between overview and close-up
+                fresh_raw = cap_fn() if callable(cap_fn) else None
+                fresh_img, _ = self._decode_pil(fresh_raw) if fresh_raw is not None else (pre_img, [])
+                if fresh_img is not None:
+                    unchanged, mean_diff = verify_zoom_patch_unchanged(pre_img, fresh_img, z_region)
+                    if not unchanged:
+                        return _zoom_resp(
+                            z_ok=False,
+                            z_status="refused_zoom_outdated",
+                            z_detail=f"Target region changed during zoom (mean_diff={mean_diff}); re-decide from full screen.",
+                            z_obs={"outdated": True, "mean_diff": mean_diff, "region": z_region.to_dict()},
+                            z_post_pil=fresh_img,
+                        )
+                crop_res = crop_for_zoom(
+                    fresh_img or pre_img,
+                    z_region,
+                    quality=int(tool_args.get("quality") or 92),
+                )
+                return _zoom_resp(
+                    z_ok=True,
+                    z_status="acted_verified",
+                    z_detail=f"Captured close-up crop {z_region.to_dict()} ({crop_res.crop_width}x{crop_res.crop_height}).",
+                    z_obs={
+                        "zoom_region": z_region.to_dict(),
+                        "pixel_rect": list(crop_res.pixel_rect),
+                        "crop_width": crop_res.crop_width,
+                        "crop_height": crop_res.crop_height,
+                        "crop_jpeg_b64": crop_res.crop_jpeg_b64,
+                        "zooms_used": ctx.zoom_budget.used,
+                        "zooms_max": ctx.zoom_budget.max_zooms,
+                    },
+                    z_post_pil=fresh_img or pre_img,
+                )
             else:
                 # Pointer / keyboard / drag / navigate / tab / window mutation
                 bg = self._get_background_input()

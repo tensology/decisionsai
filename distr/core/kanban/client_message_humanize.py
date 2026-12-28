@@ -141,12 +141,18 @@ def _skill_rules() -> tuple[tuple[re.Pattern[str], ...], tuple[tuple[re.Pattern[
     return phrase_res, filler_res
 
 
-def humanize_client_message(text: str) -> str:
+def humanize_client_message(
+    text: str,
+    *,
+    contact: str = "",
+    channel: str = "whatsapp",
+) -> str:
     """Make a client update sound human using the humanizer skill's hard rules."""
     out = str(text or "").strip()
     if not out:
         return ""
     from distr.core.client_voice import apply_client_voice
+    from distr.core.comms import format_client_message
 
     # the owner's voice: one developer ("I"), no lecture on the client's own setup.
     out = apply_client_voice(out)
@@ -174,7 +180,8 @@ def humanize_client_message(text: str) -> str:
     lines = [ln.strip(" ,") for ln in out.splitlines()]
     lines = [ln for ln in lines if ln]
     out = "\n".join(lines).strip(" ,")
-    if len(out) > 480:
+    out = format_client_message(out, contact=contact, channel=channel)
+    if len(out) > 480 and str(channel or "").strip().lower() == "whatsapp":
         out = out[:477].rstrip(" ,.;:") + "..."
     return out
 
@@ -185,8 +192,11 @@ def build_client_work_update(
     work_title: str,
     result_summary: str,
     time_spent: str = "",
+    channel: str = "whatsapp",
 ) -> str:
     """Draft a client-facing update, then run it through the humanizer skill rules."""
+    from distr.core.comms import format_client_message
+
     name = re.sub(r"\s+", " ", (contact or "").strip())
     title = re.sub(r"\s+", " ", (work_title or "the work").strip())
     title = re.sub(r"^[A-Z][A-Z0-9]+-\d+:\s*", "", title).strip() or "the work"
@@ -195,8 +205,9 @@ def build_client_work_update(
     summary = re.sub(r"(?i)\b(?:run|ticket|step)\s*#?\d+\b", "", summary)
     summary = re.sub(r"\s+", " ", summary).strip(" .")
     if not summary or summary.startswith(("{", "[")) or len(summary) > 280:
-        summary = "That work is done and checked on our side"
+        summary = "That work is done and checked on my side"
     greeting = f"Hi {name}," if name and not name.isdigit() else "Hi,"
-    time_bit = f" We spent about {time_spent} on it." if time_spent else ""
+    time_bit = f" I spent about {time_spent} on it." if time_spent else ""
     raw = f"{greeting} {title} is done. {summary}.{time_bit} Have a look when you have a minute."
-    return humanize_client_message(raw)
+    humanized = humanize_client_message(raw, contact=name, channel=channel)
+    return format_client_message(humanized, contact=name, channel=channel)

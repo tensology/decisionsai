@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .relay_learning import LearningLedger
+
 
 def default_trust_db() -> Path:
     override = (os.environ.get("DECISIONS_TRUST_SCORE_DB") or "").strip()
@@ -22,7 +24,7 @@ def default_trust_db() -> Path:
     return Path.home() / ".decisions" / "earned_autonomy.db"
 
 
-class EarnedAutonomyStore:
+class EarnedAutonomyStore(LearningLedger):
     """Rolling per-(project, task_class) trust ledger."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
@@ -46,6 +48,7 @@ class EarnedAutonomyStore:
             """
         )
         self.conn.commit()
+        self.init_learning()
 
     def close(self) -> None:
         self.conn.close()

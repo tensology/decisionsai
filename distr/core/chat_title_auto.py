@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime
@@ -18,6 +19,44 @@ logger = logging.getLogger(__name__)
 
 TITLE_REFRESH_MESSAGE_INTERVAL = 2
 TITLE_CONTEXT_MESSAGE_COUNT = 5
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_TRIVIAL_ACKS = {
+    "ok",
+    "okay",
+    "yes",
+    "yep",
+    "yeah",
+    "no",
+    "nope",
+    "sure",
+    "thanks",
+    "thank you",
+    "continue",
+    "go",
+    "go ahead",
+    "done",
+    "hi",
+    "hello",
+    "hey",
+}
+_LEADING_FILLER_RE = re.compile(
+    r"^(?:[-•*]+\s*)?(?:(?:yeah|yep|well|so|um|uh|hey|hi|okay|ok|i mean|like)\b[\s,.:;-]*)+",
+    re.IGNORECASE,
+)
+_PREFERRED_OLLAMA_TITLE_MODELS = (
+    "llama3.2",
+    "llama3.2:latest",
+    "qwen3:0.6b",
+    "qwen2.5:0.5b",
+    "qwen4",
+    "gemma4",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-flash",
+    "glm-5.3-flash",
+    "minimax-m3.1-flash",
+)
+_EMBED_MODEL_TOKENS = ("embed", "bge-", "e5-", "rerank")
 
 _ollama_tags_cache: Tuple[float, Optional[set[str]]] = (0.0, None)
 _OLLAMA_TAGS_TTL_SECONDS = 60.0
@@ -87,17 +126,30 @@ def _load_chat_messages(session, chat_id: int) -> List[Dict[str, Any]]:
 
 
 def _fallback_chat_title(messages: List[Dict[str, Any]]) -> str:
-    for msg in reversed(_conversation_messages(messages)):
-        if msg.get("role") != "user":
-            continue
-        text_value = str(msg.get("content") or "").strip()
-        if not text_value:
-            continue
-        first_line = text_value.split("\n", 1)[0].strip()
-        if len(first_line) > 60:
-            return first_line[:57].rstrip() + "..."
-        return first_line
-    return "New conversation"
+    user_messages = [
+        str(msg.get("content") or "").strip()
+        for msg in _conversation_messages(messages)
+        if msg.get("role") == "user" and str(msg.get("content") or "").strip()
+    ]
+    if not user_messages:
+        return "New conversation"
+
+    chosen = ""
+    for candidate in reversed(user_messages):
+        first_line = candidate.split("\n", 1)[0].strip()
+        normalized = re.sub(r"[^a-z0-9\s]", "", first_line.lower()).strip()
+        if normalized and normalized not in _TRIVIAL_ACKS:
+            chosen = first_line
+            break
+    if not chosen:
+        chosen = user_messages[-1].split("\n", 1)[0].strip()
+
+    cleaned = _LEADING_FILLER_RE.sub("", chosen).strip()
+    if len(cleaned) >= 6:
+        chosen = cleaned
+    if len(chosen) > 60:
+        return chosen[:57].rstrip() + "..."
+    return chosen or "New conversation"
 
 
 def _ollama_installed_models(settings: dict) -> set[str]:
@@ -132,76 +184,145 @@ def _ollama_installed_models(settings: dict) -> set[str]:
 
 
 def _lightweight_title_models(settings: dict) -> List[tuple[str, str]]:
-    """Prefer configured cloud mini models; only use Ollama when models exist locally."""
+    """Prefer fast configured cloud models across all providers, then installed Ollama."""
+    from distr.core.agent.constants import DEFAULT_MODELS
+
     models: List[tuple[str, str]] = []
 
     if settings.get("openai_enabled") and (settings.get("openai_key") or "").strip():
         models.append(("openai", "gpt-4o-mini"))
     if settings.get("groq_enabled") and (settings.get("groq_key") or "").strip():
         models.append(("groq", "llama-3.1-8b-instant"))
+    if settings.get("gemini_enabled") and (settings.get("gemini_key") or "").strip():
+        gem_model = (settings.get("gemini_model") or "").strip() or DEFAULT_MODELS.get("gemini", "gemini-3.8-flash")
+        models.append(("gemini", gem_model))
+    if settings.get("openrouter_enabled") and (settings.get("openrouter_key") or "").strip():
+        or_model = (settings.get("openrouter_model") or "").strip() or DEFAULT_MODELS.get(
+            "openrouter", "deepseek/deepseek-v4.1-flash-1214"
+        )
+        models.append(("openrouter", or_model))
+    if settings.get("anthropic_enabled") and (settings.get("anthropic_key") or "").strip():
+        ant_model = (settings.get("anthropic_model") or "").strip() or DEFAULT_MODELS.get(
+            "anthropic", "claude-sonnet-5-5"
+        )
+        models.append(("anthropic", ant_model))
 
     ollama_url = (settings.get("ollama_url") or "http://localhost:11434/").strip()
     if ollama_url:
         installed = _ollama_installed_models(settings)
-        for candidate in ("llama3.2", "llama3.2:latest", "qwen3:0.6b"):
-            if candidate in installed or candidate.split(":", 1)[0] in installed:
-                models.append(("ollama", candidate.split(":", 1)[0]))
+        picked_ollama = None
+        for candidate in _PREFERRED_OLLAMA_TITLE_MODELS:
+            base_name = candidate.split(":", 1)[0]
+            if candidate in installed or base_name in installed:
+                picked_ollama = base_name
                 break
+        if picked_ollama is None and installed:
+            for candidate in sorted(installed):
+                lower = candidate.lower()
+                if ":" in candidate or any(tok in lower for tok in _EMBED_MODEL_TOKENS):
+                    continue
+                picked_ollama = candidate
+                break
+        if picked_ollama:
+            models.append(("ollama", picked_ollama))
 
     return models
 
 
 def _clean_title(raw: str) -> str:
-    title = (raw or "").strip().strip("\"'")
-    for prefix in ("Title:", "title:", "Chat title:", "Short title:"):
+    text_value = _THINK_BLOCK_RE.sub("", raw or "")
+    title = text_value.strip().split("\n", 1)[0].strip()
+    title = re.sub(r"^[-•*]+\s*", "", title).strip().strip("\"'`*")
+    for prefix in ("Title:", "title:", "Chat title:", "Short title:", "Topic:", "Subject:"):
         if title.lower().startswith(prefix.lower()):
             title = title[len(prefix) :].strip()
+            break
+    title = re.sub(r"^[-•*]+\s*", "", title).strip().strip("\"'`*")
     title = " ".join(title.split())
-    title = title.split("\n", 1)[0].strip()
     if title.endswith("."):
         title = title[:-1].strip()
     return title[:80]
 
 
-def suggest_chat_title(messages: List[Dict[str, Any]], *, settings: dict) -> str:
-    """Suggest a short sentiment/topic title from the last few turns."""
+def _title_model_request_kwargs(provider: str, model_name: str, settings: dict) -> dict[str, Any]:
+    """Build exact litellm model string + auth/base kwargs for each provider."""
+    from distr.core.workflow.planning import _litellm_model
+
+    key_map = {
+        "openai": "openai_key",
+        "groq": "groq_key",
+        "gemini": "gemini_key",
+        "openrouter": "openrouter_key",
+        "anthropic": "anthropic_key",
+    }
+    if provider == "gemini":
+        litellm_model = model_name if model_name.startswith("gemini/") else f"gemini/{model_name}"
+    elif provider == "openrouter":
+        litellm_model = model_name if model_name.startswith("openrouter/") else f"openrouter/{model_name}"
+    elif provider == "groq":
+        litellm_model = model_name if model_name.startswith("groq/") else f"groq/{model_name}"
+    else:
+        litellm_model = _litellm_model(provider, model_name, settings)
+
+    kwargs: dict[str, Any] = {"model": litellm_model}
+    key_field = key_map.get(provider)
+    if key_field:
+        api_key = (settings.get(key_field) or "").strip()
+        if api_key:
+            kwargs["api_key"] = api_key
+    elif provider == "ollama":
+        ollama_url = (settings.get("ollama_url") or "http://localhost:11434").strip().rstrip("/")
+        if ollama_url:
+            kwargs["api_base"] = ollama_url
+    return kwargs
+
+
+def suggest_chat_title(
+    messages: List[Dict[str, Any]],
+    *,
+    settings: dict,
+    return_source: bool = False,
+):
+    """Suggest a concise, topic-accurate title from the latest turns."""
     recent = _conversation_messages(messages)[-TITLE_CONTEXT_MESSAGE_COUNT:]
     transcript = []
     for msg in recent:
         role = msg.get("role") or "message"
         content = str(msg.get("content") or "").strip()
         if content:
-            transcript.append(f"{role.upper()}: {content[:400]}")
+            transcript.append(f"{role.upper()}: {content[:500]}")
     transcript_text = "\n".join(transcript)
     if not transcript_text:
-        return "New conversation"
+        return ("New conversation", "fallback") if return_source else "New conversation"
 
     try:
         from distr.core.litellm_utils import litellm_completion
-        from distr.core.workflow.planning import _litellm_model
 
         for provider, model_name in _lightweight_title_models(settings):
             try:
+                call_kwargs = _title_model_request_kwargs(provider, model_name, settings)
                 response = litellm_completion(
-                    model=_litellm_model(provider, model_name, settings),
                     messages=[
                         {
                             "role": "system",
                             "content": (
-                                "Write a very short chat title (3-6 words) that captures the mood "
-                                "and latest user intent of this exchange. Focus on the current request rather than earlier topics. "
-                                "No quotes, no trailing punctuation, no filler."
+                                "Write a concise, natural topic title (3 to 5 words maximum) summarizing what this "
+                                "conversation is currently about. Always reflect the latest active topic if "
+                                "the subject has shifted from earlier messages. Never exceed 5 words, and never "
+                                "copy raw conversational filler, profanity, or truncated sentences verbatim. "
+                                "Output ONLY the title: no quotes, no leading bullets or hyphens, no trailing punctuation."
                             ),
                         },
                         {"role": "user", "content": transcript_text},
                     ],
-                    max_tokens=24,
+                    max_tokens=512,
                     temperature=0.2,
-                    timeout=8,
+                    timeout=12,
+                    **call_kwargs,
                 )
                 title = _clean_title((response.choices[0].message.content or "").strip())
                 if title:
-                    return title
+                    return (title, "llm") if return_source else title
             except Exception:
                 logger.debug(
                     "Lightweight title model failed (%s/%s)",
@@ -212,7 +333,8 @@ def suggest_chat_title(messages: List[Dict[str, Any]], *, settings: dict) -> str
                 continue
     except Exception:
         logger.warning("Chat title suggestion failed; using fallback", exc_info=True)
-    return _fallback_chat_title(messages)
+    fallback = _fallback_chat_title(messages)
+    return (fallback, "fallback") if return_source else fallback
 
 
 def maybe_refresh_chat_title(
@@ -249,7 +371,9 @@ def maybe_refresh_chat_title(
     conversation = _conversation_messages(messages)
     message_count = len(conversation)
     last_refresh = int(title_auto.get("last_refresh_message_count") or 0)
-    if not force and message_count - last_refresh < TITLE_REFRESH_MESSAGE_INTERVAL:
+    last_source = str(title_auto.get("source") or "")
+    retry_fallback = last_source == "fallback" and message_count > last_refresh
+    if not force and not retry_fallback and message_count - last_refresh < TITLE_REFRESH_MESSAGE_INTERVAL:
         return None
     if (message_count < 2 or conversation[-1].get("role") != "assistant") and not force:
         return None
@@ -257,6 +381,7 @@ def maybe_refresh_chat_title(
     new_title = suggest_chat_title(messages, settings=settings)
     if not new_title:
         return None
+    used_source = "llm" if _lightweight_title_models(settings) else "fallback"
 
     session.flush()
     session.refresh(root_chat, attribute_names=["additional_context"])
@@ -268,6 +393,7 @@ def maybe_refresh_chat_title(
     title_auto = {
         "manual": False,
         "last_refresh_message_count": message_count,
+        "source": used_source,
         "updated_at": datetime.utcnow().isoformat(),
     }
     additional_context["title_auto"] = title_auto
@@ -278,13 +404,21 @@ def maybe_refresh_chat_title(
 
 
 def maybe_refresh_chat_title_for_chat_id(chat_id: int, *, force: bool = False) -> Optional[str]:
-    """Load a chat and refresh its title if due."""
+    """Load a chat (walking to its root if a child ID was passed) and refresh its title if due."""
     settings = load_settings_from_db()
     with get_session() as session:
-        root_chat = session.query(Chat).filter(Chat.id == chat_id).first()
-        if not root_chat:
+        chat = session.query(Chat).filter(Chat.id == chat_id).first()
+        if not chat:
             return None
-        messages = _load_chat_messages(session, chat_id)
+        root_chat = chat
+        visited: set[int] = {int(root_chat.id)}
+        while root_chat.parent_id is not None and int(root_chat.parent_id) not in visited:
+            parent = session.query(Chat).filter(Chat.id == root_chat.parent_id).first()
+            if not parent:
+                break
+            root_chat = parent
+            visited.add(int(root_chat.id))
+        messages = _load_chat_messages(session, int(root_chat.id))
         return maybe_refresh_chat_title(
             session,
             root_chat,

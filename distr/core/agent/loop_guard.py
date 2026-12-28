@@ -31,9 +31,30 @@ _READ_PREFIXES = ("read", "get", "list", "find", "search", "grep", "show", "insp
 _READ_ACTIONS = ("get", "list", "read", "search", "find", "show", "status", "overview", "check", "inspect", "preview")
 
 
+_EXECUTE_CODE_WRITE_RE = __import__("re").compile(
+    r"(?:\bopen\s*\([^)]*,\s*['\"][wax+]|write_text\b|write_bytes\b|\.unlink\s*\(|"
+    r"rmtree\b|\bmkdir\b|\bmakedirs\b|\bos\.remove\b|\bos\.rename\b|\bos\.replace\b|"
+    r"\bshutil\.(?:move|copy|copy2|copytree)\b|\bpbcopy\b|\bgit\s+(?:commit|push|checkout|reset|add)\b|"
+    r"\b(?:rm|mv|cp|touch|chmod|chown)\b)"
+)
+_EXECUTE_CODE_READ_DESC_RE = __import__("re").compile(
+    r"\b(?:search|find|grep|inspect|list|look\s+for|check|read|spotlight|locate|scan|count|check|dump|show)\b",
+    __import__("re").IGNORECASE,
+)
+_EXECUTE_CODE_READ_CODE_RE = __import__("re").compile(
+    r"\b(?:grep|rg|mdfind|find|os\.walk|glob\.glob|rglob|pathlib|listdir|scandir)\b"
+)
+
+
 def is_read_call(tool_name: str, arguments: dict[str, Any] | None = None) -> bool:
     name = str(tool_name or "").strip().lower()
     args = arguments if isinstance(arguments, dict) else {}
+    if name == "execute_code":
+        code = str(args.get("code") or "")
+        desc = str(args.get("description") or "")
+        if _EXECUTE_CODE_WRITE_RE.search(code):
+            return False
+        return bool(_EXECUTE_CODE_READ_DESC_RE.search(desc) or _EXECUTE_CODE_READ_CODE_RE.search(code))
     action = str(args.get("action") or "").strip().lower()
     if action:
         return action.startswith(_READ_ACTIONS) or action.endswith("overview")
@@ -55,25 +76,63 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return max(1.0, float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+_NOVELTY_TOKEN_RE = __import__("re").compile(r"[a-z0-9_./-]{3,}")
+_EMPTY_RESULT_RE = __import__("re").compile(
+    r"^\s*(?:\[\s*\]|\{\s*\}|none|null|no\s+(?:results?|matches?|files?|memories|entries|data)\b|"
+    r"error:|traceback\s+\(most\s+recent\s+call\s+last\)|failed\b|timed?\s*out\b)",
+    __import__("re").IGNORECASE,
+)
+
+
+def _extract_result_tokens(text: str) -> set[str]:
+    return set(_NOVELTY_TOKEN_RE.findall((text or "").lower()[:2000]))
+
+
 @dataclass
 class ReadLoopGuard:
     nudge_at: int
     stop_at: int
     repeat_stop_at: int = 4
+    no_gain_stop_at: int = 2
+    min_novelty_ratio: float = 0.12
+    silent_budget_sec: float | None = None
     consecutive_reads: int = 0
     total_reads: int = 0
+    consecutive_no_gain: int = 0
     nudged: bool = False
     tripped: bool = False
+    silent_budget_tripped: bool = False
     repeats: dict[str, int] = field(default_factory=dict)
+    seen_result_tokens: set[str] = field(default_factory=set)
+    started_monotonic: float = field(default_factory=time.monotonic)
     reason: str = ""
 
     @classmethod
     def for_chat(cls) -> "ReadLoopGuard":
-        return cls(nudge_at=_env_int("DECISIONS_CHAT_READ_NUDGE", 8), stop_at=_env_int("DECISIONS_CHAT_READ_STOP", 12), repeat_stop_at=3)
+        return cls(
+            nudge_at=_env_int("DECISIONS_CHAT_READ_NUDGE", 8),
+            stop_at=_env_int("DECISIONS_CHAT_READ_STOP", 12),
+            repeat_stop_at=3,
+            no_gain_stop_at=_env_int("DECISIONS_CHAT_NO_GAIN_STOP", 2),
+            silent_budget_sec=_env_float("DECISIONS_CHAT_SILENT_BUDGET_SEC", 10.0),
+        )
 
     @classmethod
     def for_development(cls) -> "ReadLoopGuard":
-        return cls(nudge_at=_env_int("DECISIONS_DEV_READ_NUDGE", 30), stop_at=_env_int("DECISIONS_DEV_READ_STOP", 60), repeat_stop_at=4)
+        return cls(
+            nudge_at=_env_int("DECISIONS_DEV_READ_NUDGE", 30),
+            stop_at=_env_int("DECISIONS_DEV_READ_STOP", 60),
+            repeat_stop_at=4,
+            no_gain_stop_at=_env_int("DECISIONS_DEV_NO_GAIN_STOP", 5),
+            silent_budget_sec=None,
+        )
 
     def observe(self, tool_name: str, arguments: dict[str, Any] | None = None, *, read: bool | None = None) -> str:
         """Record one call. Returns "", "nudge" or "stop"."""
@@ -81,6 +140,7 @@ class ReadLoopGuard:
             read = is_read_call(tool_name, arguments)
         if not read:
             self.consecutive_reads = 0
+            self.consecutive_no_gain = 0
             self.repeats.clear()
             self.nudged = False
             return ""
@@ -99,6 +159,51 @@ class ReadLoopGuard:
         if self.consecutive_reads >= self.nudge_at and not self.nudged:
             self.nudged = True
             return "nudge"
+        return ""
+
+    def observe_result(self, tool_name: str, result_text: str, *, is_error: bool = False) -> str:
+        """Information-Gain Entropy Guard: trip when consecutive tool outputs add no new facts."""
+        text = str(result_text or "").strip()
+        is_empty_or_err = bool(is_error or not text or _EMPTY_RESULT_RE.search(text))
+        tokens = _extract_result_tokens(text)
+        if is_empty_or_err or not tokens:
+            novelty = 0.0
+        elif not self.seen_result_tokens:
+            novelty = 1.0
+        else:
+            new_tokens = tokens - self.seen_result_tokens
+            novelty = len(new_tokens) / max(1, len(tokens))
+
+        if tokens and not is_empty_or_err:
+            self.seen_result_tokens.update(tokens)
+
+        if novelty < self.min_novelty_ratio:
+            self.consecutive_no_gain += 1
+            if self.consecutive_no_gain >= self.no_gain_stop_at:
+                self.tripped = True
+                self.reason = (
+                    f"{self.consecutive_no_gain} tool calls in a row ({tool_name}) returned "
+                    "errors, empty output, or no new information"
+                )
+                return "stop"
+        else:
+            self.consecutive_no_gain = 0
+        return ""
+
+    def check_silent_budget(self, *, now_monotonic: float | None = None) -> str:
+        """Return 'silent_budget' when silent tool work exceeds the voice latency budget."""
+        if self.silent_budget_sec is None or self.total_reads < 1 or self.silent_budget_tripped:
+            return ""
+        now = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        elapsed = now - self.started_monotonic
+        if elapsed >= self.silent_budget_sec:
+            self.silent_budget_tripped = True
+            self.tripped = True
+            self.reason = (
+                f"silent tool work reached {elapsed:.1f}s (budget {self.silent_budget_sec:.0f}s) "
+                "without an answer"
+            )
+            return "silent_budget"
         return ""
 
     def nudge_message(self) -> str:
@@ -219,6 +324,41 @@ def stop_instruction(guard: ReadLoopGuard) -> str:
         "Answer the user now with what you found, say plainly that you stopped looking "
         "because you were going in circles, and ask what to focus on."
     )
+
+
+def silent_budget_instruction(guard: ReadLoopGuard) -> str:
+    return (
+        "[SILENT WORK BUDGET] Tools are paused for this voice turn because " + guard.reason + ". "
+        "Speak up now in 1-2 short sentences: share anything useful you already found, and either "
+        "ask one crisp clarifying question or offer to continue searching in the background."
+    )
+
+
+def observe_tool_results(
+    guard: ReadLoopGuard,
+    messages: list[dict[str, Any]] | None,
+    *,
+    last_n: int = 4,
+    now_monotonic: float | None = None,
+) -> str:
+    """Inspect recent tool result messages for information gain and silent budget."""
+    verdict = ""
+    tool_msgs = [
+        m for m in (messages or [])[-max(1, last_n * 2):]
+        if isinstance(m, dict) and m.get("role") == "tool"
+    ][-max(1, last_n):]
+    for msg in tool_msgs:
+        content = str(msg.get("content") or "")
+        name = str(msg.get("name") or msg.get("tool_call_id") or "tool")
+        low = content.lower()
+        is_err = low.startswith("error:") or "traceback (most recent call last)" in low or '"error":' in low[:160]
+        outcome = guard.observe_result(name, content, is_error=is_err)
+        if outcome == "stop":
+            return "stop"
+    budget_verdict = guard.check_silent_budget(now_monotonic=now_monotonic)
+    if budget_verdict:
+        return budget_verdict
+    return verdict
 
 
 def log_skipped_tool(chat_id: Any, tool_name: str, arguments: Any, reason: str, guard: str, event_queue: Any = None) -> None:

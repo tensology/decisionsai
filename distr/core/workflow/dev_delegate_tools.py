@@ -195,3 +195,67 @@ def visual_verify(
         }
     except Exception as exc:
         return {"ok": False, "tool": "visual_verify", "summary": f"Visual verification failed: {exc}", "artifacts": []}
+
+
+def delegate_batch(
+    tasks: list[dict[str, Any]],
+    *,
+    chat_id: int | None = None,
+    _runner: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Fan out a wave of sharded sub-agent tasks in parallel with exclusive file leases."""
+    from distr.core.workflow.swarm_runtime import SwarmBlackboard, run_swarm_wave
+
+    cid = int(chat_id if chat_id is not None else (os.environ.get("DECISIONS_CHAT_ID", "0") or 0))
+    if not tasks:
+        return {"ok": True, "tool": "delegate_batch", "all_passed": True, "results": [], "conflicts": {}}
+
+    def _default_runner(shard: dict[str, Any]) -> dict[str, Any]:
+        return delegate_task(
+            backend=str(shard.get("backend") or "auto"),
+            instruction=str(shard.get("instruction") or shard.get("task") or ""),
+            model=shard.get("model"),
+            read_only=bool(shard.get("read_only", False)),
+        )
+
+    with SwarmBlackboard() as board:
+        outcome = run_swarm_wave(
+            cid,
+            tasks,
+            runner=_runner or _default_runner,
+            blackboard=board,
+        )
+    return {"tool": "delegate_batch", **outcome}
+
+
+def swarm_post_note(
+    author: str,
+    kind: str,
+    content: str,
+    *,
+    chat_id: int | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Post a typed coordination note to the current thread's SwarmBlackboard."""
+    from distr.core.workflow.swarm_runtime import SwarmBlackboard
+
+    cid = int(chat_id if chat_id is not None else (os.environ.get("DECISIONS_CHAT_ID", "0") or 0))
+    with SwarmBlackboard() as board:
+        msg = board.post(cid, author, kind, content, metadata=metadata)
+    return {"ok": True, "tool": "swarm_post_note", "message": msg}
+
+
+def swarm_read_notes(
+    *,
+    chat_id: int | None = None,
+    since_id: int = 0,
+    kind: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Read sibling coordination notes from the current thread's SwarmBlackboard."""
+    from distr.core.workflow.swarm_runtime import SwarmBlackboard
+
+    cid = int(chat_id if chat_id is not None else (os.environ.get("DECISIONS_CHAT_ID", "0") or 0))
+    with SwarmBlackboard() as board:
+        messages = board.read(cid, since_id=since_id, kind=kind, limit=limit)
+    return {"ok": True, "tool": "swarm_read_notes", "messages": messages}

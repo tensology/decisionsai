@@ -111,8 +111,9 @@ async function moveSidebarChat(dragged, target, after) {
 async function deleteAgent(agentId) {
     const row = chatList.querySelector(`.chat-item[data-agent-id="${agentId}"]`);
     const name = row ? (row.dataset.agentName || 'this agent') : 'this agent';
-    if (row && row.classList.contains('is-primary-agent')) {
-        showChatSnackbar('Make another agent primary before deleting this one.', 'error');
+    const agentCount = chatList ? chatList.querySelectorAll('.chat-item[data-agent-id]').length : 0;
+    if (row && row.classList.contains('is-primary-agent') && agentCount <= 1) {
+        showChatSnackbar('Cannot delete the last remaining agent.', 'error');
         return false;
     }
     const confirmed = await window.DecisionsAPI.confirm({
@@ -159,8 +160,10 @@ function fillAgentAdvanced(chatData) {
     document.getElementById('chatConfigAgentName').value = values.name;
     document.getElementById('chatConfigAgentRole').value = values.role;
     const isPrimary = Boolean(row && row.classList.contains('is-primary-agent'));
-    del.disabled = isPrimary;
-    del.title = isPrimary ? 'Make another agent primary first' : '';
+    const agentCount = chatList ? chatList.querySelectorAll('.chat-item[data-agent-id]').length : 0;
+    const blocked = isPrimary && agentCount <= 1;
+    del.disabled = blocked;
+    del.title = blocked ? 'Cannot delete the last remaining agent' : '';
     _agentAdvancedBaseline = values;
 }
 

@@ -214,6 +214,8 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
     confirmation_cleared = QtCore.Signal()
     jank_tagged = QtCore.Signal(dict)  # Layer 3 jank tag payload
     chat_turn_synced = QtCore.Signal(dict)  # Completed Live turn persisted to active agent chat
+    native_tts_talking_changed = QtCore.Signal(bool)  # True when native Live PCM audio is speaking
+    native_tts_levels = QtCore.Signal(list, list, int)  # (levels, bands, hop_ms) for Oracle lip-sync
     _keyboard_signal = QtCore.Signal(str)
     # Overlay GUI calls requested from a worker thread run on the bridge's (main) thread.
     _overlay_call = QtCore.Signal(object)
@@ -304,16 +306,36 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         self._speculative_last_ts: float = 0.0
         self._speculative_inflight: bool = False
         from pathlib import Path
+        from distr.core.agent.services.live.flight_plan import flight_plan_manager
+        from distr.core.agent.services.live.ghost_hud import GhostLockOnPreview, format_hud_telemetry_pill
         from distr.core.agent.services.live.menubar_reflex import MenuBarReflexRouter
         from distr.core.agent.services.live.pointer_intent import CorrectionMemory, PointerIntentTracker
         from distr.core.agent.services.live.scene_graph import ActionRewindStack
+        from distr.core.agent.services.live.zero_cloud_router import ZeroCloudRouter
         from distr.core.desktop_routines import RoutineStore
+        from distr.core.safety.acting_lease import desktop_acting_lease
+        from distr.core.safety.window_only_pin import WindowOnlyGuard
 
         self._rewind_stack = ActionRewindStack()
         self._routine_store = RoutineStore(Path.home() / ".decisions" / "basejump" / "routines")
         self._pointer_intent = PointerIntentTracker()
         self._correction_memory = CorrectionMemory()
         self._menubar_router = MenuBarReflexRouter()
+        self._window_only_guard = WindowOnlyGuard()
+        self._window_pin_lease_token: Optional[str] = None
+        self._desktop_acting_lease = desktop_acting_lease
+        self._format_hud_telemetry_pill = format_hud_telemetry_pill
+        self._ghost_hud = GhostLockOnPreview(
+            show_overlay_fn=self._show_ghost_confirmation_overlay,
+            clear_overlay_fn=lambda _rid: self.annotation_state.clear_all(),
+        )
+        self._zero_cloud_router = ZeroCloudRouter(
+            rewind_stack=self._rewind_stack,
+            correction_memory=self._correction_memory,
+            template_lookup=flight_plan_manager.get_template,
+            pointer_target_provider=self._pointer_deictic_target_snapshot,
+            app_owner_provider=self._current_frontmost_owner_fast,
+        )
         self._last_instant_scroll: Optional[tuple[float, int, int]] = None
         self._recent_instant_reflex: Optional[tuple[str, float]] = None
         self._tool_executor = tool_executor
@@ -459,6 +481,14 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         self._active_selection: Optional[LiveSessionSelection] = None
         self._active_display_id: Optional[str] = None
         self._audio_sink: Any = None
+        self._native_tts_talking: bool = False
+        self._native_tts_tap: Any = None
+        try:
+            from distr.core.agent.tts_level import TtsLevelTap
+
+            self._native_tts_tap = TtsLevelTap(emit=self._emit_native_tts_level)
+        except Exception:
+            self._native_tts_tap = None
         self._pending_confirm: Optional[tuple[str, asyncio.Future[bool]]] = None
 
         self.annotation_state = CopilotAnnotationState()
@@ -3137,21 +3167,98 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
     # Interruptible CONFIRM verdict bridge (defaults to deny)
     # ------------------------------------------------------------------
 
+    def _current_frontmost_owner_fast(self) -> str:
+        try:
+            from distr.core.agent.services.live.live_control import get_frontmost_app_info
+
+            info = get_frontmost_app_info() or {}
+            return str(info.get("owner") or info.get("frontmost_owner") or "")
+        except Exception:
+            return ""
+
+    def _pointer_deictic_target_snapshot(self) -> Optional[dict[str, Any]]:
+        try:
+            snap = self._pointer_intent.snapshot() if hasattr(self._pointer_intent, "snapshot") else None
+            if isinstance(snap, Mapping) and snap.get("label"):
+                return dict(snap)
+        except Exception:
+            pass
+        return None
+
+    def _show_ghost_confirmation_overlay(self, card: Any) -> None:
+        try:
+            self.annotation_state.show_annotation(
+                "box",
+                int(card.x) - int(card.width) // 2,
+                int(card.y) - int(card.height) // 2,
+                w=int(card.width),
+                h=int(card.height),
+                label=f"{card.prompt_text} ({card.approve_hint} | {card.cancel_hint})",
+                ttl_s=30.0,
+            )
+        except Exception:
+            pass
+
+    def zero_cloud_telemetry(self) -> dict[str, Any]:
+        return self._zero_cloud_router.telemetry()
+
+    def hud_telemetry_pill(self) -> str:
+        return self._format_hud_telemetry_pill(
+            self._zero_cloud_router.telemetry(),
+            window_pin=self._window_only_guard.pin,
+        )
+
+    def pin_active_window(self, snapshot: Mapping[str, Any], *, expected_token: str) -> Any:
+        pin = self._window_only_guard.select(snapshot, expected_token=expected_token)
+        try:
+            holder = self._desktop_acting_lease.acquire(
+                "base_jump_live",
+                task_label=f"pinned:{pin.window_id}",
+                window_pin=pin,
+            )
+            self._window_pin_lease_token = holder.token
+        except Exception:
+            pass
+        return pin
+
+    def unpin_window(self) -> None:
+        self._window_only_guard.clear()
+        tok = self._window_pin_lease_token
+        self._window_pin_lease_token = None
+        if tok:
+            try:
+                self._desktop_acting_lease.release(tok)
+            except Exception:
+                pass
+
     async def _request_confirmation(
         self,
         tool_name: str,
         args: Mapping[str, Any],
         verdict: GateVerdict,
     ) -> bool:
+        from distr.core.decide.local import classify_action_cost
+
         loop = asyncio.get_running_loop()
         req_id = f"confirm-{uuid.uuid4().hex[:8]}"
         fut: asyncio.Future[bool] = loop.create_future()
         with self._lock:
             self._pending_confirm = (req_id, fut)
+        target_lbl = str((args or {}).get("target") or (args or {}).get("text") or tool_name)
+        cost_cat = classify_action_cost(f"{target_lbl} {verdict.reason}") or "confirm"
+        self._ghost_hud.present(
+            request_id=req_id,
+            target_label=target_lbl,
+            cost_category=cost_cat,
+            x=int((args or {}).get("x") or 400),
+            y=int((args or {}).get("y") or 300),
+            window_owner=self._current_frontmost_owner_fast(),
+        )
         try:
             self.confirmation_requested.emit(req_id, str(tool_name), dict(args or {}), str(verdict.reason))
             return bool(await fut)
         except asyncio.CancelledError:
+            self._ghost_hud.resolve(req_id, approved=False)
             return False
         finally:
             with self._lock:
@@ -3162,8 +3269,15 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
             except RuntimeError:
                 pass
 
-    def resolve_confirmation(self, request_id: str, approved: bool) -> None:
-        """Resolve an active CONFIRM prompt from the UI thread (defaults to deny on mismatch)."""
+    def resolve_confirmation(
+        self,
+        request_id: str,
+        approved: bool,
+        *,
+        current_window_owner: Optional[str] = None,
+        target_still_unique: bool = True,
+    ) -> None:
+        """Resolve an active CONFIRM prompt from the UI thread (fails closed on window/target drift)."""
         with self._lock:
             pending = self._pending_confirm
             loop = self._loop
@@ -3172,10 +3286,18 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         req_id, fut = pending
         if request_id and req_id != request_id:
             return
+        cur_owner = current_window_owner if current_window_owner is not None else self._current_frontmost_owner_fast()
+        ghost_ok, _ghost_reason = self._ghost_hud.resolve(
+            req_id,
+            approved=bool(approved),
+            current_window_owner=cur_owner,
+            target_still_unique=bool(target_still_unique),
+        )
+        final_approved = bool(approved and ghost_ok)
 
         def _set() -> None:
             if not fut.done():
-                fut.set_result(bool(approved))
+                fut.set_result(final_approved)
 
         try:
             loop.call_soon_threadsafe(_set)
@@ -3208,6 +3330,56 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
     # Interrupt / Stop / Audio sink cleanup
     # ------------------------------------------------------------------
 
+    def _emit_native_tts_level(self, event_name: str, payload: dict[str, Any]) -> None:
+        if event_name != "tts_level" or not isinstance(payload, Mapping):
+            return
+        levels = payload.get("levels")
+        if not levels:
+            return
+        bands = payload.get("bands") or []
+        hop_ms = int(payload.get("hop_ms") or 20)
+        try:
+            self.native_tts_levels.emit(list(levels), list(bands), hop_ms)
+        except RuntimeError:
+            pass
+
+    def _feed_native_tts_lip_sync(self, pcm: bytes, sample_rate: int = OUT_RATE_HZ) -> None:
+        if not pcm:
+            return
+        if not self._native_tts_talking:
+            self._native_tts_talking = True
+            try:
+                self.native_tts_talking_changed.emit(True)
+            except RuntimeError:
+                pass
+        tap = self._native_tts_tap
+        if tap is None:
+            return
+        try:
+            import numpy as np
+
+            usable = len(pcm) - (len(pcm) % 2)
+            if usable <= 0:
+                return
+            samples = np.frombuffer(pcm[:usable], dtype=np.int16).astype(np.float32) / 32768.0
+            tap.feed(samples, int(sample_rate or OUT_RATE_HZ))
+        except Exception:
+            pass
+
+    def _stop_native_tts_lip_sync(self) -> None:
+        tap = self._native_tts_tap
+        if tap is not None and hasattr(tap, "reset"):
+            try:
+                tap.reset()
+            except Exception:
+                pass
+        if self._native_tts_talking:
+            self._native_tts_talking = False
+            try:
+                self.native_tts_talking_changed.emit(False)
+            except RuntimeError:
+                pass
+
     def _flush_audio_sink(self) -> None:
         with self._lock:
             sink = self._audio_sink
@@ -3216,6 +3388,7 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
                 sink.flush()
             except Exception:
                 pass
+        self._stop_native_tts_lip_sync()
 
     def _close_audio_sink(self) -> None:
         with self._lock:
@@ -3226,6 +3399,7 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
                 sink.close()
             except Exception:
                 pass
+        self._stop_native_tts_lip_sync()
 
     def interrupt(self, reason: str = "user_interrupt") -> None:
         """Yield desktop control, flush voice output, deny pending confirmation, and cancel in-flight action."""
@@ -3285,6 +3459,10 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         return was_paused
 
     def _schedule_speculative_preground(self, partial_text: str) -> None:
+        try:
+            self._zero_cloud_router.pre_resolve_partial(partial_text)
+        except Exception:
+            pass
         """Asynchronously pre-ground partial spoken targets via local ANE OCR while the user is still speaking."""
         text = " ".join(str(partial_text or "").split())
         if len(text) < 4 or self._paused_for_hotkey.is_set():
@@ -3381,6 +3559,22 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         caption = ""
 
         if intent is None:
+            # 0. Check ZeroCloudRouter (Tier 0-3 fast path: stop, rewind, scroll, saved FlightTemplate, deictic, scene graph)
+            try:
+                zc_dec = self._zero_cloud_router.route(utterance)
+            except Exception:
+                zc_dec = None
+            if zc_dec is not None and zc_dec.handled_locally and zc_dec.step:
+                z_verb = str(zc_dec.step.get("verb") or "").strip().lower()
+                if z_verb in ("scroll", "click", "press_keys"):
+                    tool_name = z_verb
+                    for k, v in zc_dec.step.items():
+                        if k != "verb":
+                            tool_args[k] = v
+                    caption = f"{zc_dec.reason} ({zc_dec.route_ms:.1f}ms, $0)"
+                    self.annotation_state.record_action_step(caption, via=zc_dec.tier)
+
+        if intent is None and not tool_name:
             # 1. Check Semantic Shortcut Router (Voice Rewind/Undo or Compiled Muscle-Memory Routine)
             try:
                 from distr.core.agent.services.live.semantic_shortcuts import match_semantic_shortcut
@@ -4449,6 +4643,8 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
                     sink.write(pcm)
                 except Exception:
                     pass
+                sr = int((getattr(event, "data", {}) or {}).get("sample_rate") or OUT_RATE_HZ)
+                self._feed_native_tts_lip_sync(pcm, sample_rate=sr)
         elif kind in ("barge_in", "action_interrupted"):
             self._flush_audio_sink()
             self._agent_tts_streamer.reset()

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import threading
 import time
 import uuid
-from typing import Iterator
+from typing import Any, Iterator
 
 
 class ActingLeaseError(RuntimeError):
@@ -26,6 +26,7 @@ class LeaseHolder:
     task_label: str
     acquired_at: float
     expires_at: float | None = None
+    window_pin: Any = None
 
 
 class DesktopActingLease:
@@ -51,6 +52,7 @@ class DesktopActingLease:
         *,
         task_label: str = "",
         ttl_s: float | None = None,
+        window_pin: Any = None,
     ) -> LeaseHolder:
         """Acquire exclusive desktop acting control or raise ``ActingLeaseError``."""
         owner_clean = (owner or "").strip() or "unknown"
@@ -69,6 +71,7 @@ class DesktopActingLease:
                 task_label=(task_label or "").strip()[:120],
                 acquired_at=now,
                 expires_at=now + duration,
+                window_pin=window_pin,
             )
             self._holder = holder
             return holder

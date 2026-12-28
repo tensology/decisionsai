@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 EVENT_TYPES = {
     "turn_started",
     "acknowledgment",
+    "pre_tool_message",
     "tool_started",
     "tool_completed",
     "tool_failed",
@@ -439,6 +440,43 @@ def _ack_text(tool_name: str) -> str:
     if any(word in name for word in ("file", "code", "shell", "execute")):
         return "I’m working through that now."
     return "Working on it."
+
+
+def record_pre_tool_message(
+    chat_id: int,
+    text: str,
+    *,
+    turn_id: Optional[int] = None,
+) -> Optional[dict[str, Any]]:
+    """Persist an assistant message spoken before tool calls so it stacks above Activity."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return None
+    ensure_turn_started(chat_id, turn_id)
+    with get_session() as session:
+        root_id, resolved = _root_and_turn(session, chat_id, turn_id)
+        if resolved is None:
+            return None
+        existing = (
+            session.query(ChatTurnEvent)
+            .filter(
+                ChatTurnEvent.chat_id == root_id,
+                ChatTurnEvent.turn_id == resolved,
+                ChatTurnEvent.event_type == "pre_tool_message",
+                ChatTurnEvent.summary == cleaned,
+            )
+            .first()
+        )
+        if existing:
+            return _event_payload(existing)
+    return create_event(
+        root_id,
+        "pre_tool_message",
+        turn_id=resolved,
+        status="completed",
+        title="Spoken before tools",
+        summary=cleaned,
+    )
 
 
 def ensure_acknowledgment(chat_id: int, turn_id: int, tool_name: str = "") -> tuple[Optional[dict[str, Any]], bool]:

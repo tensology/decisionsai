@@ -97,6 +97,55 @@ _LAST_VISION_CALL_USAGE: contextvars.ContextVar[Optional[dict[str, Any]]] = cont
 _POOLED_ASYNC_OPENAI_CLIENTS: dict[tuple[str, str, str, int], Any] = {}
 
 
+class AdaptiveVisionSizer:
+    """Steps down image max-edge when a local vision model is slow (Opensky commit 0bbcf10, MIT).
+
+    If a local provider (ollama, lmstudio, llama, local, monstarx) takes longer than
+    `slow_threshold_s` (default 30s) to process a full-size frame, subsequent frames for
+    that `(provider, model)` pair are capped at `reduced_edge` (1024px) to halve latency.
+    """
+
+    LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio", "llama", "local", "monstarx", "mlx", "vllm"})
+
+    def __init__(
+        self,
+        *,
+        default_edge: int = 1920,
+        reduced_edge: int = 1024,
+        slow_threshold_s: float = 30.0,
+    ) -> None:
+        self.default_edge = max(320, int(default_edge))
+        self.reduced_edge = max(320, min(self.default_edge, int(reduced_edge)))
+        self.slow_threshold_s = max(1.0, float(slow_threshold_s))
+        self._downscaled: set[tuple[str, str]] = set()
+
+    def is_local_provider(self, provider: str) -> bool:
+        return str(provider or "").strip().lower() in self.LOCAL_PROVIDERS
+
+    def max_edge_for(self, provider: str, model: str) -> int:
+        key = (str(provider or "").strip().lower(), str(model or "").strip().lower())
+        if key in self._downscaled:
+            return self.reduced_edge
+        return self.default_edge
+
+    def record_latency(self, provider: str, model: str, elapsed_s: float) -> bool:
+        """Record call duration. Returns True if this triggered downscaling."""
+        pkey = str(provider or "").strip().lower()
+        mkey = str(model or "").strip().lower()
+        if not self.is_local_provider(pkey):
+            return False
+        if float(elapsed_s) > self.slow_threshold_s:
+            self._downscaled.add((pkey, mkey))
+            return True
+        return False
+
+    def reset(self) -> None:
+        self._downscaled.clear()
+
+
+adaptive_vision_sizer = AdaptiveVisionSizer()
+
+
 class EmptyVisionResponseError(RuntimeError):
     """Raised when a Vision LLM returns an empty response after bounded retries (at most 2 retries)."""
 
@@ -271,6 +320,9 @@ def format_ambiguity_question(query: str, candidates: Sequence[Mapping[str, Any]
 def rank_ax_elements(
     elements: Sequence[AXElement],
     query: str,
+    *,
+    correction_memory: Optional[Any] = None,
+    app_owner: str = "",
 ) -> tuple[Optional[tuple[AXElement, float]], str, list[dict[str, Any]]]:
     """Rank AX elements and classify match uniqueness (unique | ambiguous | missing)."""
     raw_words = _norm_words(query)
@@ -464,6 +516,15 @@ def rank_ax_elements(
                 score += 0.2
             if el.is_frontmost:
                 score += 1.2
+            if correction_memory is not None and el.label:
+                try:
+                    c_boost = float(
+                        correction_memory.boost_for(app_owner or el.owner or "", query, el.label)
+                    )
+                    if c_boost > 0.0:
+                        score += 0.85 * c_boost
+                except Exception:
+                    pass
             scored.append((score, el))
         elif wanted_roles and role_match:
             scored.append((2.2 if el.is_frontmost else 1.0, el))
@@ -1053,12 +1114,14 @@ async def _call_configured_vision_model_with_usage(
 
     buf = BytesIO()
     img = image.convert("RGB") if hasattr(image, "convert") else image
-    if max(img.size) > 1920:
+    effective_max_edge = adaptive_vision_sizer.max_edge_for(pkey, model)
+    if max(img.size) > effective_max_edge:
         img = img.copy()
-        img.thumbnail((1920, 1920))
+        img.thumbnail((effective_max_edge, effective_max_edge))
     img_w, img_h = getattr(img, "size", (1280, 720))
     img.save(buf, format="JPEG", quality=82, optimize=True)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    _vision_call_t0 = time.monotonic()
 
     if pkey in ("openai", "openrouter", "groq", "kilocode", "gemini", "nvidia"):
         key_map = {
@@ -1170,6 +1233,7 @@ async def _call_configured_vision_model_with_usage(
                 last_reported_cost = (last_reported_cost or 0.0) + reported_cost
 
             if content:
+                adaptive_vision_sizer.record_latency(pkey, model, time.monotonic() - _vision_call_t0)
                 return content, {
                     "generation_id": last_gen_id,
                     "provider": pkey,
@@ -1179,6 +1243,7 @@ async def _call_configured_vision_model_with_usage(
                     "tokens_out": total_tout,
                     "tokens_total": total_ttotal,
                     "image_tokens": last_img_toks,
+                    "effective_max_edge": effective_max_edge,
                     "cache_read_tokens": total_cread,
                     "cache_write_tokens": total_cwrite,
                     "reasoning_tokens": total_treason,
@@ -1379,6 +1444,8 @@ class LiveTargetResolver:
         vision_caller: Optional[Callable[[Any, str], Any]] = None,
         ambiguity_policy: str = "ask",
         min_vision_confidence: float = DEFAULT_MIN_VISION_CONFIDENCE,
+        correction_memory: Optional[Any] = None,
+        auto_zoom_threshold: float = 0.72,
     ) -> None:
         self.displays = tuple(displays)
         self.display_bounds = dict(display_bounds) if display_bounds else None
@@ -1389,6 +1456,8 @@ class LiveTargetResolver:
         self._vision_caller = vision_caller
         self.ambiguity_policy = ambiguity_policy if ambiguity_policy in ("act", "ask", "stop") else "ask"
         self.min_vision_confidence = max(0.0, min(1.0, float(min_vision_confidence)))
+        self._correction_memory = correction_memory
+        self._auto_zoom_threshold = max(0.0, min(1.0, float(auto_zoom_threshold)))
         self._refs: dict[str, ResolvedTarget] = {}
         self._ref_counter = 0
         self._recent_cache: dict[str, tuple[float, ResolvedTarget]] = {}
@@ -1654,7 +1723,11 @@ class LiveTargetResolver:
             self.last_resolution_info["tree_attempted"] = True
             self.last_resolution_info["tree_element_count"] = tree_el_count
             self.last_resolution_info["tree_scan_ms"] = self.last_tree_scan_ms
-            hit, match_status, cand_dicts = rank_ax_elements(ax_elements, raw)
+            hit, match_status, cand_dicts = rank_ax_elements(
+                ax_elements,
+                raw,
+                correction_memory=self._correction_memory,
+            )
             if hit is not None:
                 el, score = hit
                 tpath = el.tree_path or f"{el.owner or 'App'} > {el.role}[{(el.label or raw)!r}]"
@@ -2202,6 +2275,55 @@ class LiveTargetResolver:
         try:
             cred, rej = await _collect_vision_candidates(frame, self.display_bounds)
             all_rejected_low.extend(rej)
+            # Automatic 1-shot close-up zoom retry for low-confidence hits on small targets
+            seed_cand = (
+                cred[0]
+                if (len(cred) == 1 and float(cred[0].get("confidence", 1.0)) < self._auto_zoom_threshold)
+                else (
+                    rej[0]
+                    if (not cred and rej and float(rej[0].get("confidence", 0.0)) >= 0.35)
+                    else None
+                )
+            )
+            if seed_cand is not None and self._auto_zoom_threshold > 0.0 and hasattr(frame, "size"):
+                try:
+                    from distr.core.agent.services.live.zoom_grounder import (
+                        ZoomRegion,
+                        crop_for_zoom,
+                        translate_zoom_point,
+                    )
+
+                    bw = max(1, int(self.display_bounds.get("width") or frame.size[0]))
+                    bh = max(1, int(self.display_bounds.get("height") or frame.size[1]))
+                    bx = int(self.display_bounds.get("x") or 0)
+                    by = int(self.display_bounds.get("y") or 0)
+                    nx = int(round(((int(seed_cand["x"]) - bx) * 1000.0) / float(bw)))
+                    ny = int(round(((int(seed_cand["y"]) - by) * 1000.0) / float(bh)))
+                    zw, zh = 240, 240
+                    zx = max(0, min(1000 - zw, nx - zw // 2))
+                    zy = max(0, min(1000 - zh, ny - zh // 2))
+                    z_region = ZoomRegion(x=zx, y=zy, w=zw, h=zh)
+                    crop_res = crop_for_zoom(frame, z_region, quality=92)
+                    z_bounds = {"x": 0, "y": 0, "width": 1000, "height": 1000}
+                    z_cred, _ = await _collect_vision_candidates(crop_res.crop_image, z_bounds)
+                    if z_cred:
+                        top_z = z_cred[0]
+                        if float(top_z["confidence"]) >= float(seed_cand.get("confidence", 0.0)):
+                            fx_norm, fy_norm = translate_zoom_point(
+                                float(top_z["x"]),
+                                float(top_z["y"]),
+                                z_region,
+                                display_width=bw,
+                                display_height=bh,
+                            )
+                            refined = dict(top_z)
+                            refined["x"] = int(round(bx + (fx_norm * bw) / 1000.0))
+                            refined["y"] = int(round(by + (fy_norm * bh) / 1000.0))
+                            refined["display_id"] = str(seed_cand.get("display_id") or "")
+                            refined["auto_zoomed"] = True
+                            cred = [refined]
+                except Exception as z_exc:
+                    logger.debug("LiveTargetResolver auto-zoom retry skipped: %s", z_exc)
             _, v_out = _finalize_vision_candidates(cred, all_rejected_low, "vision")
             self.last_resolution_info["tree_attempted"] = True
             self.last_resolution_info["tree_element_count"] = tree_el_count

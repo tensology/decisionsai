@@ -474,7 +474,13 @@ class ToolRetriever:
         return set(select_by_relevance(self._names, scores, k, "tfidf"))
 
     def retrieve(
-        self, user_message: str, model_name: str, k: int | None = None
+        self,
+        user_message: str,
+        model_name: str,
+        k: int | None = None,
+        *,
+        sterile_cockpit: bool = False,
+        is_voice: bool = False,
     ) -> list[str] | None:
         """Return Active_Tool_Set tool names, or None to fall back to all tools."""
         # Kill switch
@@ -530,6 +536,12 @@ class ToolRetriever:
                 name for name in forced_tool_names_for_text(user_message) + intent_tool_names(user_message)
                 if name in self._names
             ]
+            # If the user has an active/recent uploaded or generated image context,
+            # always keep image_generator available for follow-up tweaks ("fix the roof", "do it").
+            if "image_generator" in self._names and "image_generator" not in forced:
+                from distr.core.agent.tools.vision.image_generator import has_recent_image_context
+                if has_recent_image_context():
+                    forced.append("image_generator")
         except Exception:
             forced = []
         merged = retrieved | ALWAYS_ON_NAMES | set(forced)
@@ -540,6 +552,12 @@ class ToolRetriever:
                 result.append(name)
                 seen.add(name)
         result.append("request_tool")
+        if sterile_cockpit:
+            from distr.core.agent.flight_envelope import filter_tool_names_for_sterile_cockpit
+
+            result = filter_tool_names_for_sterile_cockpit(
+                result, user_message, is_voice=is_voice
+            )
 
         logger.debug("Tool retrieval (%s): query=%r tier=%s tools=%s",
                       self._backend, user_message[:100], tier, result)

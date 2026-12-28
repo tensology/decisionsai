@@ -812,7 +812,12 @@ class ToolWiringMixin:
             return self._tools
         try:
             from distr.core.agent.tool_retriever import get_tool_retriever
-            names = get_tool_retriever().retrieve(last_user_message, self._model_name)
+            names = get_tool_retriever().retrieve(
+                last_user_message,
+                self._model_name,
+                sterile_cockpit=True,
+                is_voice=bool(getattr(self, "_speaker_enabled", False)),
+            )
             if names is None:  # kill switch active or index not ready
                 return self._tools
             # Resolve retrieved names to tool instances from this session
@@ -830,7 +835,14 @@ class ToolWiringMixin:
                 pair_saved_action_tools,
             )
 
-            forced_names = forced_tool_names_for_text(last_user_message)
+            forced_names = list(forced_tool_names_for_text(last_user_message))
+            if "image_generator" not in forced_names:
+                try:
+                    from distr.core.agent.tools.vision.image_generator import has_recent_image_context
+                    if has_recent_image_context():
+                        forced_names.append("image_generator")
+                except Exception:
+                    pass
             hold_locked_ide_thread = False
             try:
                 from distr.core.ide_threads.lock import hold_ide_thread_for_message

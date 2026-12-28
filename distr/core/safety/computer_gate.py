@@ -26,8 +26,10 @@ import unicodedata
 
 from distr.core.decide.base import Decider, MalformedDecision, risk
 from distr.core.decide.local import (
+    DECLARED_COST_EFFECTS,
     LocalDecider,
     backs_out_text,
+    classify_action_cost,
     has_risky_text,
     normalize_visible_text,
     strip_unicode_format_chars,
@@ -363,6 +365,7 @@ class SafetyGate:
         focused_element: Mapping[str, Any] | None = None,
         frames: Sequence[bytes] = (),
         held_modifiers: bool = False,
+        declared_effect: str | None = None,
     ) -> GateVerdict:
         # 0. Mode gate
         if self.mode == "guide" and cmd.verb not in GUIDE_VERBS:
@@ -415,6 +418,16 @@ class SafetyGate:
 
         # 4. Tier 4 AX Target / Dialog Name Floor (checked deterministically)
         floor_reason = _target_floor_requires_confirm(effective_target)
+
+        # Monotonic cost floor (Opensky `controls/cost.js` invariant):
+        # Local facts come first; a model-declared effect can only ADD confirmation, never remove one.
+        norm_effect = str(declared_effect or "").strip().lower()
+        if norm_effect in DECLARED_COST_EFFECTS and floor_reason is None:
+            floor_reason = f"declared_effect:{norm_effect}"
+        if floor_reason is None and effective_target is not None:
+            local_cost = classify_action_cost(" ".join(_element_all_labels(effective_target)))
+            if local_cost is not None:
+                floor_reason = f"local_cost_category:{local_cost}"
 
         # 5. Tier 3 Decider Risk Score (with offline timeout fallback & fail-closed MalformedDecision)
         action_desc = cmd.raw or f"{cmd.verb} {cmd.args}"

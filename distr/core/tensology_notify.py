@@ -466,6 +466,44 @@ def send_telegram_notification(
     return True
 
 
+def _human_thread_summary(summary: str, *, status: str = "completed") -> str:
+    """Extract a complete, human-readable outcome sentence without mid-word truncation."""
+    raw = str(summary or "").strip()
+    if not raw:
+        return ""
+    try:
+        from distr.core.telegram_run_record import _telegram_summary
+
+        kind = "failure" if status == "failed" else ("input" if status in {"waiting", "blocked"} else "success")
+        extracted = _telegram_summary(raw, kind, title="")
+        if extracted:
+            return extracted
+    except Exception:
+        pass
+    # Fallback: strip boilerplate and keep whole sentences up to 320 chars (never chop mid-word).
+    text = re.sub(r"^\s*\d{1,3}%\s*done\.?\s*", "", raw, flags=re.I)
+    text = re.sub(r"(?i)Checks were skipped:\s*no checks were required for this request,\s*and no checks ran\.?\s*", "", text)
+    text = re.sub(r"(?i)no checks were required for this request,?\s*and no checks ran\.?\s*", "", text)
+    text = re.sub(r"\s+", " ", text).replace("\u2014", " - ").replace("\u2013", "-").strip()
+    if len(text) <= 320:
+        return text
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept: list[str] = []
+    used = 0
+    for s in sentences:
+        if not s:
+            continue
+        extra = len(s) + (1 if kept else 0)
+        if used + extra > 320:
+            break
+        kept.append(s)
+        used += extra
+    if kept:
+        return " ".join(kept)
+    cut = text[:320].rfind(" ")
+    return (text[:cut] if cut > 40 else text[:320]).rstrip(" ,;:-") + "."
+
+
 def notify_thread_needs_attention(
     *,
     project_name: str = "",
@@ -475,8 +513,11 @@ def notify_thread_needs_attention(
     chat_id: int | None = None,
     project_id: int | None = None,
     notify_telegram: bool = True,
+    respect_idle_handoff: bool = False,
+    origin_surface: str = "desktop",
+    handoff_router: Any = None,
 ) -> None:
-    """Show a native branded desktop notification (and optional Telegram alert) for a thread."""
+    """Show a native branded desktop notification (and optional coalesced Telegram update) for a thread."""
     normalized_status = str(status or "").strip().lower()
     label_map = {
         "completed": "Work completed",
@@ -486,35 +527,84 @@ def notify_thread_needs_attention(
     }
     heading = label_map.get(normalized_status, "Thread needs attention")
     clean_project = clean_notification_text(project_name, max_len=80)
-    title_part = clean_notification_text(
-        thread_title or (f"Thread #{chat_id}" if chat_id else "Development thread"),
-        max_len=100,
-    )
-    detail = clean_notification_text(summary, max_len=140)
-    prefix = f"{clean_project}: " if clean_project else ""
+    raw_title = str(thread_title or "").strip()
+    if not raw_title and chat_id is not None:
+        try:
+            from distr.core.db import Chat, get_session
+            with get_session() as db:
+                chat_row = db.get(Chat, int(chat_id))
+                if chat_row and getattr(chat_row, "title", None):
+                    raw_title = str(chat_row.title).strip()
+        except Exception:
+            pass
+    if re.match(r"^Thread\s*#?\d+$", raw_title, re.I):
+        raw_title = ""
+    title_part = clean_notification_text(raw_title or clean_project or "Scheduled work", max_len=100)
+    human_detail = _human_thread_summary(summary, status=normalized_status)
+    desktop_detail = clean_notification_text(human_detail or summary, max_len=160)
+    prefix = f"{clean_project}: " if clean_project and clean_project.casefold() not in title_part.casefold() else ""
     body = f"{prefix}{title_part}"
-    if detail:
-        body = f"{body} - {detail}"
+    if desktop_detail:
+        body = f"{body} - {desktop_detail}"
+
+    send_desktop = True
+    send_tg = bool(notify_telegram)
+    if respect_idle_handoff:
+        try:
+            from distr.core.integrations.telegram.surface_handoff import surface_handoff_router
+
+            router = handoff_router if handoff_router is not None else surface_handoff_router
+            urgency = "critical" if normalized_status in {"blocked", "failed"} else "normal"
+            decision = router.decide_surface(origin_surface=origin_surface, urgency=urgency)
+            send_desktop = decision.target in ("desktop", "both")
+            send_tg = bool(notify_telegram) and decision.target in ("telegram", "both")
+        except Exception:
+            pass
 
     target_url = build_thread_url(chat_id, project_id=project_id)
     group_id = f"thread-{chat_id}-{normalized_status}" if chat_id is not None else None
-    _invoke_desktop_fn(
-        show_desktop_notification,
-        heading,
-        body,
-        subtitle=clean_project,
-        url=target_url,
-        thread_id=str(chat_id) if chat_id is not None else None,
-        group_id=group_id,
-        sound=normalized_status in {"waiting", "blocked", "failed"},
-    )
-    if notify_telegram:
-        tg_body = f"{title_part} - {detail}" if detail else title_part
+    if send_desktop:
+        _invoke_desktop_fn(
+            show_desktop_notification,
+            heading,
+            body,
+            subtitle=clean_project,
+            url=target_url,
+            thread_id=str(chat_id) if chat_id is not None else None,
+            group_id=group_id,
+            sound=normalized_status in {"waiting", "blocked", "failed"},
+        )
+    if send_tg:
+        # Route through the coalesced Telegram work digest so morning batches arrive
+        # as one human-readable update instead of raw Thread #NNN spam.
+        try:
+            from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
+            from distr.core.settings import load_settings_from_db
+            from distr.core.telegram_run_record import work_digest_for
+
+            settings = load_settings_from_db() or {}
+            manager = _telegram_manager_from_app() if settings.get("initiative_allow_telegram", False) else None
+            if manager is not None and manager.is_connected():
+                label = f"{clean_project} ({title_part})" if (clean_project and clean_project.casefold() not in title_part.casefold()) else title_part
+                line = f"{label}: {human_detail}" if human_detail else f"{label}: Finished cleanly."
+                kind = "failure" if normalized_status == "failed" else ("input" if normalized_status in {"waiting", "blocked"} else "success")
+                dedupe_key = f"thread:{chat_id}:{normalized_status}" if chat_id is not None else f"{clean_project}:{title_part}:{normalized_status}"
+                work_digest_for(manager).enqueue(
+                    key=dedupe_key,
+                    text=line,
+                    kind=kind,
+                    project_name=clean_project,
+                    title=title_part,
+                )
+                return
+        except Exception:
+            logger.debug("Coalesced Telegram digest unavailable; falling back", exc_info=True)
+        tg_body = f"{title_part}: {human_detail}" if human_detail else title_part
         send_telegram_notification(
             heading,
             tg_body,
             project_name=clean_project,
-            chat_id=chat_id,
+            chat_id=None,
             url=target_url,
             dedupe_key=f"tg-thread-{chat_id}-{normalized_status}-{title_part}",
         )
@@ -578,3 +668,59 @@ def notify_tensology_ticket_incoming(
         )
     except Exception:
         logger.debug("Incoming ticket notification ledger entry failed", exc_info=True)
+
+
+def send_dev_proof_packet_notification(
+    packet: Any,
+    *,
+    origin_surface: str = "desktop",
+    respect_idle_handoff: bool = True,
+    handoff_router: Any = None,
+    topic_router: Any = None,
+    telegram_manager: Any = None,
+    confirmation_store: Any = None,
+) -> dict[str, Any]:
+    """Deliver a Phase 4 Development Proof Packet using Phase 1 Idle-Mac Handoff and Phase 2 Topic routing."""
+    from distr.core.integrations.telegram.dev_proof_packet import format_proof_packet
+    from distr.core.integrations.telegram.surface_handoff import surface_handoff_router
+    from distr.core.integrations.telegram.topic_project_router import topic_project_router
+
+    h_router = handoff_router if handoff_router is not None else surface_handoff_router
+    t_router = topic_router if topic_router is not None else topic_project_router
+    urgency = "critical" if int(getattr(packet, "tests_failed", 0) or 0) > 0 else "normal"
+    decision = (
+        h_router.decide_surface(origin_surface=origin_surface, urgency=urgency)
+        if respect_idle_handoff
+        else None
+    )
+    target = decision.target if decision is not None else "both"
+    rendered = format_proof_packet(packet, confirmation_store=confirmation_store)
+    binding = t_router.find_topic_for_project(getattr(packet, "project_label", ""), surface="development")
+
+    sent_desktop = False
+    sent_telegram = False
+    if target in ("desktop", "both"):
+        _invoke_desktop_fn(
+            show_desktop_notification,
+            f"{getattr(packet, 'project_label', 'Development')} - {getattr(packet, 'thread_title', 'Update')}",
+            rendered["text"][:160],
+            subtitle=getattr(packet, "project_label", ""),
+        )
+        sent_desktop = True
+
+    if target in ("telegram", "both") and telegram_manager is not None:
+        telegram_manager.send_to_telegram(
+            text=rendered["text"],
+            screenshot_path=rendered.get("screenshot_path"),
+            reply_markup=rendered.get("reply_markup"),
+        )
+        sent_telegram = True
+
+    return {
+        "ok": True,
+        "target": target,
+        "sent_desktop": sent_desktop,
+        "sent_telegram": sent_telegram,
+        "topic_id": binding.topic_id if binding is not None else None,
+        "tokens": rendered.get("tokens") or {},
+    }

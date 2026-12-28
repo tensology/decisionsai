@@ -725,6 +725,7 @@ def deliver_ticket_reply(
     approval_id: Optional[str] = None,
     subject: str = "",
     force: bool = False,
+    verbatim: bool = False,
     approval_context: dict | None = None,
     completion_proof: dict | None = None,
     veto_seconds: float = 15,
@@ -783,6 +784,12 @@ def deliver_ticket_reply(
         envelope['subject'] = prepared['subject']
         envelope['recipient'] = ', '.join(prepared['to'])
 
+    if not verbatim and target.channel in {"whatsapp", "email", "mailshot", "gmail"}:
+        from distr.core.comms import format_client_message
+
+        sanitized = format_client_message(text, contact=target.contact, channel=target.channel)
+        if sanitized:
+            text = sanitized
     shaped = shape_reply(text, target.channel, contact=target.contact)
     # "Ask before messaging clients or others" (initiative_ask_external_comms). When it is on,
     # no client reply leaves without a person approving the exact text, in every posture.

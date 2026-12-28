@@ -1,8 +1,16 @@
 /*
- * DecisionsAI in-bundle interpreter.
+ * DecisionsAI in-bundle interpreter & Dock launcher.
  *
- * Homebrew/venv python re-execs Python.app, so TCC labels the process "Python".
- * This Mach-O stays inside decisions.app so System Settings shows DecisionsAI.
+ * Homebrew/venv python re-execs Python.app, so Activity Monitor, Dock, and TCC
+ * label the process "Python" with a Python icon. Running Python from this
+ * Mach-O inside decisions.app/Contents/MacOS/DecisionsAI binds the process to
+ * decisions.app/Contents/Info.plist and icon.icns.
+ *
+ * - Launched with no script args (e.g. Finder/Dock double-click, or only -psn_*):
+ *   delegates to <project_root>/bin/dock-app-launcher.sh, which starts
+ *   decisions-run.sh -> DecisionsAI bin/start.py.
+ * - Launched with args (e.g. DecisionsAI bin/start.py, DecisionsAI -c ...):
+ *   embeds libpython using the decisions virtualenv and runs Py_RunMain().
  */
 #include <Python.h>
 #include <libgen.h>
@@ -148,17 +156,58 @@ static int add_site_packages(const char *venv, const char *ver)
     return 0;
 }
 
+static int is_dock_launch_args(int argc, char **argv)
+{
+    if (argc <= 1) {
+        return 1;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (strncmp(argv[i], "-psn_", 5) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int exec_dock_launcher(const char *exe)
+{
+    char macos_dir[PATH_MAX];
+    char contents_dir[PATH_MAX];
+    char app_dir[PATH_MAX];
+    char project_root[PATH_MAX];
+    char launcher[PATH_MAX];
+
+    dirname_copy(exe, macos_dir, sizeof macos_dir);
+    dirname_copy(macos_dir, contents_dir, sizeof contents_dir);
+    dirname_copy(contents_dir, app_dir, sizeof app_dir);
+    dirname_copy(app_dir, project_root, sizeof project_root);
+
+    snprintf(launcher, sizeof launcher, "%s/bin/dock-app-launcher.sh", project_root);
+    setenv("DECISIONS_DOCK_APP", "1", 1);
+    setenv("DECISIONS_APP_BUNDLE", app_dir, 1);
+    setenv("DECISIONS_PROJECT_ROOT", project_root, 1);
+
+    char *const bash_argv[] = {"/bin/bash", launcher, NULL};
+    execv("/bin/bash", bash_argv);
+    perror("DecisionsAI: execv dock-app-launcher.sh failed");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     char exe[PATH_MAX];
     if (self_path(exe, sizeof exe) != 0) {
-        fprintf(stderr, "decisions-python: cannot resolve executable path\n");
+        fprintf(stderr, "DecisionsAI: cannot resolve executable path\n");
         return 1;
+    }
+
+    if (is_dock_launch_args(argc, argv)) {
+        return exec_dock_launcher(exe);
     }
 
     char venv[PATH_MAX];
     if (venv_root(venv, sizeof venv) != 0) {
-        fprintf(stderr, "decisions-python: venv not found (set DECISIONS_PYTHON)\n");
+        fprintf(stderr, "DecisionsAI: venv not found (set DECISIONS_PYTHON)\n");
         return 1;
     }
     setenv("VIRTUAL_ENV", venv, 0);
@@ -166,8 +215,22 @@ int main(int argc, char **argv)
     char home[PATH_MAX];
     char ver[16];
     if (python_home_from_venv(venv, home, sizeof home, ver, sizeof ver) != 0) {
-        fprintf(stderr, "decisions-python: cannot read %s/pyvenv.cfg\n", venv);
+        fprintf(stderr, "DecisionsAI: cannot read %s/pyvenv.cfg\n", venv);
         return 1;
+    }
+
+    /* Strip any macOS LaunchServices -psn_* arguments before passing to Python. */
+    char **clean_argv = calloc((size_t)argc + 1, sizeof(char *));
+    if (!clean_argv) {
+        fprintf(stderr, "DecisionsAI: out of memory\n");
+        return 1;
+    }
+    int clean_argc = 0;
+    clean_argv[clean_argc++] = argv[0];
+    for (int i = 1; i < argc; i++) {
+        if (strncmp(argv[i], "-psn_", 5) != 0) {
+            clean_argv[clean_argc++] = argv[i];
+        }
     }
 
     PyStatus status;
@@ -181,13 +244,31 @@ int main(int argc, char **argv)
     if (PyStatus_Exception(status)) {
         goto fail;
     }
-    status = PyConfig_SetBytesArgv(&config, argc, argv);
+    status = PyConfig_SetBytesString(&config, &config.prefix, venv);
+    if (PyStatus_Exception(status)) {
+        goto fail;
+    }
+    status = PyConfig_SetBytesString(&config, &config.exec_prefix, venv);
+    if (PyStatus_Exception(status)) {
+        goto fail;
+    }
+    status = PyConfig_SetBytesString(&config, &config.base_prefix, home);
+    if (PyStatus_Exception(status)) {
+        goto fail;
+    }
+    status = PyConfig_SetBytesString(&config, &config.base_exec_prefix, home);
+    if (PyStatus_Exception(status)) {
+        goto fail;
+    }
+    status = PyConfig_SetBytesArgv(&config, clean_argc, clean_argv);
     if (PyStatus_Exception(status)) {
         goto fail;
     }
 
     status = Py_InitializeFromConfig(&config);
     PyConfig_Clear(&config);
+    free(clean_argv);
+    clean_argv = NULL;
     if (PyStatus_Exception(status)) {
         Py_ExitStatusException(status);
     }
@@ -200,6 +281,7 @@ int main(int argc, char **argv)
 
 fail:
     PyConfig_Clear(&config);
+    free(clean_argv);
     Py_ExitStatusException(status);
     return 1;
 }

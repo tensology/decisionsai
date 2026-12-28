@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -524,11 +525,17 @@ def enforce_live_qa_gate(
             "skipped_non_git": True,
         }
 
+    # Legacy QA checks patch hygiene only. This cannot issue a Relay receipt.
+    command = ["git", "diff", "--check", "HEAD"]
+    check = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=30)
+    probe = dict(command=command, passed=check.returncode == 0, exit=check.returncode,
+                 output=(check.stdout + check.stderr).strip())
     gate = verify_frontier_worktree(
         worktree_path=folder,
         original_request=ticket_text,
         contract=contract,
-        test_passed=True,
+        test_passed=probe["passed"],
+        shadow_probe=lambda _: probe,
         audit_only=audit_only,
     )
     approved = bool(gate["approved_for_qa"])
@@ -544,6 +551,7 @@ def enforce_live_qa_gate(
         "approved_for_qa": approved,
         "patch_hash": gate["shadow_replay"]["patch_hash"],
         "rollback_verified": gate["shadow_replay"]["rollback_verified"],
+        "patch_check": probe,
         "findings": list(gate["blind_verifier"]["findings"]),
         "skipped_non_git": False,
     }

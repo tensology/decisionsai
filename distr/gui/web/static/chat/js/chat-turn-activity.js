@@ -101,7 +101,7 @@ function createTurnPanel(turn) {
     const events = Array.isArray(turn?.events) ? turn.events : [];
     const ack = events.find(event => event.event_type === 'acknowledgment');
     const latest = events[events.length - 1] || {};
-    const visibleSteps = events.filter(event => !['turn_started', 'acknowledgment', 'turn_completed'].includes(event.event_type)
+    const visibleSteps = events.filter(event => !['turn_started', 'acknowledgment', 'pre_tool_message', 'turn_completed'].includes(event.event_type)
         && (!isRoutineShellStep(event) || isFailedTurnStep(event)));
     const panel = document.createElement('section');
     panel.className = `turn-panel turn-panel--${escapeHtml(turn.status || 'running')}`;
@@ -150,11 +150,43 @@ function insertTurnPanel(panel, turnId) {
     }
 }
 
+function syncTurnPreToolMessages(turn, panel) {
+    if (!chatMessages || !turn || turn.turn_id == null) return;
+    const turnId = Number(turn.turn_id);
+    [...chatMessages.querySelectorAll(`.message.pre-tool-message[data-pre-tool-turn-id="${turnId}"]`)]
+        .forEach(node => node.remove());
+    const events = (Array.isArray(turn.events) ? turn.events : []).filter(
+        ev => ev && ev.event_type === 'pre_tool_message' && String(ev.summary || '').trim()
+    );
+    if (!events.length) return;
+    const userAnchor = [...chatMessages.querySelectorAll(`[data-turn-chat-id="${turnId}"]`)]
+        .find(node => node.classList.contains('user'));
+    let insertAfter = userAnchor && userAnchor.parentNode === chatMessages ? userAnchor : null;
+    events.forEach(ev => {
+        const bubble = createMessageElement({
+            role: 'assistant',
+            content: String(ev.summary || '').trim(),
+            timestamp: ev.timestamp || turn.started_at,
+            chat_row_id: turnId,
+        });
+        bubble.classList.add('pre-tool-message');
+        bubble.dataset.preToolTurnId = String(turnId);
+        bubble.dataset.preToolEventId = String(ev.event_id || '');
+        if (panel && panel.parentNode === chatMessages) {
+            chatMessages.insertBefore(bubble, panel);
+        } else if (insertAfter) {
+            insertDomNodeAfter(bubble, insertAfter);
+            insertAfter = bubble;
+        }
+    });
+}
+
 function upsertTurnPanel(turn) {
     if (!turn || turn.turn_id == null || !chatMessages) return;
     const prior = document.getElementById(`turnPanel-${Number(turn.turn_id)}`);
     if (!turnHasWorkActivity(turn)) {
         if (prior) prior.remove();
+        syncTurnPreToolMessages(turn, null);
         return;
     }
     const replacement = createTurnPanel(turn);
@@ -173,6 +205,7 @@ function upsertTurnPanel(turn) {
         prior.remove();
     }
     insertTurnPanel(replacement, turn.turn_id);
+    syncTurnPreToolMessages(turn, replacement);
     // Durable activity supersedes legacy tool/workflow cards for the same turn.
     [...chatMessages.querySelectorAll(`.message.activity[data-turn-chat-id="${Number(turn.turn_id)}"]`)]
         .forEach(node => node.remove());
@@ -262,6 +295,10 @@ function handleChatTurnEvent(msg) {
     chatTurnStateById.set(Number(turn.turn_id), turn);
     updatePrimaryAgentActivity(msg.chat_id, !turnIsTerminal(turn));
     upsertTurnPanel(turn);
+    if (event.event_type === 'pre_tool_message') {
+        const liveStream = document.getElementById('streamingAssistantMessage');
+        if (liveStream) liveStream.remove();
+    }
     updateTurnComposerState();
     scheduleTurnElapsedUpdates();
     const announcement = document.querySelector(`#turnPanel-${Number(turn.turn_id)} .turn-panel-announcement`);

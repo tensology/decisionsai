@@ -13,7 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=ROOT / "distr/gui/web/static"), name="static")
 app.mount("/workflows/static", StaticFiles(directory=ROOT / "distr/gui/web/static/workflows"), name="workflow_static")
-app.mount("/tickets/static", StaticFiles(directory=ROOT / "distr/gui/web/static/kanban"), name="ticket_static")
+_ticket_static = ROOT / "distr/gui/web/static/kanban"
+if not _ticket_static.is_dir():
+    _ticket_static = ROOT / "distr/gui/web/static/board"
+if _ticket_static.is_dir():
+    app.mount("/tickets/static", StaticFiles(directory=_ticket_static), name="ticket_static")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 templates = Jinja2Templates(directory=ROOT / "distr/gui/web/templates")
 

@@ -80,3 +80,34 @@ def test_stub_executable_path_is_not_python_app(tmp_path):
     assert "Python.app" not in lines[0]
     assert "Python.app" not in lines[1]
     assert "decisions-python" in Path(lines[0]).name
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dock_script_resolves_project_from_both_locations(tmp_path, legacy):
+    project = tmp_path / "Project with spaces"
+    bundle = project / "decisions.app"
+    scripts = project / "bin"
+    scripts.mkdir(parents=True)
+    target = bundle / "Contents/MacOS/decisions" if legacy else scripts / "dock-app-launcher.sh"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "bin/dock-app-launcher.sh", target)
+    (scripts / "decisions-env.sh").touch()
+    runner = scripts / "decisions-run.sh"
+    runner.write_text('printf "%s\\n" "$DECISIONS_PROJECT_ROOT" "$DECISIONS_APP_BUNDLE" > "$HOME/probe"\n')
+    runner.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), VENV_PYTHON=sys.executable,
+               DECISIONS_PROJECT_ROOT="/stale", DECISIONS_APP_BUNDLE="/stale")
+    subprocess.run(["/bin/bash", str(target)], check=True, cwd="/", env=env, timeout=10)
+    assert (tmp_path / "probe").read_text().splitlines() == [str(project.resolve()), str(bundle.resolve())]
+
+
+def test_application_sidecar_health_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    from distr.core.agent.tools.input import sidecar_http
+    from distr.gui.web.server import create_app
+
+    monkeypatch.setattr(sidecar_http, "sidecar_health", lambda timeout: {"ok": True, "arch": "fixture"})
+    client = TestClient(create_app())
+    response = client.get("/api/sidecar/health")
+    assert response.status_code == 200
+    assert response.json()["sidecar_ok"] and response.json()["arch"] == "fixture"

@@ -9,6 +9,7 @@ import logging
 import time
 
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtCore import QTimer as QTimer  # Public hook used by the audio event timer proxy.
 
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
@@ -181,7 +182,8 @@ class EventHandlerMixin(
             lip = getattr(getattr(self, 'oracle_window', None), '_lip_sync', None)
             if (lip and getattr(self, '_tts_active_sessions', 0) > 0
                     and data.get('playback_id') == self._tts_current_playback_id):
-                lip.schedule_phones(data['play_at'], data['phones'])
+                scope = {'skin': data['skin']} if data.get('skin') else {}
+                lip.schedule_phones(data['play_at'], data['phones'], **scope)
         elif event == 'tts_level':
             self._evt_tts_level(data)
         elif event in ('tts_started', 'playback_finished', 'tts_stopped', 'tts_error'):
@@ -244,10 +246,18 @@ class EventHandlerMixin(
         elif event == 'send_to_telegram':
             self._evt_send_to_telegram(data)
         elif event == 'telegram_run_record':
-            from distr.core.telegram_run_record import run_record_for
+            from distr.core.telegram_run_record import run_record_for, work_digest_for
             manager = getattr(self, "telegram_manager", None)
             if manager is not None:
-                run_record_for(manager).update(data["key"], data["text"])
+                if data.get("kind") == "success" and not data.get("stop_receipt"):
+                    work_digest_for(manager).enqueue(
+                        key=str(data.get("key") or ""),
+                        text=str(data.get("text") or ""),
+                        kind="success",
+                        title=str(data.get("title") or ""),
+                    )
+                else:
+                    run_record_for(manager).update(data["key"], data["text"])
             else:
                 logger.warning("Telegram run record manager unavailable")
         elif event == 'input_delivery_result':

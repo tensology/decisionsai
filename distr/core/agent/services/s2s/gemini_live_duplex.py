@@ -82,6 +82,7 @@ def build_create_payload(
     voice_name: str = "Aoede",
     language_code: str | None = None,
     speak: bool = True,
+    media_resolution: str | None = None,
 ) -> dict[str, Any]:
     """Build the ``interaction.create`` wire frame with DecisionsAI i18n steering.
 
@@ -91,6 +92,10 @@ def build_create_payload(
     (``live_tts_enabled=False``), the required wire ``speech_config`` is still
     sent so Gemini streams live user/model transcripts and tool calls for the
     on-screen prompt/caption pill while local audio playback stays muted.
+
+    Optional ``media_resolution`` (e.g. ``"MEDIA_RESOLUTION_HIGH"`` from Opensky
+    commit ``a69d3e7``) requests higher-detail video frame tokenization (~527 tokens
+    vs ~70 default) for accurate small-button targeting during active desktop sessions.
     """
     _ = speak
     lang_block = llm_language_instruction(language_code)
@@ -98,13 +103,16 @@ def build_create_payload(
     speech_entry: dict[str, Any] = {"voice": voice_name}
     if language_code and str(language_code).strip():
         speech_entry["language"] = str(language_code).strip()
+    gen_cfg: dict[str, Any] = {
+        "speech_config": [speech_entry],
+    }
+    if media_resolution and str(media_resolution).strip():
+        gen_cfg["media_resolution"] = str(media_resolution).strip()
     payload: dict[str, Any] = {
         "event_type": "interaction.create",
         "model": model,
         "store": False,
-        "generation_config": {
-            "speech_config": [speech_entry],
-        },
+        "generation_config": gen_cfg,
     }
     if combined_instruction:
         payload["system_instruction"] = combined_instruction
@@ -117,6 +125,35 @@ def build_create_payload(
             normalized_tools.append(entry)
         payload["tools"] = normalized_tools
     return payload
+
+
+def format_partial_plan_tail(
+    executed_steps: Sequence[str],
+    remaining_steps: Sequence[str],
+    *,
+    pause_reason: str = "waiting_for_fresh_screen",
+) -> dict[str, Any]:
+    """Build a structured partial-plan response for Gemini Live (Opensky commit 5ff484f, MIT).
+
+    Prevents Gemini Live from thinking a paused multi-step batch finished completely by
+    explicitly listing which steps executed and which tail steps are still pending.
+    """
+    done = [str(s) for s in executed_steps if str(s).strip()]
+    left = [str(s) for s in remaining_steps if str(s).strip()]
+    return {
+        "partial_execution": bool(left),
+        "executed_count": len(done),
+        "executed_steps": done,
+        "remaining_count": len(left),
+        "remaining_steps": left,
+        "pause_reason": str(pause_reason or "waiting_for_fresh_screen"),
+        "note": (
+            f"Ran {len(done)} step(s); {len(left)} step(s) still pending ({pause_reason}): "
+            + ", ".join(left[:5])
+            if left
+            else f"Completed all {len(done)} step(s)."
+        ),
+    }
 
 
 def parse_wire_event(
@@ -440,17 +477,26 @@ class GeminiLiveDuplexSession:
         )
         return True
 
-    async def send_tool_result(self, call_id: str, name: str, result: Any, *, is_error: bool = False) -> None:
+    async def send_tool_result(
+        self,
+        call_id: str,
+        name: str,
+        result: Any,
+        *,
+        is_error: bool = False,
+        scheduling: str | None = None,
+    ) -> None:
         self.trigger_video_burst()
-        await self._send_json(
-            {
-                "event_type": "function_result",
-                "call_id": call_id,
-                "name": name,
-                "result": result,
-                "is_error": bool(is_error),
-            }
-        )
+        frame: dict[str, Any] = {
+            "event_type": "function_result",
+            "call_id": call_id,
+            "name": name,
+            "result": result,
+            "is_error": bool(is_error),
+        }
+        if scheduling and str(scheduling).strip():
+            frame["scheduling"] = str(scheduling).strip().upper()
+        await self._send_json(frame)
 
     async def send_text_input(self, text: str) -> None:
         """Send a compact structured text turn (used to resume after slow-tool socket suspension)."""

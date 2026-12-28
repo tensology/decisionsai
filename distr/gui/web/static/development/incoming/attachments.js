@@ -216,6 +216,6 @@ export function mailAttachmentBarHtml(conversation, escapeHtml) {
         const disabled = url ? '' : ' disabled';
         return `<button type="button" class="incoming-mail-attach-chip"${disabled} data-file-preview="${payload}" title="${escapeHtml(name)}">${thumb}<span class="incoming-mail-attach-name">${escapeHtml(name)}</span></button>`;
     }).join('');
-    // Up to three rows of full-name chips; more columns scroll horizontally.
-    return `<div class="incoming-mail-attachment-bar" aria-label="Attachments"><div class="incoming-mail-attachment-bar-track" style="--attach-rows:${Math.min(attachments.length, 3)}">${items}</div></div>`;
+    // Single horizontal row of attachment chips with horizontal scroll when overflowing.
+    return `<div class="incoming-mail-attachment-bar" aria-label="Attachments"><div class="incoming-mail-attachment-bar-track">${items}</div></div>`;
 }

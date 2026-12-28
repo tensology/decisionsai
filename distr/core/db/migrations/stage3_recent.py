@@ -950,4 +950,12 @@ def run_stage3_migrations():
     except Exception as e:
         logger.debug(f"schedule_blocks migration: {e}")
 
+    try:
+        from distr.core.db.planning_engine import ensure_planning_engine_tables
+
+        ensure_planning_engine_tables(engine)
+        logger.info("Ensured planning_engine tables exist")
+    except Exception as e:
+        logger.debug(f"planning_engine migration: {e}")
+
 

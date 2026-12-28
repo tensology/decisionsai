@@ -20,6 +20,12 @@ import uuid
 from distr.core.execution_router import TaskBudgetGuard
 from distr.core.safety.acting_lease import desktop_acting_lease
 from distr.core.safety.stop_intent import LifecycleIntent, match_stop_intent
+from distr.core.agent.services.live.flight_template_recorder import (
+    FlightTemplate,
+    FlightTemplateLesson,
+    FlightTemplateReplayer,
+    ReplayResult,
+)
 from distr.core.agent.services.live.watchers import (
     AXWindowWatcher,
     BaseWatcher,
@@ -200,6 +206,16 @@ class FlightPlanManager:
         self._lock = threading.RLock()
         self._plans: dict[str, _FlightPlanRuntime] = {}
         self._in_interrupt_cascade = False
+        self._global_status_listeners: dict[str, Callable[[dict[str, Any]], None]] = {}
+
+    def register_status_listener(self, key: str, callback: Callable[[dict[str, Any]], None]) -> None:
+        """Register a global status listener (e.g. TelegramFlightTicker) invoked on every plan transition."""
+        with self._lock:
+            self._global_status_listeners[str(key)] = callback
+
+    def unregister_status_listener(self, key: str) -> None:
+        with self._lock:
+            self._global_status_listeners.pop(str(key), None)
 
     def has_active_plan(self) -> bool:
         with self._lock:
@@ -281,6 +297,13 @@ class FlightPlanManager:
         if rt.on_status is not None:
             try:
                 rt.on_status(payload)
+            except Exception:
+                pass
+        with self._lock:
+            listeners = list(self._global_status_listeners.values())
+        for fn in listeners:
+            try:
+                fn(payload)
             except Exception:
                 pass
 
@@ -511,6 +534,55 @@ class FlightPlanManager:
         if intent.kind == "status":
             return self.status()
         return None
+
+    def save_template(self, template: FlightTemplate) -> dict[str, Any]:
+        """Persist a zero-secret FlightTemplate in the manager's template registry."""
+        with self._lock:
+            if not hasattr(self, "_templates"):
+                self._templates: dict[str, FlightTemplate] = {}
+            self._templates[template.name] = template
+        return {
+            "ok": True,
+            "name": template.name,
+            "steps": len(template.steps),
+            "required_params": list(template.required_placeholders()),
+        }
+
+    def get_template(self, name: str) -> Optional[FlightTemplate]:
+        with self._lock:
+            templates = getattr(self, "_templates", {})
+            return templates.get(str(name or "").strip().lower())
+
+    def list_templates(self) -> list[dict[str, Any]]:
+        with self._lock:
+            templates = getattr(self, "_templates", {})
+            return [
+                {
+                    "name": t.name,
+                    "steps": len(t.steps),
+                    "required_params": list(t.required_placeholders()),
+                }
+                for t in templates.values()
+            ]
+
+    def replay_template(
+        self,
+        name: str,
+        *,
+        replayer: FlightTemplateReplayer,
+        params: Optional[Mapping[str, str]] = None,
+    ) -> ReplayResult:
+        tpl = self.get_template(name)
+        if tpl is None:
+            return ReplayResult(
+                ok=False,
+                status="refused",
+                reason=f"unknown_template:{name}",
+                clicks_sent=(),
+                approvals_requested=(),
+                steps_executed=0,
+            )
+        return replayer.replay(tpl, params=params)
 
 
 flight_plan_manager = FlightPlanManager()

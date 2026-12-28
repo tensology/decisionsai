@@ -2,6 +2,7 @@ import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
 import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, insertLibraryWire, lintStencilPage, moveWidget, rankInsertEntries, removeWidget, removeWidgets, renderMiniBlockThumb, SECTION_PRESETS, WIDGETS, wrapWidget, wrapWidgets } from './page-designer-source.js?v=20261213-affine-p2';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 import { loadLibrary } from './library-panel.js?v=20261205-plan1';
+export { mountLivePageStudio } from './live-page-studio.js?v=20261227-pen-p4';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -18,10 +19,11 @@ const GLYPHS = {
     heading: 'H', text: 'T', button: '⊡', input: '▭', link: '↗', image: '▧', note: '✎',
 };
 
-export function artboardWidthControls({ includeBoth = false } = {}) {
+export function artboardWidthControls({ includeBoth = false, includeSplit = false } = {}) {
     return `<div class="plan-design-viewport" role="group" aria-label="Artboard width">
         <button type="button" data-width="wide">Desktop</button>
         <button type="button" data-width="phone">Phone</button>
+        ${includeSplit ? '<button type="button" data-width="split" title="Desktop and Phone side by side">Split</button>' : ''}
         ${includeBoth ? '<button type="button" data-width="both" title="Edit Desktop alongside a live Phone preview">Both</button>' : ''}
     </div>`;
 }

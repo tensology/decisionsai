@@ -73,9 +73,11 @@ def _telegram_summary(report, kind, title=""):
             if kind == "success" and re.search(r"can't call it done|Required verification has not passed|Inspect the recorded checks", sentence, re.I):
                 continue
             if re.match(r"Checks were skipped:", sentence, re.I):
-                if not re.search(r"required|failed|incomplete|missing", sentence, re.I):
+                if not re.search(r"required|failed|incomplete|missing", sentence, re.I) or re.search(r"no checks were required", sentence, re.I):
                     continue
                 sentence = re.sub(r"^Checks were skipped:\s*", "", sentence, flags=re.I)
+            if re.search(r"\bno checks were required for this request\b|\band no checks ran\b", sentence, re.I):
+                continue
             if re.search(r"\b(?:I'm starting|I am starting|I'm running|now I'm|I'm recording|percent done)\b", sentence, re.I):
                 continue
             sentence = humanize(sentence, max_len=220).replace("\u2014", ",").replace("\u2013", "-").strip()
@@ -146,9 +148,12 @@ def _telegram_summary(report, kind, title=""):
     if warnings and re.search(r"\b(?:drive|disk|space|archive)\b", " ".join(warnings), re.I):
         action = "The archive drive is almost full, so please free some space before the next run."
     else:
-        action = requests[0] if requests else "Nothing needs you."
+        action = requests[0] if requests else ""
     outcome = re.split(r",?\s+but\s+", outcomes[0], maxsplit=1, flags=re.I)[0].rstrip(".!?") + "." if warnings else outcomes[0]
-    return named(" ".join(dict.fromkeys([outcome, action])))
+    if re.match(r"^(?:the work finished|finished)\.?$", outcome, re.I):
+        outcome = "Finished cleanly."
+    parts = [p for p in dict.fromkeys([outcome, action]) if p]
+    return named(" ".join(parts))
 
 
 def _run_context(run_id=None, execution_session_id=None):
@@ -387,14 +392,6 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
     text = _telegram_summary(redact_text(redact_stop_report(str(summary or "") + ("\n" + cause if cause else "")), limit=20000), kind, title)
     if not text:
         return
-    try:
-        from distr.core.receipts import get_run_receipt_footer
-
-        receipt_footer = get_run_receipt_footer(run_id=run_id, execution_session_id=execution_session_id)
-        if receipt_footer and receipt_footer not in text:
-            text = f"{text}\n{receipt_footer}"
-    except Exception:
-        logger.debug("Could not append receipt footer to Telegram run record", exc_info=True)
     # Claim before queueing so concurrent ledger/thread completions cannot flood it.
     with _NOTICE_LOCK:
         seen = _NOTICES[key]
@@ -404,7 +401,7 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
         text = metadata.setdefault("texts", {}).setdefault(kind, text)
         seen.add(kind)
         metadata["kinds"][text] = kind
-    payload = {"key": key, "text": text}
+    payload = {"key": key, "text": text, "kind": kind, "title": title}
     try:
         if (run_id and kind in {"success", "failure"} and not stop_receipt_id
                 and event_type in {"completed", "workflow_run_completed", "workflow_run_failed"}):
@@ -447,6 +444,177 @@ def has_run_notice(keys, *, kinds=None):
             and any(meta["group"] is group for group in _NOTICES.values())
             for meta in _CARD_CONTEXT.values()
         )
+
+
+DIGEST_COALESCE_SECONDS = 150.0  # Wait 2.5 minutes for related jobs to finish together
+DIGEST_MAX_WAIT_SECONDS = 180.0  # Never hold completed updates longer than 3 minutes
+
+
+def _clean_digest_line(text: str) -> str:
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    clean = clean.replace("\u2014", " - ").replace("\u2013", "-")
+    clean = re.sub(r"\s*\bThread\s*#?\d+\b\s*[-:]?\s*", " ", clean, flags=re.I)
+    clean = re.sub(r"\b\d+\s+actions?\s*·\s*\d+\s+verified\b", "", clean, flags=re.I)
+    clean = re.sub(r"\s+", " ", clean).strip(" -")
+    return clean
+
+
+class TelegramWorkDigest:
+    """Coalesce bursts of completed work notifications into one natural Telegram update."""
+
+    def __init__(
+        self,
+        manager,
+        *,
+        coalesce_seconds: float = DIGEST_COALESCE_SECONDS,
+        max_wait_seconds: float = DIGEST_MAX_WAIT_SECONDS,
+        clock=time.monotonic,
+        schedule=None,
+        llm_rewriter=None,
+    ):
+        self.manager = manager
+        self.coalesce_seconds = float(coalesce_seconds)
+        self.max_wait_seconds = float(max_wait_seconds)
+        self.clock = clock
+        self.schedule = schedule or TelegramRunRecord._schedule
+        self.llm_rewriter = llm_rewriter
+        self.lock = threading.RLock()
+        self.items: list[dict] = []
+        self.seen_keys: set[str] = set()
+        self.first_queued_at: float | None = None
+        self.timer = None
+
+    def enqueue(
+        self,
+        *,
+        key: str,
+        text: str,
+        kind: str = "success",
+        project_name: str = "",
+        title: str = "",
+    ) -> bool:
+        clean_text = _clean_digest_line(text)
+        if not clean_text:
+            return False
+        norm_kind = str(kind or "success").strip().lower()
+        dedupe = str(key or "").strip().lower() or clean_text.lower()
+        now = self.clock()
+        should_flush_now = False
+
+        with self.lock:
+            if dedupe in self.seen_keys:
+                # Replace an earlier generic line with a richer one for the same job.
+                for item in self.items:
+                    if item["dedupe"] == dedupe:
+                        if len(clean_text) > len(item["text"]) or norm_kind in {"failure", "input"}:
+                            item["text"] = clean_text
+                            item["kind"] = norm_kind
+                        break
+            else:
+                self.seen_keys.add(dedupe)
+                self.items.append({
+                    "dedupe": dedupe,
+                    "text": clean_text,
+                    "kind": norm_kind,
+                    "project": str(project_name or "").strip(),
+                    "title": str(title or "").strip(),
+                })
+                if self.first_queued_at is None:
+                    self.first_queued_at = now
+
+            if norm_kind in {"failure", "input"}:
+                should_flush_now = True
+            else:
+                if self.timer is not None:
+                    try:
+                        self.timer.cancel()
+                    except Exception:
+                        pass
+                    self.timer = None
+                elapsed = now - (self.first_queued_at or now)
+                remaining_max = max(0.0, self.max_wait_seconds - elapsed)
+                delay = min(self.coalesce_seconds, remaining_max)
+                if delay <= 0:
+                    should_flush_now = True
+                else:
+                    self.timer = self.schedule(delay, self.flush)
+
+        if should_flush_now:
+            self.flush()
+        return True
+
+    def format_digest(self, items: list[dict], *, llm_rewriter=None) -> str:
+        if not items:
+            return ""
+        from distr.core.comms.voice_writer import (
+            group_completed_digest_items,
+            polish_digest_message,
+        )
+
+        rewriter = llm_rewriter if llm_rewriter is not None else self.llm_rewriter
+        attention = [i for i in items if i["kind"] in {"failure", "input"}]
+        completed = [i for i in items if i["kind"] not in {"failure", "input"}]
+
+        if len(items) == 1:
+            only = items[0]
+            line = only["text"]
+            if only["kind"] == "success" and not re.search(r"nothing needs|nothing needed|please |check ", line, re.I):
+                fallback = f"{line} Nothing needs your attention."
+            else:
+                fallback = line
+            return polish_digest_message(items, deterministic_fallback=fallback, llm_rewriter=rewriter)
+
+        sections: list[str] = []
+        if attention:
+            header = "Needs your attention:"
+            bullets = [f"- {item['text']}" for item in attention]
+            sections.append(header + "\n" + "\n".join(bullets))
+        if completed:
+            grouped_lines = group_completed_digest_items(completed)
+            if len(grouped_lines) == 1 and len(completed) > 1 and not attention:
+                sections.append(grouped_lines[0])
+            else:
+                count = len(completed)
+                header = f"Finished ({count} {'job' if count == 1 else 'jobs'}):"
+                bullets = [f"- {line}" for line in grouped_lines]
+                sections.append(header + "\n" + "\n".join(bullets))
+        if not attention:
+            sections.append("Everything finished cleanly; nothing needs your attention.")
+        fallback = "\n\n".join(sections)
+        return polish_digest_message(items, deterministic_fallback=fallback, llm_rewriter=rewriter)
+
+    def flush(self) -> bool:
+        with self.lock:
+            if self.timer is not None:
+                try:
+                    self.timer.cancel()
+                except Exception:
+                    pass
+                self.timer = None
+            if not self.items:
+                return False
+            batch = list(self.items)
+            self.items.clear()
+            self.seen_keys.clear()
+            self.first_queued_at = None
+
+        body = self.format_digest(batch)
+        if not body:
+            return False
+        try:
+            self.manager.send_to_telegram(text=body)
+            return True
+        except Exception:
+            logger.warning("Failed to send coalesced Telegram work digest", exc_info=True)
+            return False
+
+
+def work_digest_for(manager) -> TelegramWorkDigest:
+    digest = getattr(manager, "_telegram_work_digest", None)
+    if not isinstance(digest, TelegramWorkDigest):
+        digest = TelegramWorkDigest(manager)
+        manager._telegram_work_digest = digest
+    return digest
 
 
 def run_record_for(manager):

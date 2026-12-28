@@ -240,6 +240,22 @@ def classify_tool_result_status(result: Optional[str], requested_status: str = "
     return requested
 
 
+def _effective_instruction_hint(
+    tool_name: str,
+    instruction_hint: Optional[str],
+    metadata: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    if instruction_hint and not instruction_hint.startswith("["):
+        return instruction_hint
+    if (tool_name or "").strip() == "execute_code" and isinstance(metadata, dict):
+        args = metadata.get("arguments")
+        if isinstance(args, dict):
+            desc = " ".join(str(args.get("description") or "").split()).strip()
+            if desc:
+                return desc[:72].rstrip() + ("…" if len(desc) > 72 else "")
+    return instruction_hint
+
+
 def _chat_title(tool_name: str, result: Optional[str], instruction_hint: Optional[str]) -> str:
     if instruction_hint and not instruction_hint.startswith("["):
         return instruction_hint
@@ -483,6 +499,7 @@ def record_tool_execution(
     # New durable lifecycle. Providers which call ``record_tool_start`` before
     # execution update that exact event here; legacy completion-only callers
     # still get a valid start→terminal pair instead of losing activity.
+    effective_hint = _effective_instruction_hint(tool_name, instruction_hint, metadata)
     try:
         if (status or "").lower() == "routed":
             raise StopIteration
@@ -501,7 +518,7 @@ def record_tool_execution(
             lifecycle_event_id, _, _ = start_tool(
                 int(chat_id),
                 tool_name,
-                title=_tool_activity_title(tool_name, result, instruction_hint),
+                title=_tool_activity_title(tool_name, result, effective_hint),
                 summary="Running…",
                 metadata={
                     "routing_path": routing_hint or routing_path or "",
@@ -554,7 +571,7 @@ def record_tool_execution(
         tool_name,
         result,
         status,
-        instruction_hint,
+        effective_hint,
         user_text,
         routing_hint if routing_hint is not None else routing_path,
         turn_chat_id=turn_chat_id,
@@ -596,13 +613,14 @@ def record_tool_start(
     """Persist and broadcast a running tool event before side effects begin."""
     if not chat_id:
         return None
+    effective_hint = _effective_instruction_hint(tool_name, instruction_hint, metadata)
     try:
         from distr.core.chat_turns import start_tool
 
         event_id, _, _ = start_tool(
             int(chat_id),
             tool_name,
-            title=_chat_title(tool_name, None, instruction_hint),
+            title=_chat_title(tool_name, None, effective_hint),
             summary="Running…",
             metadata={"routing_path": routing_path or "", **(metadata or {})},
         )

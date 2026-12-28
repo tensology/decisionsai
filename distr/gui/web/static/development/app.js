@@ -34,7 +34,7 @@ import { createSidebar } from './sidebar/index.js?v=20261226-video-ux1';
 
 import { createAutomations } from './automations/index.js?v=20261226-cal-clean1';
 
-import { createIncoming } from './incoming/index.js?v=20261224-perf-r3';
+import { createIncoming } from './incoming/index.js?v=20261228-incoming-r4';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
@@ -54,7 +54,7 @@ import { createThreadsComposer } from './threads/composer/index.js?v=20261213-or
 
 import { createThreadCliMode } from './threads/cli-mode.js?v=20261111-nav-apply-chrome12';
 
-import { createThreadsInspector } from './threads/inspector/index.js?v=20261222-wave1';
+import { createThreadsInspector } from './threads/inspector/index.js?v=20261227-relay2';
 
 // Composition root: shared catalog and thread context, feature interfaces, navigation.
 
@@ -3111,6 +3111,9 @@ const threads_transcript = createThreadsTranscript({
         },
         get workflows() {
             return state.workflows;
+        },
+        get changeReview() {
+            return state.changeReview;
         }
     },
     actions: {
@@ -3122,7 +3125,9 @@ const threads_transcript = createThreadsTranscript({
         resolveInteraction: (...args) => threads_composer.resolveInteraction(...args),
         statusLabel: (...args) => statusLabel(...args),
         workflowRunId: (...args) => workflowRunId(...args),
-        workflowStepList: (...args) => workflows.workflowStepList(...args)
+        workflowStepList: (...args) => workflows.workflowStepList(...args),
+        openDiffDrawer: (path, triggerEl) => diff_drawer.open(path, triggerEl),
+        ensureChangeReview: () => threads_inspector.loadChangeReview?.()
     },
     el,
     token

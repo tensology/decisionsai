@@ -17,9 +17,12 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - Hold `Option + Command` on macOS to talk to DecisionsAI, or `Control + Command` to dictate into any app.
 - Link Telegram under **Settings -> Advanced**, then send `remote` to your bot for live mobile control.
 
-## [2.12.1] - 2026-12-27
+## [2.12.1] - 2026-12-28
 
 ### New Feature
+- **Desktop Hot-Corner Mission Control HUD**: Rebuilt the floating top-left desktop sidebar into a live cockpit with an active timer strip and one-click pause, inline workflow approval checkpoints, live badge counts, a filter and quick-capture bar (`> prompt`), `All / Active / Pinned` scope tabs, non-blocking background sync, and direct native terminal start/stop without bouncing to the browser.
+- **Live Time Perspective & Complete Spoken Transcripts**: The conversational agent now gets fresh local clock, daypart, weekday/weekend, and elapsed-gap context on every turn while keeping prompt caching intact. Startup greetings are now logged into the orchestrator's chat history, and pre-tool spoken replies stay stacked above the Activity block instead of vanishing.
+- **Adaptive Relay, Swarm Runtime & Planning Engine**: Added the durable board scheduler and adaptive/distributed relay engine with budget and learning tracking, multi-agent Development swarm orchestration, Live Page Studio inspector with Open Pencil sync, expanded Telegram mobile control, and streaming incremental push-to-talk transcription.
 - **Music, Sound Effects & Voiceover Generation**: You can now generate music tracks, sound effects, and voiceovers directly in Cutroom and while building projects in Development. Pick your defaults under Settings -> LLMs -> Sound & Music using Kie.ai (including Suno music and ElevenLabs sound effects), Pixazo, fal.ai, Google Lyria, ElevenLabs, AssemblyAI TTS-1.1, direct Suno, or free offline local fallbacks.
 - **Expanded Video & Media Providers**: Added support for direct Kling, fal.ai, Suno, and Higgsfield under Settings -> Third Party Vendors, with clear cost labels so you can tell lower-cost aggregators apart from expensive direct providers before running a job.
 - **Avatar Lip-Sync & On-Demand Skin Packs**: Avatars now support lip-sync while speaking, and extra avatar packs download on demand so fresh installs stay light.
@@ -35,6 +38,9 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - **Deep Codebase Cleanup & Refactoring**: Split oversized internal modules into smaller, cleaner parts, removed dead code, tightened memory and storage maintenance, and hardened automatic database backups so the app stays fast and steady over long sessions.
 
 ### Fixed
+- **Push-to-Talk & Dictation Hardening**: Fixed Agent push-to-talk dropping opening words while holding the hotkey, added a 250ms post-release tail drain so final syllables are no longer cut off in Agent PTT or Dictation, fixed pre-roll audio ordering, and extended the warm mic window between turns.
+- **Avatar Lip-Sync for Laughter & Prosody**: Fixed avatar mouths freezing neutral during chuckles, laughter, sighs, and other non-verbal prosody by blending live audio energy smoothly whenever phoneme recognition sees a pause gap.
+- **Proactive Incoming Actions**: Reworked the Proactive card menu into a clean borderless `Actions` dropdown (`Open in Development`, `Ask Agent`, `Copy note`), fixed `Ask Agent` dispatch to the active agent, added clipboard fallback with confirmation, and surfaced errors via toast.
 - **Remote App & Voice Stability**: Tightened security and reliability for the mobile Remote connection and smoothed out live voice playback and avatar switching.
 - **Chat Checklist Reset, Avatar Contrast & Route Stability**: Cleared old step checklists automatically when starting a new turn in chat, softened the chat background avatar opacity so messages are easier to read, and fixed Development routes and resource leaks after the cleanup pass.
 

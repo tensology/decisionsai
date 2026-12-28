@@ -150,6 +150,10 @@ class EventsChatAudioMixin:
             if (
                 time.time() < self._tts_interrupt_barrier_until
                 and self._tts_active_sessions <= 0
+                and (
+                    not playback_id
+                    or playback_id == getattr(self, "_tts_last_interrupted_playback_id", None)
+                )
             ):
                 logger.warning(
                     "[EVENT QUEUE] Ignoring stale tts_started during interrupt barrier playback_id=%s",
@@ -172,16 +176,21 @@ class EventsChatAudioMixin:
                 )
                 return
 
-            # Dedup bursty duplicate starts (e.g., direct speak + provider start).
-            # Some paths emit two near-identical tts_started events within ~1s,
-            # which creates double session accounting and choppy/non-fluid playback.
+            # Dedup bursty duplicate starts only when they share the same playback_id
+            # (or have no distinct transport playback_id). A genuinely new transport
+            # playback_id (e.g. second response right after barge-in in continuous mode)
+            # must always adopt the new playback_id so lip-sync levels are never dropped.
             dedup_key = ('tts_started',)
             now = time.time()
             last_time = self._event_dedup_cache.get(dedup_key, 0)
             player_visible = bool(
                 hasattr(self, 'player_window') and self.player_window and self.player_window.isVisible()
             )
-            if now - last_time < 1.2 and self._tts_active_sessions > 0:
+            if (
+                now - last_time < 1.2
+                and self._tts_active_sessions > 0
+                and (not playback_id or playback_id == self._tts_current_playback_id)
+            ):
                 logger.debug(
                     "[EVENT QUEUE] Dedup: skipping duplicate tts_started (dt=%.3fs active_sessions=%d visible=%s)",
                     now - last_time,
@@ -307,6 +316,7 @@ class EventsChatAudioMixin:
             if interrupted or duration <= 0.0:
                 logger.info("[EVENT QUEUE] TTS interrupted (duration <= 0), closing player immediately")
                 self._tts_interrupt_barrier_until = time.time() + 0.5
+                self._tts_last_interrupted_playback_id = data.get("playback_id") or self._tts_current_playback_id
                 self._tts_active_sessions = 0
                 self._tts_pending_non_interrupt_closes = 0
                 self._tts_current_playback_id = None
@@ -418,19 +428,45 @@ class EventsChatAudioMixin:
 
     def _evt_tts_level(self, data: dict) -> None:
         """Drive the player's waveform and avatar lip-sync from the TTS output RMS tap."""
-        if getattr(self, '_tts_active_sessions', 0) <= 0:
-            return
         if not isinstance(data, dict):
-            return
-        if data.get('playback_id') and data['playback_id'] != getattr(self, '_tts_current_playback_id', None):
             return
         levels = data.get('levels')
         if not levels:
             return
+        incoming_pid = data.get('playback_id')
+        interrupted_pid = getattr(self, '_tts_last_interrupted_playback_id', None)
+        if incoming_pid and interrupted_pid and incoming_pid == interrupted_pid:
+            return
+        has_audible = False
+        try:
+            has_audible = any(float(v) >= 0.035 for v in levels)
+        except Exception:
+            has_audible = False
+        current_pid = getattr(self, '_tts_current_playback_id', None)
+        if getattr(self, '_tts_active_sessions', 0) <= 0:
+            # Self-heal if a new response's audible audio arrives after a barge-in race
+            # where tts_started was dropped or preceded by a late stop from the prior turn.
+            if incoming_pid and has_audible:
+                self._tts_current_playback_id = incoming_pid
+                self._tts_active_sessions = 1
+                self._set_oracle_talking(True, "tts_level_recover")
+            else:
+                return
+        elif incoming_pid and incoming_pid != current_pid:
+            if has_audible:
+                self._tts_current_playback_id = incoming_pid
+                self._set_oracle_talking(True, "tts_level_playback_switch")
+            else:
+                return
         bands = data.get('bands')
         hop_ms = int(data.get('hop_ms', 20) or 20)
 
         oracle = getattr(self, 'oracle_window', None)
+        # Re-assert talking hook if lip-sync dropped out mid-utterance (e.g. multi-clause or continuous barge-in)
+        lip_sync = getattr(oracle, '_lip_sync', None) if oracle is not None else None
+        if lip_sync is not None and not getattr(lip_sync, 'is_active', False):
+            if has_audible:
+                self._set_oracle_talking(True, "tts_level_resync")
         push_tts = getattr(oracle, 'push_tts_levels', None) if oracle is not None else None
         if callable(push_tts):
             timing = {'play_at': data['play_at']} if 'play_at' in data else {}
@@ -630,14 +666,15 @@ class EventsChatAudioMixin:
     # ------------------------------------------------------------------
 
     def _evt_voice_listening(self, data):
-        enabled = data.get('enabled', True)
+        raw = data.get('enabled', True) if isinstance(data, dict) else True
+        enabled = raw.strip().lower() in ('true', '1', 'yes', 'on') if isinstance(raw, str) else bool(raw)
         logger.info(f"[EVENT QUEUE] Received voice_set_is_listening event: {enabled}")
-        signal_manager.voice_set_is_listening.emit(enabled)
         if hasattr(self, 'oracle_window') and self.oracle_window:
+            # Agent already transitioned; sync UI + persisted state without echoing set_listening back.
             if enabled:
-                self.oracle_window.enable_tray()
+                self.oracle_window.enable_tray(notify_agent=False)
             else:
-                self.oracle_window.disable_tray()
+                self.oracle_window.disable_tray(notify_agent=False)
         else:
             logger.warning("[EVENT QUEUE] valid oracle_window not found, cannot update UI")
 

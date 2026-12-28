@@ -389,10 +389,11 @@ function showChatContextMenu(e, chatId) {
             item.style.display = hide ? 'none' : '';
         }
     };
+    const agentCount = chatList ? chatList.querySelectorAll('.chat-item[data-agent-id]').length : 0;
     setHidden('view', isViewing);
     setHidden('load', isLoaded);
     setHidden('set_orchestrator', agentId == null || isOrchestrator);
-    setHidden('delete', isOrchestrator);
+    setHidden('delete', agentId != null && isOrchestrator && agentCount <= 1);
 
     const deleteItem = chatContextMenu.querySelector('[data-action="delete"]');
     if (deleteItem) {

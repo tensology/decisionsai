@@ -358,6 +358,13 @@ class FishAudioTTSService(CloudTTSService):
             yield bytes(pcm)
 
     async def run_tts(self, text: str | _ReplyText):
+        from .fish_phones import timed_frames
+
+        async with aclosing(self._stream_tts(text)) as stream:
+            async for frame in timed_frames(stream, _FISH_PCM_RATE, lambda: self._cancelled):
+                yield frame
+
+    async def _stream_tts(self, text: str | _ReplyText):
         if self._cancelled:
             logger.debug("TTS: run_tts() called but cancelled - returning")
             return

@@ -606,6 +606,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         syncKanbanSourceChatContext();
+        if (params.get('create_agent') === '1') {
+            params.delete('create_agent');
+            const cleanQuery = params.toString();
+            const cleanUrl = window.location.pathname + (cleanQuery ? `?${cleanQuery}` : '') + window.location.hash;
+            window.history.replaceState({}, '', cleanUrl);
+            showNewChatModal();
+        }
     });
 });
 

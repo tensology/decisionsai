@@ -138,6 +138,27 @@ class AnthropicLLMService(BaseLLMService):
             {"type": "image", "source": {"type": "base64", "media_type": mime_type, "data": base64_image}},
         ]
 
+    async def _generate_welcome_greeting(self, prompt: str) -> str:
+        """Generate a unique startup greeting via Anthropic API, returning '' on any error."""
+        client = getattr(self, "client", None)
+        model_name = getattr(self, "_model_name", None)
+        if not client or not model_name:
+            return ""
+        try:
+            response = await client.messages.create(
+                model=model_name,
+                max_tokens=120,
+                temperature=0.95,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return response.content[0].text.strip()
+        except Exception as e:
+            logger.warning(
+                "Dynamic welcome greeting failed via Anthropic (%s); falling back to local greeting",
+                e,
+            )
+            return ""
+
     async def _generate_welcome_summary(self, conversation_text: str, agent_name: str) -> str:
         """Generate welcome summary using Anthropic API."""
         summary_prompt = (
@@ -253,16 +274,32 @@ class AnthropicLLMService(BaseLLMService):
                 if cache_ttl in {"5m", "1h"}:
                     cache_control["ttl"] = cache_ttl
 
+                from datetime import datetime
                 from distr.core.agent.services.llm.kv_prompt_compiler import (
+                    build_live_time_context,
                     compile_anthropic_turn_for_kv_cache,
                     compute_kv_prefix_hash,
                 )
+                from distr.core.agent.services.llm.voice_turn_policy import (
+                    voice_prosody_instruction,
+                )
 
+                is_voice_turn = bool(getattr(self, "_speaker_enabled", False)) and not bool(
+                    getattr(self, "_is_telegram_request", False)
+                )
+                prosody_hint = voice_prosody_instruction() if is_voice_turn else ""
+
+                now_local = datetime.now().astimezone()
+                prev_turn_at = getattr(self, "_last_turn_clock_at", None)
+                if round_num == 0:
+                    self._last_turn_clock_at = now_local
                 cached_system, compiled_messages, cached_tools, static_prefix = compile_anthropic_turn_for_kv_cache(
                     system_message,
                     anthropic_messages,
                     anthropic_tools,
                     domain_tool_hints=str(getattr(self, "_pending_domain_tool_hints", "") or ""),
+                    brevity_instruction=prosody_hint,
+                    time_context=build_live_time_context(now=now_local, last_turn_at=prev_turn_at),
                     cache_control=cache_control,
                     inject_turn_context=True,
                 )
@@ -349,12 +386,14 @@ class AnthropicLLMService(BaseLLMService):
                             waterfall.mark_llm_first_token()
                             round_text += delta.text
                             from distr.core.agent.services.llm.text_utils import normalize_stream_token_dashes
+                            from distr.core.agent.services.tts.prosody import strip_prosody_tags
                             clean_delta = normalize_stream_token_dashes(delta.text)
+                            display_delta = strip_prosody_tags(clean_delta) if "<" in clean_delta else clean_delta
                             # Only push to TTS if no tool use detected (don't read "I'll search for that")
                             if self._speaker_enabled and not tool_use_detected and not getattr(self, '_is_telegram_request', False):
                                 await self.push_frame(TextFrame(text=clean_delta), self._pipeline_direction)
-                            if self.event_queue:
-                                self.event_queue.put(('chat_stream_token', {'token': clean_delta}), block=False)
+                            if self.event_queue and display_delta:
+                                self.event_queue.put(('chat_stream_token', {'token': display_delta}), block=False)
                         elif delta.type == "input_json_delta" and current_tool_use:
                             current_tool_use["input_json"] += delta.partial_json
 
@@ -579,11 +618,14 @@ class AnthropicLLMService(BaseLLMService):
 
             # --- Save final response ---
             if final_text:
-                self._messages.append({"role": "assistant", "content": final_text})
+                from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
+                persisted_text = strip_prosody_tags(final_text) if "<" in final_text else final_text
+                self._messages.append({"role": "assistant", "content": persisted_text})
                 if self.chat_manager:
                     cid = self.chat_manager.get_current_chat()
                     if cid:
-                        self.chat_manager.add_assistant_message(cid, final_text)
+                        self.chat_manager.add_assistant_message(cid, persisted_text)
             elif not self._cancelled:
                 from distr.core.agent.services.llm.action_claim_guard import EMPTY_RESPONSE_FALLBACK
 

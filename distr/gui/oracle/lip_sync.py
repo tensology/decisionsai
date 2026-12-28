@@ -34,6 +34,8 @@ class LipSyncState:
     width: float = 0.0
     track: str = "ah"
     step_index: int = 0
+    accent: str = ""
+    strength: float = 0.0
 
     @property
     def frame_label(self) -> str:
@@ -125,6 +127,39 @@ def phone_target(phone):
     return 0.2, 0.0
 
 
+def _ease(value):
+    x = max(0., min(1., value))
+    return x * x * (3 - 2 * x)
+
+
+def _articulation(phone):
+    """Jaw, spread, detail. A space can be a short break inside a phrase."""
+    if phone == " ":
+        return .09, 0., ""
+    if phone in "fv":
+        return .17, .23, "dental"
+    if phone in "θð":
+        return .21, .15, "dental"
+    if phone in "sz":
+        return .14, .52, "narrow"
+    if phone in "ʃʒ":
+        return .21, -.23, "narrow"
+    if phone in "tdnl":
+        return .19, .19, "parted"
+    if phone in "ɹɚɜə":
+        return .30, -.08 if phone == "ɹ" else 0., "soft"
+    if phone in "wuʊ":
+        return .35, -.92, ""
+    if phone in "oɔɒ":
+        return .59, -.72, ""
+    if phone in "iɪj":
+        return .37, .86, ""
+    if phone in "ɛeæ":
+        return .58, .58, ""
+    opening, width = phone_target(phone)
+    return opening * .72, width, ""
+
+
 class MouthMotionGraph:
     """Strict 1-step-per-frame motion-graph player over contiguous mouth tracks."""
 
@@ -139,6 +174,9 @@ class MouthMotionGraph:
         self._last_pop_at: Optional[float] = None
         self._last_step_at: Optional[float] = None
         self._sample_at: Optional[float] = None
+        self._quiet_since: Optional[float] = None
+        self._latest_window: Optional[AudioWindow] = None
+        self._latest_window_at: float = 0.0
         self._target_open = 0.0
         self._target_width = 0.0
         self._open_spring = _SpringAxis(freq_hz=10.5, damping=0.98)
@@ -171,6 +209,9 @@ class MouthMotionGraph:
         self._last_pop_at = None
         self._last_step_at = None
         self._sample_at = None
+        self._quiet_since = None
+        self._latest_window = None
+        self._latest_window_at = 0.0
         self._target_open = 0.0
         self._target_width = 0.0
         self._open_spring.reset()
@@ -221,6 +262,70 @@ class MouthMotionGraph:
             return "ah"
         return next(iter(self._track_lengths))
 
+    def _timed_speech(self, t, live_sample: Optional[AudioWindow] = None, dt: float = 1.0 / 24.0):
+        """Sample overlapping gestures on the audio clock, independent of GUI ticks."""
+        while self._phones and self._phones[0][1] <= t - .065:
+            self._phones.popleft()
+        if not self._phones or self._phones[0][0] > t + .070:
+            return None
+
+        jaw = spread = strength = 0.
+        seal = 1.
+        accent = ""
+        self.current_phone = ""
+        for start, end, phone in self._phones:
+            if start > t + .070:
+                break
+            if start <= t < end:
+                self.current_phone = phone
+            # Integrate a smooth window over the actual duration. Lip corners
+            # anticipate vowels earlier than the jaw, even across short stops.
+            weight = _ease((t - start + .055) / .100) - _ease((t - end + .055) / .100)
+            width = _ease((t - start + .070) / .115) - _ease((t - end + .070) / .115)
+            opening, stretch, detail = _articulation(phone)
+            # A long final consonant can include the sentence pause. Fade
+            # only that gesture, leaving the next vowel free to anticipate.
+            if self._quiet_since is not None and end - start > .16 and phone in "szfvʃʒ":
+                weight *= 1. - _ease((t - self._quiet_since - .055) / .060)
+            jaw += weight * opening
+            spread += width * stretch
+            if detail and weight > strength:
+                accent, strength = detail, weight
+            if phone in "pbm":
+                # Reach contact by onset even for a single 25 ms encoder tick.
+                seal = min(seal, .76 * _ease(max(start - t, t - end) / .078))
+        jaw = min(jaw, seal)
+        spread = min(1., max(-1., spread))
+
+        # Non-verbal prosody (chuckles, laughter, sighs, gasps) produces no
+        # speech phonemes so fish_phones marks those spans with "." (silence).
+        # When live audio energy is clearly audible during a pause/gap marker,
+        # drive the jaw and lip spread smoothly from the acoustic level instead
+        # of leaving the face frozen neutral.
+        if (
+            self.current_phone in ("", ".", " ")
+            and jaw < 0.08
+            and live_sample is not None
+            and live_sample.level >= 0.035
+        ):
+            aud_open, aud_width = audio_to_mouth_target(
+                live_sample.level, (live_sample.low, live_sample.mid, live_sample.high)
+            )
+            aud_open = max(0.0, min(1.0, aud_open * (0.48 + 0.17 * live_sample.level)))
+            aud_width = max(0.0, min(1.0, aud_width))
+            smooth_dt = dt * 0.56
+            jaw = max(jaw, max(0.0, min(1.0, self._open_spring.step(aud_open, smooth_dt))))
+            spread = max(spread, max(0.0, min(1.0, self._width_spring.step(aud_width, smooth_dt))))
+        else:
+            self._open_spring.reset()
+            self._width_spring.reset()
+
+        track = self._desired_track(spread)
+        step = round(jaw * (self._track_lengths[track] - 1))
+        self._active_track, self._step_index = track, step
+        self._state = LipSyncState(jaw, spread, track, step, accent, strength * seal)
+        return self._state
+
     def advance(self, now: Optional[float] = None) -> LipSyncState:
         t = self._clock() if now is None else float(now)
         dt = 1.0 / 24.0 if self._last_step_at is None else max(0.004, min(0.08, t - self._last_step_at))
@@ -231,14 +336,35 @@ class MouthMotionGraph:
         # Anticipate the spring and display latency by about one video frame.
         cursor = t + 0.040
         while self._windows and self._windows[0][0] <= cursor:
-            _, sample = self._windows.popleft()
+            stamp, sample = self._windows.popleft()
+            self._latest_window = sample
+            self._latest_window_at = stamp
+            if self.soft_speech:
+                if sample.level >= .026:
+                    self._quiet_since = None
+                elif self._quiet_since is None:
+                    self._quiet_since = stamp
+        live_sample = (
+            sample
+            if sample is not None
+            else (self._latest_window if (self._latest_window is not None and (t - self._latest_window_at) <= 0.12) else None)
+        )
         scheduled_sample = sample is not None
+        if self.soft_speech and self._phones:
+            timed = self._timed_speech(t, live_sample=live_sample, dt=dt)
+            if timed is not None:
+                self._target_open = self._target_width = 0.
+                return timed
         while self._phones and self._phones[0][1] <= cursor:
             self._phones.popleft()
         self.current_phone = ""
         if self._phones and self._phones[0][0] <= cursor:
             self.current_phone = self._phones[0][2]
-            if self.current_phone == " ":
+            if self.current_phone in (".", " ") and live_sample is not None and live_sample.level >= 0.035:
+                self._target_open, self._target_width = audio_to_mouth_target(
+                    live_sample.level, (live_sample.low, live_sample.mid, live_sample.high)
+                )
+            elif self.current_phone == " ":
                 self._target_open = min(self._target_open, 0.12)
             else:
                 self._target_open, self._target_width = phone_target(self.current_phone)
@@ -281,11 +407,21 @@ class MouthMotionGraph:
             # Bass energy alone cannot distinguish a rounded vowel from a
             # voiced consonant. Reserve puckering for explicit phoneme cues.
             self._target_width = max(0.0, self._target_width)
-            self._target_open *= 0.68 if self.soft_speech else 0.84
+            if self.soft_speech:
+                # Keep headroom above the generic meter's saturation point.
+                # Loud vowels should still articulate, not pin the jaw open.
+                self._target_open *= .48 + .17 * sample.level
+                self._target_width *= .72
+            else:
+                self._target_open *= .84
 
+        # Audio-only speech arrives in 40 ms batches. Slow both springs
+        # together so a single loud window cannot snap the mouth open.
+        if self.soft_speech:
+            dt *= .56
         o = max(0.0, min(1.0, self._open_spring.step(self._target_open, dt)))
         w = max(-1.0, min(1.0, self._width_spring.step(self._target_width, dt)))
-        if o < 0.07 and self._target_open == 0.0:
+        if o < (0.015 if self.soft_speech else 0.07) and self._target_open == 0.0:
             o = 0.0
 
         if self.current_phone:
@@ -322,6 +458,7 @@ class FaceAnchorTracker:
     """Lightweight per-frame micro-tracker that locks the mouth to head motion."""
 
     def __init__(self, max_cache: int = 256) -> None:
+        self.nose_only = False
         self._max_cache = max_cache
         self._ref_patch: Optional[np.ndarray] = None
         self._ref_origin: Tuple[int, int] = (0, 0)
@@ -363,8 +500,15 @@ class FaceAnchorTracker:
         if self._ref_patch is None or self._ref_size != (w, h):
             px0 = max(4, int(round((anchor_x - 0.11) * w)))
             px1 = min(w - 4, int(round((anchor_x + 0.11) * w)))
-            py0 = max(4, int(round((anchor_y - 0.14) * h)))
-            py1 = min(h - 4, int(round((anchor_y - 0.025) * h)))
+            # Avoid following blinking eyelids and the baked idle smile.
+            if self.nose_only:
+                px0 = int(round((anchor_x - .058) * w))
+                px1 = int(round((anchor_x + .058) * w))
+                py0 = int(round((anchor_y - .105) * h))
+                py1 = int(round((anchor_y - .034) * h))
+            else:
+                py0 = max(4, int(round((anchor_y - 0.14) * h)))
+                py1 = min(h - 4, int(round((anchor_y - 0.025) * h)))
             if px1 - px0 < 12 or py1 - py0 < 10:
                 return (0.0, 0.0)
             self._ref_patch = frame_gray[py0:py1, px0:px1].copy()
@@ -451,7 +595,7 @@ def _isolate_articulation(pm, rest, skin):
     # The lower lip needs more space below the seam than the upper lip.
     # No portion of the nose, cheeks, or outer chin should ride the jaw.
     if skin == "hayley":
-        centre, rx, top, bottom = .415, .35, .21, .51
+        centre, rx, top, bottom = .415, .391, .21, .51
     elif skin == "ninja":
         centre, rx, top, bottom = .60, .43, .19, .26
     elif skin == "kung-fu-fighter":
@@ -465,6 +609,15 @@ def _isolate_articulation(pm, rest, skin):
     # Keep skin exposed around the mouth. At the edge of the lip, ease
     # pose-specific colour back toward the neutral drawing before compositing.
     mix = np.clip((1 - radius) * 2.8, 0, 1)[:, :, None]
+    if skin == "hayley":
+        # Neutralize the original corners even on rounded vowels. Restore
+        # line contrast in the drawings before interpolation and downscaling.
+        import cv2
+        for drawing in (pose, base):
+            rgb = drawing[:, :, :3]
+            blur = cv2.GaussianBlur(rgb, (0, 0), 1.8)
+            rgb[:] = cv2.addWeighted(rgb, 1.48, blur, -.48, 0)
+        base[:, :, 3] = np.maximum(base[:, :, 3], np.rint(255 * edge))
     if skin == "kung-fu-fighter":
         # The original open-jaw frames paint light skin over the chin shadow.
         # Retain the shadow below the teeth as the darker oral cavity opens.
@@ -481,6 +634,7 @@ class AvatarLipSync:
     def __init__(self, on_viseme_changed: Optional[Callable[[], None]] = None) -> None:
         self._config: Optional[LipSyncConfig] = None
         self._skin_folder: str = ""
+        self._skin_timing = False
         self._avatars_dir: str = ""
         self._active_hook: str = "idle"
         self._tracks: Dict[str, List[object]] = {}  # track -> list[QPixmap]
@@ -512,6 +666,9 @@ class AvatarLipSync:
         avatars_dir: str,
     ) -> None:
         self._active_hook = "idle"
+        if self._skin_folder != skin_folder and self._skin_timing:
+            self._graph.reset()
+            self._skin_timing = False
         self._skin_folder = skin_folder
         self._config = config
         self._avatars_dir = avatars_dir
@@ -519,6 +676,7 @@ class AvatarLipSync:
         self._accents.clear()
         self._blends.clear()
         self._graph.soft_speech = skin_folder == "hayley"
+        self._tracker.nose_only = self._graph.soft_speech
         self._tracker.reset()
         self._idle_clip = False
         self._graph.reset(keep_timing=True)
@@ -551,7 +709,7 @@ class AvatarLipSync:
         if self._graph.soft_speech and self._tracks:
             # Additional articulations from this skin's own registered mouth bank.
             for key, file in (("dental", "fv.png"), ("narrow", "bank_03_ee_1.png"),
-                              ("soft", "bank_05_ah_2.png"), ("parted", "small.png")):
+                              ("soft", "bank_02_ah_1.png"), ("parted", "small.png")):
                 pm = QPixmap(os.path.join(skin_dir, "mouths", file))
                 if not pm.isNull():
                     self._accents[key] = pm
@@ -579,7 +737,10 @@ class AvatarLipSync:
             return self._config.base_animation
         return default_animation
 
-    def schedule_phones(self, start, phones):
+    def schedule_phones(self, start, phones, *, skin=None):
+        if skin and skin != self._skin_folder:
+            return
+        self._skin_timing = bool(skin)
         self._graph.schedule_phones(start, phones)
 
     def set_active_hook(self, hook_name: str) -> None:
@@ -638,54 +799,58 @@ class AvatarLipSync:
         return (current_index + max(1, steps)) % max(1, num_frames)
 
     def _pose(self, state):
-        """Quarter steps between neighboring drawings, never across distant poses."""
-        track = state.track
-        step = state.step_index
-        if not self._accents or not step:
-            return track, step * 4, ""
-        phone = self._graph.current_phone
-        accent = ""
-        if phone and phone in "fvθð":
-            accent = "dental"
-        elif phone and phone in "szʃʒ":
-            accent = "narrow"
-        elif phone and phone in "əɜɚɹ":
-            accent = "soft"
-        elif not phone and track == "ah" and step <= 2:
-            accent = "parted"
-        goal = state.openness * (len(self._tracks[track]) - 1)
-        quarter = round(4 * min(step + .5, max(step - .5, goal)))
-        return track, quarter, accent if quarter <= 8 else ""
+        if not self._accents:
+            return state.track, state.step_index * 4, 0, "", 0
+        # Use one normalized jaw position across tracks of different lengths.
+        # Quantization bounds the repaint rate and keeps the cache reusable.
+        return ("ah", round(state.openness * 28), round(state.width * 8),
+                state.accent, round(state.strength * 6))
 
     def _mouth_pixmap(self, state):
-        track, quarter, accent = key = self._pose(state)
-        frames = self._tracks.get(track) or next(iter(self._tracks.values()))
-        idx, fraction = divmod(quarter, 4)
-        base = frames[min(idx, len(frames) - 1)]
-        if accent in self._accents and quarter <= 8:
-            return self._accents[accent]
-        if not fraction:
-            return base
+        track, quarter, spread, accent, strength = key = self._pose(state)
+        if not self._accents:
+            frames = self._tracks.get(track) or next(iter(self._tracks.values()))
+            return frames[min(state.step_index, len(frames) - 1)]
+        if not quarter:
+            return self._tracks["ah"][0]
         if key in self._blends:
             return self._blends[key]
 
         from PySide6.QtGui import QImage, QPixmap
 
-        # QPainter Plus can saturate bright skin before applying opacity.
-        # Average premultiplied pixels directly, preserving the fixed matte.
-        def components(pm):
-            image = pm.toImage().convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
-            return np.frombuffer(image.constBits(), dtype=np.uint8).astype(np.uint16)
+        # All drawings share the same fixed aperture. Mix premultiplied
+        # pixels once, including fractional jaw, lip spread and consonants.
+        layers = []
+        def add_track(name, weight):
+            frames = self._tracks.get(name) or self._tracks["ah"]
+            idx, frac = divmod(quarter * (len(frames) - 1), 28)
+            if weight:
+                layers.append((frames[idx], weight * (28 - frac)))
+                if frac:
+                    layers.append((frames[idx + 1], weight * frac))
 
-        other = frames[min(idx + 1, len(frames) - 1)]
-        if base.size() != other.size():
+        detail = min(strength, 2 * quarter) if accent in self._accents else 0
+        add_track("ah", (8 - abs(spread)) * (8 - detail))
+        add_track("ee" if spread > 0 else "oh", abs(spread) * (8 - detail))
+        if detail:
+            layers.append((self._accents[accent], detail * 8 * 28))
+        base = layers[0][0]
+        if len(layers) == 1:
             return base
-        blended = ((components(base) * (4 - fraction) + components(other) * fraction + 2) // 4)
-        buf = blended.astype(np.uint8)
+        fmt = QImage.Format.Format_RGBA8888_Premultiplied
+        total = np.zeros(base.width() * base.height() * 4, np.uint32)
+        for pm, weight in layers:
+            if pm.size() != base.size():
+                return base
+            im = pm.toImage().convertToFormat(fmt)
+            total += np.frombuffer(im.constBits(), np.uint8).astype(np.uint32) * weight
+        scale = 8 * 8 * 28
+        buf = ((total + scale // 2) // scale).astype(np.uint8)
         result = QPixmap.fromImage(QImage(
-            buf.data, base.width(), base.height(), base.width()*4,
-            QImage.Format.Format_RGBA8888_Premultiplied
+            buf.data, base.width(), base.height(), base.width()*4, fmt
         ).copy())
+        if len(self._blends) >= 128:
+            self._blends.pop(next(iter(self._blends)))
         self._blends[key] = result
         return result
 

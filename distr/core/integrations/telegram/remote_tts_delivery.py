@@ -547,9 +547,10 @@ def _deliver_live_pcm(
                 )
                 audio_started = True
             sent_via_p2p = False
-            if message.get("type") == "remote_agent_audio_chunk":
-                peer = getattr(manager, "_webrtc_data_peer_instance", None)
-                if peer is not None and peer.is_events_open():
+            msg_type = message.get("type")
+            peer = getattr(manager, "_webrtc_data_peer_instance", None)
+            if peer is not None and peer.is_events_open():
+                if msg_type == "remote_agent_audio_chunk":
                     try:
                         import base64 as _b64
 
@@ -558,9 +559,16 @@ def _deliver_live_pcm(
                         sent_via_p2p = bool(peer.send_binary(frame))
                     except Exception:
                         sent_via_p2p = False
+                elif msg_type in {"remote_agent_audio_start", "remote_agent_audio_end"}:
+                    # Keep start/end on the same FIFO DataChannel as AUDP chunks so
+                    # early PCM frames cannot overtake remote_agent_audio_start.
+                    try:
+                        sent_via_p2p = bool(peer.send_event(message))
+                    except Exception:
+                        sent_via_p2p = False
             if not sent_via_p2p and manager._send_websocket_message(message) is False:
                 raise ConnectionError("relay dropped a live audio chunk")
-            if message.get("type") == "remote_agent_audio_chunk":
+            if msg_type == "remote_agent_audio_chunk":
                 sent_chunks += 1
         logger.info(
             "[REMOTE TTS] Live audio complete in %.2fs: request_id=%s chunks=%d",

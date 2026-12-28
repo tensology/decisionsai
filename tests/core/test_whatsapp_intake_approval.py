@@ -33,16 +33,20 @@ def test_readiness_phrases_and_markup():
 
 
 def test_approval_prompt_asks_to_snapshot_and_run_as_a_thread():
+    from distr.core.comms import find_robotic_leaks
+
     prompt = wi.format_approval_prompt(
         draft_text="Checkout fails on mobile",
         classified_action="create_ticket",
         classified_reason="work",
     )
-    assert "snapshot the incoming WhatsApp messages into a ticket" in prompt
-    assert "run that ticket as a thread" in prompt
+    assert "Checkout fails on mobile" in prompt
+    assert "Classified as" not in prompt
+    assert "Folded adds:" not in prompt
     assert "execute it end to end" not in prompt.lower()
     assert "compact this batch into one ticket" not in prompt.lower()
     assert "**Yes**" in prompt and "**No**" in prompt and "**Add**" in prompt
+    assert find_robotic_leaks(prompt) == []
 
 
 def test_repeat_approval_reports_retained_ticket_after_merge(monkeypatch, tmp_path):

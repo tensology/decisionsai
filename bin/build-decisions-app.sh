@@ -6,7 +6,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEMPLATE_DIR="$PROJECT_ROOT/installer/decisions-app-template"
+STUB_SRC="$PROJECT_ROOT/installer/macos/decisions_python_stub.c"
 OUTPUT_APP="$PROJECT_ROOT/decisions.app"
+VENV_PYTHON="${DECISIONS_PYTHON:-$HOME/.virtualenvs/decisions/bin/python}"
 ICON_SOURCE_PNG="$PROJECT_ROOT/assets/img/icons/tray.png"
 ICON_FALLBACK_PNG="$PROJECT_ROOT/assets/favicon.png"
 
@@ -58,11 +60,30 @@ rm -rf "$OUTPUT_APP"
 mkdir -p "$OUTPUT_APP/Contents/MacOS" "$OUTPUT_APP/Contents/Resources/en.lproj"
 
 cp "$TEMPLATE_DIR/Contents/Info.plist" "$OUTPUT_APP/Contents/Info.plist"
+if [ -f "$PROJECT_ROOT/VERSION" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(tr -d '[:space:]' < "$PROJECT_ROOT/VERSION")" "$OUTPUT_APP/Contents/Info.plist" >/dev/null 2>&1 || true
+fi
 if [ -f "$TEMPLATE_DIR/Contents/Resources/en.lproj/InfoPlist.strings" ]; then
     cp "$TEMPLATE_DIR/Contents/Resources/en.lproj/InfoPlist.strings" "$OUTPUT_APP/Contents/Resources/en.lproj/InfoPlist.strings"
 fi
-cp "$TEMPLATE_DIR/Contents/MacOS/decisions" "$OUTPUT_APP/Contents/MacOS/decisions"
-chmod +x "$OUTPUT_APP/Contents/MacOS/decisions"
+
+APP_BIN="$OUTPUT_APP/Contents/MacOS/DecisionsAI"
+if [ -f "$STUB_SRC" ] && [ -x "$VENV_PYTHON" ] && command -v clang >/dev/null 2>&1; then
+    echo -e "${YELLOW}Compiling native DecisionsAI Mach-O launcher...${NC}"
+    INCLUDEPY="$("$VENV_PYTHON" -c "import sysconfig; print(sysconfig.get_config_var('INCLUDEPY') or '')")"
+    LINKFORSHARED="$("$VENV_PYTHON" -c "import sysconfig; print(sysconfig.get_config_var('LINKFORSHARED') or '')")"
+    if [ -z "$INCLUDEPY" ] || [ -z "$LINKFORSHARED" ]; then
+        echo -e "${RED}Failed to query Python build flags from $VENV_PYTHON${NC}"
+        exit 1
+    fi
+    # shellcheck disable=SC2086
+    clang -O2 -Wall -Wextra -I"$INCLUDEPY" "$STUB_SRC" $LINKFORSHARED -o "$APP_BIN"
+    chmod +x "$APP_BIN"
+else
+    echo -e "${YELLOW}Falling back to shell launcher (clang or $VENV_PYTHON unavailable).${NC}"
+    cp "$TEMPLATE_DIR/Contents/MacOS/decisions" "$APP_BIN"
+    chmod +x "$APP_BIN"
+fi
 
 ICNS_OUT="$OUTPUT_APP/Contents/Resources/icon.icns"
 if [ -n "$SAVED_ICNS" ]; then
@@ -79,6 +100,11 @@ else
     fi
     echo -e "${YELLOW}Generating icon.icns from $PNG${NC}"
     _build_icns "$PNG" "$ICNS_OUT"
+fi
+
+if command -v codesign >/dev/null 2>&1; then
+    IDENTITY="${DECISIONSAI_CODESIGN_IDENTITY:--}"
+    codesign --force --deep --identifier "com.tensology.decisionsai.dev" --sign "$IDENTITY" "$OUTPUT_APP" >/dev/null 2>&1 || true
 fi
 
 echo ""

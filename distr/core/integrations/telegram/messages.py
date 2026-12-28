@@ -548,6 +548,23 @@ class TelegramMessagesMixin:
 
 
             try:
+                from distr.core.integrations.telegram.telegram_reflex import try_handle_reflex
+
+                topic_id = inner_data.get("message_thread_id")
+                reflex = try_handle_reflex(text, chat_id=chat_id, topic_id=topic_id)
+                if reflex.handled:
+                    self.send_to_telegram(
+                        text=reflex.text,
+                        audio_file_path=reflex.audio_file_path,
+                        screenshot_path=reflex.screenshot_path,
+                        document_path=reflex.document_path,
+                        reply_markup=reflex.reply_markup,
+                    )
+                    return
+            except Exception as exc:
+                logger.debug("[Telegram] Reflex fast-path skipped: %s", exc)
+
+            try:
                 from distr.gui.web.routes.dev_approvals import resolve_pending_approval_from_telegram
 
                 dev_approval_reply = resolve_pending_approval_from_telegram(text)
@@ -1305,6 +1322,75 @@ class TelegramMessagesMixin:
         lines.append("\nReply approve 1, reject 1, approve all, or tell me what to turn into tickets.")
         return "\n".join(lines)
 
+    def attach_flight_ticker(self, topic_map: Optional[Dict[str, Any]] = None):
+        """Attach a live-editing TelegramFlightTicker to the global FlightPlanManager."""
+        from distr.core.agent.services.live.flight_plan import flight_plan_manager
+        from distr.core.integrations.telegram.flight_ticker import TelegramFlightTicker
+
+        def _send(text, *, reply_markup=None, message_thread_id=None):
+            _ = message_thread_id
+            return self.send_to_telegram(text=text, reply_markup=reply_markup)
+
+        def _edit(text, *, message_id, reply_markup=None):
+            return self.edit_telegram_message(text, message_id=message_id, reply_markup=reply_markup)
+
+        ticker = TelegramFlightTicker(send_fn=_send, edit_fn=_edit, topic_map=topic_map)
+        flight_plan_manager.register_status_listener("telegram_live_ticker", ticker.on_plan_status)
+        self._flight_ticker = ticker
+        return ticker
+
+    def should_respond_in_group(
+        self,
+        group_key: str,
+        *,
+        agent_id: str,
+        incoming_text: str,
+        incoming_is_agent: bool,
+        directly_mentioned: bool = False,
+        proposed_reply: str = "",
+    ):
+        """Evaluate anti-loop and discernment rules before an agent speaks in a Telegram group."""
+        from distr.core.integrations.telegram.group_discernment import telegram_group_discernment
+
+        return telegram_group_discernment.should_agent_respond(
+            group_key,
+            agent_id=agent_id,
+            incoming_text=incoming_text,
+            incoming_is_agent=incoming_is_agent,
+            directly_mentioned=directly_mentioned,
+            proposed_reply=proposed_reply,
+        )
+
+    def select_group_agents_for_message(
+        self,
+        group_key: str,
+        *,
+        incoming_text: str,
+        sender_id: str,
+        sender_name: str,
+        incoming_is_agent: bool,
+        seats,
+        proposed_replies=None,
+    ):
+        """Select 1-2 relevant specialist seats for a Telegram group message with anti-loop discernment."""
+        from distr.core.integrations.telegram.group_orchestrator import group_orchestrator
+
+        return group_orchestrator.select_responding_seats(
+            group_key,
+            incoming_text=incoming_text,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            incoming_is_agent=incoming_is_agent,
+            seats=seats,
+            proposed_replies=proposed_replies,
+        )
+
+    def resolve_bound_project_for_message(self, chat_id: Any, topic_id: Any = None):
+        """Return the ``TopicBinding`` for a Telegram chat/topic if bound, else None."""
+        from distr.core.integrations.telegram.topic_project_router import topic_project_router
+
+        return topic_project_router.resolve_binding(chat_id, topic_id)
+
     def _track_telegram_group(
         self,
         chat_id: int,
@@ -1458,6 +1544,11 @@ class TelegramMessagesMixin:
                 texts.append(text)
             if img_path:
                 image_paths.append(img_path)
+                try:
+                    from distr.core.agent.tools.vision.image_generator import remember_image_context
+                    remember_image_context(uploaded_path=img_path)
+                except Exception:
+                    pass
             if downloaded is not None:
                 if downloaded.path:
                     downloaded_files[downloaded.path] = downloaded
@@ -1688,6 +1779,15 @@ class TelegramMessagesMixin:
         if text and downloaded_file is None:
             for file in self._take_pending_telegram_files(self._telegram_batch_thread_id):
                 self._enqueue_telegram_file(file)
+        try:
+            from distr.core.integrations.telegram.reply_mode import telegram_reply_mode_store
+
+            input_type = telegram_reply_mode_store.effective_input_type(
+                input_type=input_type,
+                chat_id=uid,
+            )
+        except Exception:
+            pass
         action = "record_voice" if input_type == "voice" else "typing"
         self._start_typing_loop(action)  # Keep Telegram status alive while batching
         self._telegram_batch_buffer.append(
@@ -1960,10 +2060,11 @@ class TelegramMessagesMixin:
         except Exception as e:
             logger.error("[Telegram] File download error: %s", e, exc_info=True)
         finally:
-            QMetaObject.invokeMethod(
-                self, "_finish_telegram_file_download", Qt.ConnectionType.QueuedConnection,
-                Q_ARG(object, (file, path)),
-            )
+            sig = getattr(self, "_telegram_file_download_done", None)
+            if sig is not None and hasattr(sig, "emit"):
+                sig.emit((file, path))
+            else:
+                self._finish_telegram_file_download((file, path))
 
     # =========================================================================
     # Sending Logic

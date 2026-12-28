@@ -104,6 +104,71 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
+function closeSttCustomMenu() {
+    const menu = document.getElementById('stt_model_menu');
+    const btn = document.getElementById('stt_model_button');
+    if (menu) menu.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function syncSttCustomSelect() {
+    const select = document.getElementById('stt_model');
+    const menu = document.getElementById('stt_model_menu');
+    const valueEl = document.getElementById('stt_model_value');
+    if (!select || !menu || !valueEl) return;
+    const current = select.options[select.selectedIndex];
+    valueEl.textContent = current ? current.textContent : 'Select model';
+    menu.replaceChildren();
+    Array.from(select.options).forEach(option => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'stt-custom-option' + (option.value === select.value ? ' is-selected' : '');
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', option.value === select.value ? 'true' : 'false');
+        item.dataset.value = option.value;
+        item.textContent = option.textContent;
+        menu.appendChild(item);
+    });
+}
+
+function initSttCustomSelect() {
+    const select = document.getElementById('stt_model');
+    const btn = document.getElementById('stt_model_button');
+    const menu = document.getElementById('stt_model_menu');
+    if (!select || !btn || !menu || btn.dataset.bound === '1') return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const open = !menu.classList.contains('hidden');
+        if (open) {
+            closeSttCustomMenu();
+        } else {
+            const rect = btn.getBoundingClientRect();
+            menu.style.left = Math.round(rect.left) + 'px';
+            menu.style.top = Math.round(rect.bottom + 6) + 'px';
+            menu.style.width = Math.round(rect.width) + 'px';
+            menu.classList.remove('hidden');
+            btn.setAttribute('aria-expanded', 'true');
+        }
+    });
+    menu.addEventListener('click', function (event) {
+        const option = event.target.closest('.stt-custom-option');
+        if (!option) return;
+        select.value = option.dataset.value || '';
+        closeSttCustomMenu();
+        syncSttCustomSelect();
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    select.addEventListener('change', syncSttCustomSelect);
+    document.addEventListener('click', function (event) {
+        if (!event.target.closest('#stt_custom_select')) closeSttCustomMenu();
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') closeSttCustomMenu();
+    });
+}
+
 function populateSttOptions(settings) {
     const select = document.getElementById('stt_model');
     if (!select) return;
@@ -119,6 +184,8 @@ function populateSttOptions(settings) {
         select.appendChild(opt);
     });
     select.value = settings.stt_model || (options[0] && options[0].id) || 'whisper';
+    initSttCustomSelect();
+    syncSttCustomSelect();
 
     if (settings.stt_unavailable && settings.stt_unavailable.reason && typeof window.showNotification === 'function') {
         window.showNotification(settings.stt_unavailable.reason, 'warning');

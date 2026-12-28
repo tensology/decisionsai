@@ -600,9 +600,40 @@ class SessionPipelineMixin:
                         cur.force_desktop_tts = prev_force_desktop
                         tts._force_desktop_tts = prev_tts_force
                     
-                    # Persist to LLM message history so context is maintained
-                    if hasattr(self.llm_service, '_messages'):
-                        self.llm_service._messages.append({"role": "assistant", "content": full_message})
+                    # Persist clean text (without inline prosody tags) to LLM message history
+                    # AND to the active orchestrator chat thread so the greeting is logged.
+                    from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
+                    clean_greeting = strip_prosody_tags(full_message).strip()
+                    if clean_greeting and hasattr(self.llm_service, '_messages'):
+                        self.llm_service._messages.append(
+                            {"role": "assistant", "content": clean_greeting}
+                        )
+                    if clean_greeting and getattr(self, 'chat_manager', None):
+                        try:
+                            greeting_chat_id = self.chat_manager.get_current_chat()
+                            if greeting_chat_id:
+                                row_id = self.chat_manager.add_assistant_message(
+                                    int(greeting_chat_id),
+                                    clean_greeting,
+                                    is_final=False,
+                                    as_standalone=True,
+                                )
+                                if getattr(self, 'event_queue', None):
+                                    self.event_queue.put(
+                                        (
+                                            'chat_message_added',
+                                            {
+                                                'chat_id': int(greeting_chat_id),
+                                                'role': 'assistant',
+                                                'content': clean_greeting,
+                                                'chat_row_id': row_id,
+                                            },
+                                        ),
+                                        block=False,
+                                    )
+                        except Exception:
+                            self.logger.debug("Could not persist startup greeting to chat history", exc_info=True)
                     
                     self.logger.info("Welcome message sent via direct TTS routing")
                     

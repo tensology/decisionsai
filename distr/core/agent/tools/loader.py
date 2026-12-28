@@ -251,6 +251,10 @@ def _get_tool_definitions(
         ("AudioTranscriberTool", dict(chat_manager=chat_manager)),
         # Video Transcriber
         ("VideoTranscriberTool", {}),
+        # Authorized URL Media Downloader, Audio Stripper & Transcriber
+        ("MediaIntakeTool", {}),
+        # Mobile Cutroom Preview & Telegram Approval Card
+        ("CutroomMobilePreviewTool", {}),
         # Transcription Doctor
         ("TranscriptionDoctorTool", {}),
         # File Converter
@@ -267,6 +271,10 @@ def _get_tool_definitions(
         ("IndexFolderTool", dict(chat_manager=chat_manager, event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
         # Convert Document (MD → PDF/DOCX/Google Doc)
         ("ConvertDocumentTool", dict(chat_manager=chat_manager)),
+        # Spreadsheet Surgeon (Excel/CSV formula & highlight editor)
+        ("SpreadsheetSurgeonTool", {}),
+        # Mobile Life Utilities (.vcf vCard, .ics Calendar Invite, Receipt Expense Ledger)
+        ("MobileLifeTool", {}),
         # Google Workspace
         ("GoogleWorkspaceTool", {}),
         ("TensologyWorkspaceTool", {}),
@@ -524,6 +532,8 @@ TOOL_REGISTRY = {
     "SaveAudioTool":           ("media.save_audio", "SaveAudioTool"),
     "AudioTranscriberTool":    ("media.audio_transcriber", "AudioTranscriberTool"),
     "VideoTranscriberTool":    ("media.video_transcriber", "VideoTranscriberTool"),
+    "MediaIntakeTool":         ("media.media_intake_tool", "MediaIntakeTool"),
+    "CutroomMobilePreviewTool": ("media.cutroom_mobile_tool", "CutroomMobilePreviewTool"),
     "TranscriptionDoctorTool": ("media.transcription_doctor", "TranscriptionDoctorTool"),
     "FileConverterTool":       ("media.file_converter", "FileConverterTool"),
     # files/
@@ -533,6 +543,8 @@ TOOL_REGISTRY = {
     "PDFPageExtractorTool":    ("files.pdf_page_extractor", "PDFPageExtractorTool"),
     "IndexFolderTool":         ("files.index_folder", "IndexFolderTool"),
     "ConvertDocumentTool":     ("files.convert_document", "ConvertDocumentTool"),
+    "SpreadsheetSurgeonTool":  ("files.spreadsheet_surgeon", "SpreadsheetSurgeonTool"),
+    "MobileLifeTool":          ("integrations.mobile_life_tool", "MobileLifeTool"),
     # vision/
     "ScreenshotAnalyzerTool":  ("vision.screenshot_analyzer", "ScreenshotAnalyzerTool"),
     "VisionAnalyzerTool":      ("vision.vision_analyzer", "VisionAnalyzerTool"),
@@ -704,6 +716,14 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "SaveAudioTool": "Render text (the 'content' argument) or clipboard contents to speech in the selected agent's voice and save it as an MP3 or WAV audio file on Desktop or Downloads. Use for 'create an audio file on my desktop' / 'save this as audio'.",
     "AudioTranscriberTool": "Transcribe audio files like MP3, M4A, or WAV to text using AssemblyAI or Whisper.",
     "VideoTranscriberTool": "Extract audio from a video file and transcribe it to text with speaker diarization support.",
+    "MediaIntakeTool": (
+        "Download a public or authorized HTTP(S) media URL (YouTube, podcast, social video) to Downloads, "
+        "strip audio to MP3/M4A/WAV, or transcribe it locally."
+    ),
+    "CutroomMobilePreviewTool": (
+        "Compress a local Cutroom render into a <=18 MB 720p faststart preview for Telegram and build "
+        "a review card with single-use inline export/revision buttons."
+    ),
     "TranscriptionDoctorTool": (
         "Check speech-to-text setup: saved Settings choice, ffmpeg, file backends. "
         "Returns a short voice-safe summary then REFERENCE: technical lines — speak only the part above REFERENCE."
@@ -716,6 +736,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "PDFPageExtractorTool": "Find a PDF by name and extract text from a specific page number.",
     "IndexFolderTool": "Index a dropped folder into the RAG system for semantic search and querying of its contents.",
     "ConvertDocumentTool": "Convert a Markdown file to PDF, DOCX, or Google Doc with proper formatting, tables, and Mermaid diagrams.",
+    "SpreadsheetSurgeonTool": "Edit a local .xlsx or .csv spreadsheet (add computed formula columns, highlight rows below a threshold) and save the updated workbook.",
+    "MobileLifeTool": "Create tappable .vcf contact cards, .ics calendar invites, or append parsed receipts to ~/Documents/DecisionsExpenses.xlsx.",
     # vision/
     "ScreenshotAnalyzerTool": "Capture a screenshot of the desktop or a specific screen. THREE MODES: 1) Analysis — capture and analyze with vision LLM. 2) Direct send — capture and send to Telegram. 3) Capture-only — capture and return file path for chaining to other tools (save to folder, attach to ticket, send to pi agent, send to Telegram). Use for: take a screenshot, what do you see, screenshot and save, screenshot and attach to ticket, screenshot and send to pi, push to CLI.",
     "VisionAnalyzerTool": "Analyze a dropped or specified image file using a vision-enabled LLM to describe its contents.",

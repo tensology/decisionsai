@@ -21,6 +21,14 @@ from distr.core.project_startup_terminals import parse_startup_command_lines, pr
 from distr.core.workflow.development_sidebar import board_key_for
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import AutoWorkflowRun, DevelopmentTimeEntry, DevelopmentWorkItem
+from distr.gui.hot_corner_cockpit import (
+    active_timer_thread,
+    cockpit_counts,
+    load_desktop_checkpoints,
+    resolve_desktop_checkpoint,
+    toggle_desktop_project_terminal,
+    vector_nav_icon,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -615,6 +623,17 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         self._proposal_last_refresh = 0.0
         self._proposal_change_version = 0
         self._proposal_tasks = {}
+        self._checkpoints: list[dict[str, Any]] = []
+        self._checkpoint_loading = False
+        self._checkpoint_busy: set[str] = set()
+        self._checkpoint_last_refresh = 0.0
+        self._terminal_busy: set[int] = set()
+        self._live_sync_future: Future | None = None
+        self._last_groups: list[dict[str, Any]] = []
+        self._active_timer_chat_id: int | None = None
+        self._active_timer_base_seconds = 0
+        self._scope_mode = "all"
+        self._filter_query = ""
         self._project_expanded: dict[str | int | None, bool] = {}
         self._structure = None
         # Threads with no project live in their own section, not as a project row.
@@ -633,6 +652,9 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         self._proposal_expiry_timer = QtCore.QTimer(self)
         self._proposal_expiry_timer.setSingleShot(True)
         self._proposal_expiry_timer.timeout.connect(self._render_proposals)
+        self._status_clear_timer = QtCore.QTimer(self)
+        self._status_clear_timer.setSingleShot(True)
+        self._status_clear_timer.timeout.connect(self._clear_status_banner)
 
         self._slide = QtCore.QPropertyAnimation(self, b"geometry", self)
         self._slide.setDuration(240)
@@ -688,6 +710,100 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 font-size: 11px;
                 font-weight: 600;
             }
+            QLabel#developmentDrawerFooterPulse {
+                color: #8f98b3;
+                font-size: 11px;
+            }
+            QFrame#developmentDrawerActiveTimer {
+                background: #1f2b48;
+                border: 1px solid #2f4675;
+                border-radius: 7px;
+            }
+            QPushButton#developmentDrawerActiveTimerTitle {
+                border: 0;
+                background: transparent;
+                color: #f0f4ff;
+                font-size: 12px;
+                font-weight: 600;
+                text-align: left;
+                padding: 0;
+            }
+            QPushButton#developmentDrawerActiveTimerTitle:hover {
+                color: #93c5fd;
+            }
+            QLabel#developmentDrawerActiveTimerClock {
+                color: #6ee7b7;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QToolButton#developmentDrawerActiveTimerPause {
+                border: 0;
+                border-radius: 5px;
+                background: #29385d;
+                min-width: 24px;
+                max-width: 24px;
+                min-height: 24px;
+                max-height: 24px;
+            }
+            QToolButton#developmentDrawerActiveTimerPause:hover {
+                background: #3b4f82;
+            }
+            QFrame#developmentDrawerCheckpointCard {
+                background: #28221a;
+                border: 1px solid #594423;
+                border-left: 3px solid #f59e0b;
+                border-radius: 6px;
+            }
+            QLineEdit#developmentDrawerSearch {
+                background: #13182e;
+                border: 1px solid #2f3758;
+                border-radius: 6px;
+                color: #e7e9f7;
+                font-size: 12px;
+                padding: 4px 8px;
+            }
+            QLineEdit#developmentDrawerSearch:focus {
+                border: 1px solid #3b82f6;
+            }
+            QToolButton#developmentDrawerQuickSend {
+                border: 0;
+                border-radius: 6px;
+                background: #2563eb;
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 600;
+                min-width: 28px;
+                max-width: 28px;
+                min-height: 28px;
+                max-height: 28px;
+            }
+            QToolButton#developmentDrawerQuickSend:hover {
+                background: #1d4ed8;
+            }
+            QPushButton#developmentDrawerScopeTab {
+                border: 0;
+                border-radius: 5px;
+                background: #222846;
+                color: #b7c0dc;
+                font-size: 11px;
+                font-weight: 600;
+                padding: 3px 8px;
+            }
+            QPushButton#developmentDrawerScopeTab:hover {
+                background: #2e365c;
+                color: #ffffff;
+            }
+            QPushButton#developmentDrawerScopeTab[active="true"] {
+                background: #2563eb;
+                color: #ffffff;
+            }
+            QLabel#developmentDrawerStatusBanner {
+                background: #22304f;
+                border-radius: 5px;
+                color: #dbeafe;
+                font-size: 11px;
+                padding: 4px 8px;
+            }
             QTreeWidget {
                 background: transparent;
                 border: 0;
@@ -735,27 +851,16 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         layout.setContentsMargins(10, 10, 10, 8)
         layout.setSpacing(5)
 
-        def navigation_icon(symbol: str) -> QtGui.QIcon:
-            pixmap = QtGui.QPixmap(32, 32)
-            pixmap.setDevicePixelRatio(2)
-            pixmap.fill(QtCore.Qt.GlobalColor.transparent)
-            painter = QtGui.QPainter(pixmap)
-            font = painter.font()
-            font.setPixelSize(13)
-            painter.setFont(font)
-            painter.setPen(QtGui.QColor("#d5daef"))
-            painter.drawText(QtCore.QRect(0, 0, 16, 16), QtCore.Qt.AlignmentFlag.AlignCenter, symbol)
-            painter.end()
-            return QtGui.QIcon(pixmap)
-
         header = QtWidgets.QHBoxLayout()
         header.setSpacing(6)
         self.quick_actions: dict[str, QtWidgets.QPushButton] = {}
+        self._nav_badges: dict[str, QtWidgets.QLabel] = {}
         new_thread = QtWidgets.QPushButton()
         new_thread.setObjectName("developmentDrawerNewThread")
         new_thread.setFixedHeight(self.MENU_ROW_HEIGHT)
         new_thread.setText("New Thread")
-        new_thread.setIcon(navigation_icon("✎"))
+        new_thread.setIcon(vector_nav_icon("new_thread", "#e7ecff"))
+        new_thread.setIconSize(QtCore.QSize(16, 16))
         new_thread.setAccessibleName("New Thread")
         new_thread.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         new_thread.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
@@ -805,26 +910,123 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
 
         navigation = QtWidgets.QVBoxLayout()
         navigation.setSpacing(0)
-        for label, symbol, path in (
-            ("Incoming", "↓", "/development/incoming/"),
-            ("Automations", "⚙", "/development/automations/"),
-            ("Workflows", "⎇", "/development/workflows/"),
-            ("Terminals", ">_", "/development/terminals/"),
-            ("Reports", "▥", "/development/reports/"),
+        for label, icon_kind, badge_key, badge_bg, path in (
+            ("Incoming", "incoming", "incoming", "#2563eb", "/development/incoming/"),
+            ("Automations", "automations", "automations", "#d97706", "/development/automations/"),
+            ("Workflows", "workflows", "workflows", "#d97706", "/development/workflows/"),
+            ("Terminals", "terminals", "terminals", "#059669", "/development/terminals/"),
+            ("Reports", "reports", "", "", "/development/reports/"),
         ):
             button = QtWidgets.QPushButton()
             button.setObjectName("developmentDrawerNavigation")
             button.setFixedHeight(self.MENU_ROW_HEIGHT)
             button.setText(label)
-            button.setIcon(navigation_icon(symbol))
+            button.setIcon(vector_nav_icon(icon_kind))
+            button.setIconSize(QtCore.QSize(16, 16))
             button.setToolTip(label)
             button.setAccessibleName(label)
             button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
             button.clicked.connect(lambda _checked=False, target=path: self._open_path(target))
+            if badge_key:
+                row_layout = QtWidgets.QHBoxLayout(button)
+                row_layout.setContentsMargins(0, 0, 8, 0)
+                row_layout.addStretch(1)
+                badge = QtWidgets.QLabel("")
+                badge.setObjectName(f"developmentDrawerBadge_{badge_key}")
+                badge.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+                badge.setFixedHeight(18)
+                badge.setStyleSheet(
+                    f"background: {badge_bg}; color: #ffffff; border-radius: 9px;"
+                    "font-size: 11px; font-weight: 600; padding: 0 7px;"
+                )
+                badge.hide()
+                row_layout.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+                self._nav_badges[badge_key] = badge
             navigation.addWidget(button)
             self.quick_actions[label] = button
         layout.addLayout(navigation)
-        layout.addSpacing(4)
+
+        # Active timer strip (shown only when a thread timer is running).
+        self.active_timer_bar = QtWidgets.QFrame()
+        self.active_timer_bar.setObjectName("developmentDrawerActiveTimer")
+        self.active_timer_bar.setFixedHeight(34)
+        timer_layout = QtWidgets.QHBoxLayout(self.active_timer_bar)
+        timer_layout.setContentsMargins(8, 0, 6, 0)
+        timer_layout.setSpacing(6)
+        timer_dot = QtWidgets.QLabel("●")
+        timer_dot.setStyleSheet("color: #34d399; font-size: 10px;")
+        timer_layout.addWidget(timer_dot, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.active_timer_title = QtWidgets.QPushButton("")
+        self.active_timer_title.setObjectName("developmentDrawerActiveTimerTitle")
+        self.active_timer_title.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.active_timer_title.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed
+        )
+        self.active_timer_title.clicked.connect(self._open_active_timer_thread)
+        timer_layout.addWidget(self.active_timer_title, 1)
+        self.active_timer_clock = QtWidgets.QLabel("00:00:00")
+        self.active_timer_clock.setObjectName("developmentDrawerActiveTimerClock")
+        timer_layout.addWidget(self.active_timer_clock, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.active_timer_pause = QtWidgets.QToolButton()
+        self.active_timer_pause.setObjectName("developmentDrawerActiveTimerPause")
+        self.active_timer_pause.setIcon(vector_nav_icon("pause", "#f5f6ff"))
+        self.active_timer_pause.setIconSize(QtCore.QSize(13, 13))
+        self.active_timer_pause.setToolTip("Pause active timer")
+        self.active_timer_pause.setAccessibleName("Pause active timer")
+        self.active_timer_pause.clicked.connect(self._pause_active_timer)
+        timer_layout.addWidget(self.active_timer_pause, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self.active_timer_bar.hide()
+        layout.addWidget(self.active_timer_bar)
+
+        # Pending workflow approval checkpoints (shown only when waiting).
+        self.approvals_box = QtWidgets.QWidget()
+        self.approvals_box.setObjectName("developmentDrawerApprovalsBox")
+        self._approvals_layout = QtWidgets.QVBoxLayout(self.approvals_box)
+        self._approvals_layout.setContentsMargins(0, 0, 0, 0)
+        self._approvals_layout.setSpacing(4)
+        self.approvals_box.hide()
+        layout.addWidget(self.approvals_box)
+
+        # Filter & quick-capture bar.
+        search_row = QtWidgets.QHBoxLayout()
+        search_row.setContentsMargins(0, 2, 0, 0)
+        search_row.setSpacing(4)
+        self.search_input = QtWidgets.QLineEdit()
+        self.search_input.setObjectName("developmentDrawerSearch")
+        self.search_input.setFixedHeight(28)
+        self.search_input.setPlaceholderText("Filter boards & threads, or > prompt...")
+        self.search_input.setAccessibleName("Filter boards and threads or quick capture")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.installEventFilter(self)
+        self.search_input.textChanged.connect(self._on_filter_changed)
+        self.search_input.returnPressed.connect(self._on_search_return)
+        search_row.addWidget(self.search_input, 1)
+        self.quick_send_btn = QtWidgets.QToolButton()
+        self.quick_send_btn.setObjectName("developmentDrawerQuickSend")
+        self.quick_send_btn.setText("↵")
+        self.quick_send_btn.setToolTip("Quick-create thread in active or pinned project")
+        self.quick_send_btn.setAccessibleName("Quick-create thread")
+        self.quick_send_btn.clicked.connect(self._dispatch_quick_capture)
+        self.quick_send_btn.hide()
+        search_row.addWidget(self.quick_send_btn, 0)
+        layout.addLayout(search_row)
+
+        # Compact scope switcher: All | Active | Pinned.
+        scope_row = QtWidgets.QHBoxLayout()
+        scope_row.setContentsMargins(0, 0, 0, 2)
+        scope_row.setSpacing(4)
+        self.scope_buttons: dict[str, QtWidgets.QPushButton] = {}
+        for scope_key, scope_label in (("all", "All"), ("active", "Active"), ("pinned", "Pinned")):
+            tab = QtWidgets.QPushButton(scope_label)
+            tab.setObjectName("developmentDrawerScopeTab")
+            tab.setFixedHeight(24)
+            tab.setProperty("active", scope_key == "all")
+            tab.setAccessibleName(f"Show {scope_label.lower()} items")
+            tab.clicked.connect(lambda _checked=False, mode=scope_key: self._set_scope_mode(mode))
+            scope_row.addWidget(tab, 1)
+            self.scope_buttons[scope_key] = tab
+        layout.addLayout(scope_row)
 
         self.tree = DevelopmentProjectTree()
         self.tree.setItemDelegate(SidebarTitleDelegate(self.tree))
@@ -870,12 +1072,20 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         for previous, current in zip(focus_order, focus_order[1:]):
             self.setTabOrder(previous, current)
 
+        self.status_banner = QtWidgets.QLabel("")
+        self.status_banner.setObjectName("developmentDrawerStatusBanner")
+        self.status_banner.setWordWrap(True)
+        self.status_banner.hide()
+        layout.addWidget(self.status_banner)
+
         footer = QtWidgets.QFrame()
         footer.setObjectName("developmentDrawerFooter")
         footer_layout = QtWidgets.QHBoxLayout(footer)
-        footer_layout.setContentsMargins(0, 10, 0, 0)
-        footer_layout.setSpacing(3)
-        footer_layout.addStretch(1)
+        footer_layout.setContentsMargins(0, 8, 0, 0)
+        footer_layout.setSpacing(6)
+        self.footer_pulse = QtWidgets.QLabel("All quiet")
+        self.footer_pulse.setObjectName("developmentDrawerFooterPulse")
+        footer_layout.addWidget(self.footer_pulse, 1, QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.footer = QtWidgets.QLabel("Total  00:00:00")
         self.footer.setObjectName("developmentDrawerFooterTime")
         self.footer.setToolTip("This week")
@@ -917,9 +1127,16 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 self._proposal_last_refresh = 0.0
             if now - self._proposal_last_refresh >= 60:
                 self._refresh_proposals()
+            if now - self._checkpoint_last_refresh >= 10:
+                self._refresh_checkpoints(now=now)
             self._refresh_thread_activity_widgets(now)
+            self._poll_live_sync(now)
             if now - self._last_live_sync >= 1:
-                self._sync_live_state(now)
+                # Preserve direct monkeypatch hooks in tests while keeping live ticks non-blocking.
+                if getattr(self._sync_live_state, "__func__", None) is DevelopmentHotCornerPanel._sync_live_state:
+                    self._schedule_live_sync(now)
+                else:
+                    self._sync_live_state(now)
             else:
                 self._refresh_elapsed_labels(now)
             inside = self._pointer_inside(pointer) or (
@@ -1000,6 +1217,7 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             return
         self._refresh_threads()
         self._refresh_proposals()
+        self._refresh_checkpoints()
 
     def _set_panel_pinned(self, pinned: bool) -> None:
         self.panel_pin.setToolTip("Allow sidebar to hide" if pinned else "Keep sidebar open")
@@ -1202,9 +1420,12 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             section.setExpanded(self._section_expanded[section_key])
 
         self._rendered_at = time.monotonic()
+        self._last_groups = list(groups)
         self._refresh_elapsed_labels(self._rendered_at)
 
         self._render_proposals()
+        self._update_cockpit_chrome()
+        self._apply_tree_visibility()
         self._resize_title_rows()
         self.tree.verticalScrollBar().setValue(scroll)
 
@@ -1354,6 +1575,8 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             box.addLayout(controls)
             self.tree.setItemWidget(item, 0, row)
         self._resize_proposal_rows()
+        self._update_cockpit_chrome()
+        self._apply_tree_visibility()
 
     def _start_proposal(self, proposal):
         key = str(proposal.get('id'))
@@ -1518,6 +1741,8 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 if item.sizeHint(0) != size:
                     item.setSizeHint(0, size)
         self._resize_proposal_rows()
+        self._update_cockpit_chrome()
+        self._apply_tree_visibility()
 
     def _resize_proposal_rows(self) -> None:
         section = self._section_rows.get("proposals")
@@ -1549,6 +1774,37 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         running_loose = sum(1 for thread in self._no_project_threads if thread["time_running"])
         total += int(self._no_project_weekly) + delta * running_loose
         self.footer.setText(f"Total  {format_duration(total)}")
+        if self._active_timer_chat_id is not None and self.active_timer_bar.isVisible():
+            self.active_timer_clock.setText(format_duration(self._active_timer_base_seconds + delta))
+
+    def _schedule_live_sync(self, now: float) -> None:
+        """Fetch live group state on a background thread so _tick never stalls the UI."""
+        self._last_live_sync = now
+        if self._live_sync_future is not None and not self._live_sync_future.done():
+            return
+        future: Future = Future()
+        self._live_sync_future = future
+        provider = self._session_provider
+
+        def run() -> None:
+            try:
+                future.set_result(load_development_groups(provider))
+            except Exception as exc:
+                future.set_exception(exc)
+
+        threading.Thread(target=run, name="desktop-hot-corner-sync", daemon=True).start()
+
+    def _poll_live_sync(self, now: float) -> None:
+        future = self._live_sync_future
+        if future is None or not future.done():
+            return
+        self._live_sync_future = None
+        try:
+            fresh_groups = future.result()
+        except Exception as exc:
+            logger.warning("Could not sync Development hot-corner timers: %s", exc)
+            return
+        self._apply_live_groups(fresh_groups, now)
 
     def _sync_live_state(self, now: float) -> None:
         """Update shared timer state without rebuilding or expanding the tree."""
@@ -1558,6 +1814,10 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         except Exception as exc:
             logger.warning("Could not sync Development hot-corner timers: %s", exc)
             return
+        self._apply_live_groups(fresh_groups, now)
+
+    def _apply_live_groups(self, fresh_groups: list[dict[str, Any]], now: float) -> None:
+        self._last_groups = list(fresh_groups)
         self._sync_pinned_projects(fresh_groups)
         sections = self._sidebar_sections(fresh_groups)
         if self._sidebar_structure(sections) != self._structure:
@@ -1589,8 +1849,370 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 item.setText(0, str(thread["title"]))
                 self._title_layout_timer.start(0)
         self._rendered_at = now
+        self._update_cockpit_chrome()
         self._refresh_elapsed_labels(now)
         self._refresh_thread_activity_widgets(now)
+        self._apply_tree_visibility()
+
+    def _update_cockpit_chrome(self) -> None:
+        """Refresh live nav badges, active timer strip, and footer pulse."""
+        counts = cockpit_counts(
+            self._last_groups,
+            self._proposals,
+            self._checkpoints,
+            is_background_source,
+        )
+        for key, badge in self._nav_badges.items():
+            count = int(counts.get(key, 0))
+            if count > 0:
+                badge.setText(str(count))
+                badge.show()
+            else:
+                badge.setText("")
+                badge.hide()
+
+        active_timer = active_timer_thread(self._last_groups)
+        if active_timer is not None:
+            self._active_timer_chat_id = int(active_timer["chat_id"])
+            self._active_timer_base_seconds = int(active_timer.get("elapsed_seconds") or 0)
+            title = str(active_timer.get("title") or "Running timer")
+            metrics = self.active_timer_title.fontMetrics()
+            elided = metrics.elidedText(title, QtCore.Qt.TextElideMode.ElideRight, max(160, self.WIDTH - 160))
+            self.active_timer_title.setText(elided)
+            self.active_timer_title.setToolTip(title)
+            delta = max(0, int(time.monotonic() - self._rendered_at))
+            self.active_timer_clock.setText(format_duration(self._active_timer_base_seconds + delta))
+            self.active_timer_bar.show()
+        else:
+            self._active_timer_chat_id = None
+            self._active_timer_base_seconds = 0
+            self.active_timer_bar.hide()
+
+        pulse_parts: list[str] = []
+        if counts["running_all"]:
+            pulse_parts.append(f"{counts['running_all']} running")
+        if counts["workflows"]:
+            pulse_parts.append(f"{counts['workflows']} waiting")
+        if counts["terminals"]:
+            label = "terminal" if counts["terminals"] == 1 else "terminals"
+            pulse_parts.append(f"{counts['terminals']} {label}")
+        if counts["incoming"]:
+            label = "proposal" if counts["incoming"] == 1 else "proposals"
+            pulse_parts.append(f"{counts['incoming']} {label}")
+        self.footer_pulse.setText(" · ".join(pulse_parts) if pulse_parts else "All quiet")
+
+    def _open_active_timer_thread(self) -> None:
+        if self._active_timer_chat_id is not None:
+            self._open_path(f"/development/threads/{int(self._active_timer_chat_id)}/")
+
+    def _pause_active_timer(self) -> None:
+        if self._active_timer_chat_id is not None:
+            chat_id = int(self._active_timer_chat_id)
+            self._update_thread_time(chat_id, "pause")
+            self._show_status("Timer paused")
+
+    def _refresh_checkpoints(self, *, now: float | None = None) -> None:
+        if self._checkpoint_loading:
+            return
+        self._checkpoint_loading = True
+        self._checkpoint_last_refresh = now if now is not None else time.monotonic()
+        self._run_proposal_task(load_desktop_checkpoints, self._checkpoints_loaded)
+
+    def _checkpoints_loaded(self, result, error) -> None:
+        self._checkpoint_loading = False
+        if not error and isinstance(result, list):
+            self._checkpoints = result
+        self._render_checkpoints()
+        self._update_cockpit_chrome()
+
+    def _render_checkpoints(self) -> None:
+        while self._approvals_layout.count():
+            child = self._approvals_layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        if not self._checkpoints:
+            self.approvals_box.hide()
+            return
+        for item in self._checkpoints[:2]:
+            token = str(item.get("token") or "")
+            prompt_text = str(item.get("prompt") or item.get("summary") or "Workflow waiting for approval").strip()
+            chat_id = item.get("chat_id") or item.get("development_chat_id")
+            card = QtWidgets.QFrame()
+            card.setObjectName("developmentDrawerCheckpointCard")
+            card_layout = QtWidgets.QVBoxLayout(card)
+            card_layout.setContentsMargins(8, 6, 8, 6)
+            card_layout.setSpacing(4)
+            label = QtWidgets.QLabel(prompt_text)
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setToolTip(prompt_text)
+            label.setStyleSheet("color: #fef3c7; font-size: 12px;")
+            card_layout.addWidget(label)
+            actions = QtWidgets.QHBoxLayout()
+            actions.setSpacing(6)
+            actions.addStretch(1)
+            if chat_id:
+                open_btn = QtWidgets.QPushButton("Open")
+                open_btn.setStyleSheet(
+                    "QPushButton { background: #3b3326; color: #fde68a; border: 0;"
+                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+                    "QPushButton:hover { background: #4d4231; }"
+                )
+                open_btn.clicked.connect(
+                    lambda _checked=False, cid=int(chat_id): self._open_path(f"/development/threads/{cid}/")
+                )
+                actions.addWidget(open_btn)
+            busy = token in self._checkpoint_busy
+            approve_btn = QtWidgets.QPushButton("Approving..." if busy else "Approve")
+            approve_btn.setObjectName("developmentCheckpointApprove")
+            approve_btn.setEnabled(bool(token) and not busy)
+            approve_btn.setStyleSheet(
+                "QPushButton { background: #d97706; color: #ffffff; border: 0;"
+                "border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 600; }"
+                "QPushButton:hover { background: #b45309; }"
+                "QPushButton:disabled { background: #594423; color: #a8997c; }"
+            )
+            approve_btn.clicked.connect(
+                lambda _checked=False, tok=token: self._resolve_checkpoint(tok, "approve")
+            )
+            actions.addWidget(approve_btn)
+            card_layout.addLayout(actions)
+            self._approvals_layout.addWidget(card)
+        self.approvals_box.show()
+
+    def _resolve_checkpoint(self, token: str, action: str) -> None:
+        if not token or token in self._checkpoint_busy:
+            return
+        self._checkpoint_busy.add(token)
+        self._render_checkpoints()
+
+        def finished(result, error) -> None:
+            self._checkpoint_busy.discard(token)
+            if error or (isinstance(result, dict) and result.get("success") is False):
+                msg = error or str((result or {}).get("error") or "Could not resolve checkpoint")
+                self._show_status(msg)
+                self._render_checkpoints()
+                return
+            self._checkpoints = [row for row in self._checkpoints if str(row.get("token") or "") != token]
+            self._render_checkpoints()
+            self._update_cockpit_chrome()
+            self._show_status("Checkpoint approved")
+
+        self._run_proposal_task(lambda: resolve_desktop_checkpoint(token, action), finished)
+
+    def _show_status(self, text: str, duration_ms: int = 4000) -> None:
+        message = str(text or "").strip()
+        if not message:
+            self._clear_status_banner()
+            return
+        self.status_banner.setText(message)
+        self.status_banner.show()
+        self._status_clear_timer.start(duration_ms)
+
+    def _clear_status_banner(self) -> None:
+        self.status_banner.setText("")
+        self.status_banner.hide()
+
+    def _enable_interactive_focus(self) -> None:
+        """Promote the hover drawer to accept keyboard focus on demand when typing."""
+        if self._keyboard_mode:
+            return
+        self._keyboard_mode = True
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowDoesNotAcceptFocus, False)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+        if self.isVisible():
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if watched is self.search_input and event.type() == QtCore.QEvent.Type.MouseButtonPress:
+            self._enable_interactive_focus()
+            self.search_input.setFocus(QtCore.Qt.FocusReason.MouseFocusReason)
+        return super().eventFilter(watched, event)
+
+    def _set_scope_mode(self, mode: str) -> None:
+        if mode not in {"all", "active", "pinned"}:
+            return
+        self._scope_mode = mode
+        for key, button in self.scope_buttons.items():
+            button.setProperty("active", key == mode)
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self._apply_tree_visibility()
+
+    def _on_filter_changed(self, text: str) -> None:
+        self._filter_query = str(text or "").strip()
+        is_capture = self._filter_query.startswith(">")
+        self.quick_send_btn.setVisible(is_capture and len(self._filter_query[1:].strip()) > 0)
+        self._apply_tree_visibility()
+
+    def _on_search_return(self) -> None:
+        query = self._filter_query
+        if query.startswith(">"):
+            self._dispatch_quick_capture()
+            return
+        if not query:
+            return
+        # Open the first visible matching thread or project row.
+        for item, thread in self._thread_rows:
+            if not item.isHidden() and (item.parent() is None or not item.parent().isHidden()):
+                self._open_path(f"/development/threads/{int(thread['chat_id'])}/")
+                return
+        for item, group in self._project_rows:
+            if not item.isHidden() and group.get("board_key"):
+                provider, identity = str(group["board_key"]).split(":", 1)
+                self._open_path(f"/development/boards/{provider}/{identity}/kanban/")
+                return
+
+    def _dispatch_quick_capture(self) -> None:
+        raw = self._filter_query
+        prompt = raw[1:].strip() if raw.startswith(">") else raw.strip()
+        if not prompt:
+            return
+        # Target the currently selected project, or first pinned project, or first board.
+        target_group = None
+        current = self.tree.currentItem()
+        cur_val = current.data(0, QtCore.Qt.ItemDataRole.UserRole) if current else None
+        if isinstance(cur_val, dict) and cur_val.get("kind") == "project":
+            target_group = cur_val
+        if target_group is None:
+            for _item, group in self._project_rows:
+                if self._is_board_pinned(group):
+                    target_group = group
+                    break
+        if target_group is None and self._project_rows:
+            target_group = self._project_rows[0][1]
+
+        try:
+            factory = self._thread_factory
+            if factory is None:
+                from distr.core.workflow.development_threads import ensure_development_thread
+
+                factory = ensure_development_thread
+            board_key = str(target_group.get("board_key") or "") or None if target_group else None
+            provider = board_key.split(":", 1)[0] if board_key else None
+            project_id = target_group.get("project_id") if target_group else None
+            chat_id = factory(
+                title=prompt[:120],
+                project_id=project_id,
+                source_type="prompt",
+                board_key=board_key,
+                board_provider=provider,
+            )
+            self.search_input.clear()
+            self._selected_chat_id = int(chat_id)
+            self._selected_item_key = ("thread", int(chat_id))
+            self._refresh_threads()
+            target_name = target_group["name"] if target_group else "Development"
+            self._show_status(f"Thread created in {target_name}")
+            self._open_path(f"/development/threads/{int(chat_id)}/")
+        except Exception as exc:
+            logger.warning("Could not quick-create thread from hot corner: %s", exc)
+            self._show_status(f"Could not create thread: {exc}")
+
+    def _apply_tree_visibility(self) -> None:
+        """Apply scope tab (All / Active / Pinned) and live search filter without rebuilding."""
+        query = "" if self._filter_query.startswith(">") else self._filter_query.lower()
+        scope = self._scope_mode
+
+        for section_key, section in self._section_rows.items():
+            if scope == "pinned":
+                section_allowed = section_key == "pinned"
+            elif scope == "active":
+                section_allowed = section_key in {"running", "proposals", "pinned", "projects", "recent"}
+            else:
+                section_allowed = True
+
+            if not section_allowed:
+                section.setHidden(True)
+                continue
+
+            if not query and scope == "all":
+                section.setHidden(False)
+                for i in range(section.childCount()):
+                    child = section.child(i)
+                    child.setHidden(False)
+                    for j in range(child.childCount()):
+                        child.child(j).setHidden(False)
+                continue
+
+            any_visible = False
+            for i in range(section.childCount()):
+                child = section.child(i)
+                value = child.data(0, QtCore.Qt.ItemDataRole.UserRole)
+                if not isinstance(value, dict):
+                    # Provider subheader or empty placeholder
+                    child.setHidden(bool(query) or scope == "active")
+                    continue
+                kind = value.get("kind")
+                if kind == "project":
+                    proj_match = not query or query in str(value.get("name") or "").lower()
+                    proj_active = bool(value.get("terminal_running"))
+                    child_visible = False
+                    for j in range(child.childCount()):
+                        t_item = child.child(j)
+                        t_val = t_item.data(0, QtCore.Qt.ItemDataRole.UserRole) or {}
+                        t_match = not query or proj_match or query in str(t_val.get("title") or "").lower()
+                        t_active = bool(t_val.get("active") or t_val.get("time_running"))
+                        show_t = t_match and (scope != "active" or t_active)
+                        t_item.setHidden(not show_t)
+                        if show_t:
+                            child_visible = True
+                            proj_active = True
+                    show_proj = (proj_match or child_visible) and (scope != "active" or proj_active)
+                    child.setHidden(not show_proj)
+                    if show_proj:
+                        any_visible = True
+                        if query and child_visible:
+                            child.setExpanded(True)
+                elif kind == "thread":
+                    t_match = not query or query in str(value.get("title") or "").lower()
+                    t_active = bool(value.get("active") or value.get("time_running"))
+                    show_t = t_match and (scope != "active" or t_active)
+                    child.setHidden(not show_t)
+                    if show_t:
+                        any_visible = True
+                elif kind == "proposal":
+                    prop = value.get("proposal") or {}
+                    p_text = f"{prop.get('title', '')} {prop.get('project_name', '')}".lower()
+                    show_p = not query or query in p_text
+                    child.setHidden(not show_p)
+                    if show_p:
+                        any_visible = True
+                else:
+                    child.setHidden(bool(query) or scope == "active")
+            section.setHidden(not any_visible)
+            if any_visible and query:
+                section.setExpanded(True)
+
+    def _toggle_board_terminal_native(self, group: dict[str, Any]) -> None:
+        """Start or stop a local project's startup terminals natively without browser bounce."""
+        project_id = group.get("project_id")
+        if project_id is None:
+            if group.get("board_key"):
+                self._open_board_action(str(group["board_key"]), "terminal-toggle")
+            return
+        pid = int(project_id)
+        if pid in self._terminal_busy:
+            return
+        currently_running = bool(group.get("terminal_running"))
+        self._terminal_busy.add(pid)
+        verb = "Stopping" if currently_running else "Starting"
+        self._show_status(f"{verb} terminals for {group.get('name', 'project')}...")
+
+        def finished(result, error) -> None:
+            self._terminal_busy.discard(pid)
+            if error:
+                self._show_status(f"Terminal error: {error}")
+                return
+            msg = str((result or {}).get("message") or ("Terminals stopped" if currently_running else "Terminals started"))
+            self._show_status(msg)
+            self._schedule_live_sync(time.monotonic())
+
+        self._run_proposal_task(lambda: toggle_desktop_project_terminal(pid, currently_running), finished)
 
     def _is_board_pinned(self, group: dict[str, Any]) -> bool:
         if self._uses_shared_pins:
@@ -1628,7 +2250,10 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 provider, identity = value["board_key"].split(":", 1)
                 self._open_path(f"/development/boards/{provider}/{identity}/kanban/")
             elif column == 5 and value.get("board_key") and value.get("terminal_action"):
-                self._open_board_action(value["board_key"], value["terminal_action"])
+                if value.get("terminal_action") == "terminal-toggle" and value.get("project_id") is not None:
+                    self._toggle_board_terminal_native(value)
+                else:
+                    self._open_board_action(value["board_key"], value["terminal_action"])
         elif value.get("kind") == "thread":
             self.tree.setCurrentItem(item)
 

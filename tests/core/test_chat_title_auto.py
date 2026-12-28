@@ -142,3 +142,40 @@ def test_recent_intent_uses_insertion_order_even_with_future_dated_history():
         session.add(Chat(parent_id=chat.id, input='Latest intent', response='Current answer'))
         session.flush()
         assert _load_chat_messages(session, chat.id)[-2]['content'] == 'Latest intent'
+
+
+def test_lightweight_title_models_includes_gemini_openrouter_and_installed_ollama(monkeypatch):
+    from distr.core.chat_title_auto import _lightweight_title_models
+
+    monkeypatch.setattr(
+        "distr.core.chat_title_auto._ollama_installed_models",
+        lambda settings: {"nomic-embed-text", "qwen4", "qwen4:latest"},
+    )
+    models = _lightweight_title_models(
+        {
+            "gemini_enabled": True,
+            "gemini_key": "gem-test",
+            "openrouter_enabled": True,
+            "openrouter_key": "or-test",
+            "ollama_url": "http://localhost:11434/",
+        }
+    )
+    assert any(p == "gemini" for p, _ in models)
+    assert any(p == "openrouter" for p, _ in models)
+    assert ("ollama", "qwen4") in models
+
+
+def test_clean_title_strips_think_blocks_and_leading_hyphens():
+    from distr.core.chat_title_auto import _clean_title
+
+    raw = "<think>analyzing conversation</think>\n- Title: \"System tray cleanup.\""
+    assert _clean_title(raw) == "System tray cleanup"
+
+
+def test_fallback_title_skips_trivial_ack_and_strips_filler():
+    messages = [
+        {"role": "user", "content": "yeah, I mean, optimize streaming dictation speed"},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "ok"},
+    ]
+    assert _fallback_chat_title(messages) == "optimize streaming dictation speed"

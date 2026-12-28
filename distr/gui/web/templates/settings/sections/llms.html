@@ -16,15 +16,19 @@
             <div id="speech_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
                 <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default speech to text</div>
                 <div class="flex items-center gap-4 llms-row llms-row--stt">
-                    <label for="stt_model" class="text-sm font-medium text-[#ececf1] w-16 text-right">Model:</label>
-                    <select id="stt_model" name="stt_model"
-                            class="flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="vosk">Vosk (Local & Offline)</option>
-                        <option value="whisper">Whisper.cpp (Local & Offline)</option>
-                        <!-- Online/local optional providers are populated only when available. -->
-                    </select>
+                    <label for="stt_model_button" class="text-sm font-medium text-[#ececf1] w-16 text-right">Model:</label>
+                    <div class="stt-custom-select" id="stt_custom_select">
+                        <button type="button" id="stt_model_button" class="stt-custom-select__btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="stt_model_label stt_model_value">
+                            <span id="stt_model_value">Whisper.cpp (Local & Offline)</span>
+                            <svg class="stt-custom-select__chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"></path></svg>
+                        </button>
+                        <div id="stt_model_menu" class="stt-custom-menu hidden" role="listbox" aria-labelledby="stt_model_label"></div>
+                        <select id="stt_model" name="stt_model" class="sr-only" tabindex="-1" aria-hidden="true">
+                            <option value="vosk">Vosk (Local & Offline)</option>
+                            <option value="whisper">Whisper.cpp (Local & Offline)</option>
+                            <!-- Online/local optional providers are populated only when available. -->
+                        </select>
+                    </div>
                     <label for="instant_dictation" class="llms-inline-checkbox settings-toggle">
                         <input type="checkbox" id="instant_dictation" name="instant_dictation" class="settings-toggle__input">
                         <span class="settings-toggle__switch" aria-hidden="true"></span>

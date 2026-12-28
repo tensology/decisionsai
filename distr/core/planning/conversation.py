@@ -677,7 +677,7 @@ def build_tiered_workspace_context(
     }
 
 
-def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachments, page_id=None, build=False, chat_id=None, drafts=None, request_id=None, on_delta=None, on_stage=None, on_edit_preview=None):
+def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachments, page_id=None, build=False, chat_id=None, drafts=None, request_id=None, visual_context=None, on_delta=None, on_stage=None, on_edit_preview=None):
     message = _string(message, "message", MAX_INPUT)
     provider = _string(provider, "provider", 80).strip().lower()
     model_name = _string(model_name, "model", 240).strip()
@@ -698,6 +698,8 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
     if request_id is not None:
         _string(request_id, "request ID", 80)
         payload = [message, provider, model_name, tab, item_id, page_id, attachments, drafts or []]
+        if visual_context:
+            payload.append(visual_context)
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     root_id, child_id = _claim(workspace_id, message, provider, model_name, attachments, chat_id,
                                request_id=request_id, fingerprint=fingerprint)
@@ -908,6 +910,11 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
                 instruction += "Review only. Return edits=[] and give direction in reply."
             project_context["cutroom_evidence"] = cutroom_director.chat_context(
                 message, workspace_id, workspace, _folder, _setup)
+        if not build and visual_context:
+            from distr.core.planning.dom_inspector import format_visual_context
+            visual_block = format_visual_context(visual_context)
+            if visual_block:
+                instruction += "\n\n" + visual_block
         page_states = {}
         if build:
             from distr.core.planning.interface_rebuild import screen_states
@@ -1119,11 +1126,11 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
     return get_conversation(workspace_id, root_id)
 
 
-def send_message(workspace_id, *, message, provider, model_name, tab="wireframes", item_id=None, attachments=None, page_id=None, chat_id=None, drafts=None, request_id=None, on_delta=None, on_stage=None, on_edit_preview=None):
+def send_message(workspace_id, *, message, provider, model_name, tab="wireframes", item_id=None, attachments=None, page_id=None, chat_id=None, drafts=None, request_id=None, visual_context=None, on_delta=None, on_stage=None, on_edit_preview=None):
     return _turn(workspace_id, message=message, provider=provider, model_name=model_name,
                  tab=tab, item_id=item_id, page_id=page_id, attachments=[] if attachments is None else attachments,
-                 chat_id=chat_id, drafts=drafts, request_id=request_id, on_delta=on_delta, on_stage=on_stage,
-                 on_edit_preview=on_edit_preview)
+                 chat_id=chat_id, drafts=drafts, request_id=request_id, visual_context=visual_context,
+                 on_delta=on_delta, on_stage=on_stage, on_edit_preview=on_edit_preview)
 
 
 def generate_build(workspace_id, *, provider, model_name, chat_id=None):

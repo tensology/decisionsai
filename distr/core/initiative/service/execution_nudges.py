@@ -81,12 +81,11 @@ class InitiativeNudgeMixin:
     @staticmethod
     def _clean_summary_fragment(value: str, max_len: int = 150) -> str:
         from distr.core.agent.services.llm.text_utils import clean_text_for_tts
+        from distr.core.comms import bound_complete_sentences, sanitize_owner_text
 
         clean = clean_text_for_tts(str(value or ""), spoken_prose=True)
-        clean = re.sub(r"\s+", " ", clean).strip().strip(" -:")
-        if len(clean) <= max_len:
-            return clean
-        return clean[: max_len - 1].rsplit(" ", 1)[0].rstrip() + "..."
+        clean = sanitize_owner_text(clean, max_chars=max_len)
+        return bound_complete_sentences(clean, max_chars=max_len).strip().strip(" -:")
 
     def _execution_backend_label(self, row, input_packet: dict, project) -> tuple[str, str]:
         candidates = [
@@ -155,15 +154,21 @@ class InitiativeNudgeMixin:
 
     def _execution_result_summary(self, row, output_packet: dict) -> str:
         from distr.core.agent.services.llm.text_utils import spoken_result_summary
+        from distr.core.comms import bound_complete_sentences, sanitize_owner_text
 
         human = self._execution_human_summary(row)
         if human:
-            return spoken_result_summary(human, max_len=280)
+            return bound_complete_sentences(
+                sanitize_owner_text(spoken_result_summary(human, max_len=280), max_chars=280),
+                max_chars=280,
+            )
         for key in ("summary", "result", "message", "final_response", "output"):
-            summary = spoken_result_summary(output_packet.get(key, ""), max_len=280)
+            raw = spoken_result_summary(output_packet.get(key, ""), max_len=280)
+            summary = bound_complete_sentences(sanitize_owner_text(raw, max_chars=280), max_chars=280)
             if summary:
                 return summary
-        return spoken_result_summary(getattr(row, "error", ""), max_len=240)
+        raw_err = spoken_result_summary(getattr(row, "error", ""), max_len=240)
+        return bound_complete_sentences(sanitize_owner_text(raw_err, max_chars=240), max_chars=240)
 
     def _execution_human_summary(self, row) -> str:
         """Prefer the workflow''s recorded human summary over raw CLI narration."""
@@ -171,6 +176,7 @@ class InitiativeNudgeMixin:
         if not run_id:
             return ""
         try:
+            from distr.core.comms import sanitize_owner_text
             from distr.core.db import get_session
             from distr.core.db.workflow import AutoWorkflowRun
             from distr.core.orchestration_events import clean_user_text
@@ -188,7 +194,7 @@ class InitiativeNudgeMixin:
             return ""
         live = data.get("live_agent_context") if isinstance(data.get("live_agent_context"), dict) else {}
         for candidate in (live.get("latest_terminal_summary"), data.get("worker_question")):
-            clean = clean_user_text(candidate or "")
+            clean = sanitize_owner_text(clean_user_text(candidate or ""), max_chars=320)
             if clean:
                 return clean
         return ""

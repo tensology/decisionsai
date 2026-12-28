@@ -140,13 +140,13 @@ def _retain_ticket_handoff(db, ticket, key, summary):
     if key in _delivery_keys(receipt):
         return
     from distr.core.chat_turns import redact_text
+    from distr.core.comms import sanitize_owner_text
     from distr.core.secret_redaction import redact_stop_report
 
     title = " ".join(redact_text(redact_stop_report(ticket.title or ""), limit=180).split())
-    text = f"Ticket #{ticket.id}"
-    if title:
-        text += f" ({title})"
-    text += " " + " ".join(redact_text(redact_stop_report(summary), limit=480).split())
+    body_summary = " ".join(redact_text(redact_stop_report(summary), limit=480).split())
+    raw_text = f"{title} {body_summary}".strip() if title else body_summary
+    text = sanitize_owner_text(raw_text, max_chars=520) or body_summary
     receipt["recipient_id"] = owner
     _promote_pending(receipt)
     update = {"key": key, "text": text, "offset": 0}
@@ -359,24 +359,30 @@ def retain_ticket_workflow_report(run, scope, summary, *, db=None):
     owner = _configured_recipient()
     if owner is None:
         return
+    from distr.core.comms import sanitize_owner_text
+
     outcome = 'success' if run.status == 'completed' else 'failure'
-    fallback = {'completed': 'The workflow completed.', 'failed': 'The workflow failed.',
-                'cancelled': 'The workflow was cancelled.'}
-    plain = f'Ticket #{run.ticket_id}. {fallback[run.status]}'
+    title = str(scope.get('ticket_title') or 'The work').strip() or 'The work'
+    fallback = {
+        'completed': f'{title} finished.',
+        'failed': f'{title} did not complete.',
+        'cancelled': f'{title} was cancelled.',
+    }
+    plain = sanitize_owner_text(fallback[run.status], max_chars=420) or fallback[run.status]
     message = ''
     try:
         from distr.core.chat_turns import redact_text
         from distr.core.secret_redaction import redact_stop_report
         from distr.core.telegram_run_record import _telegram_summary
 
-        title = str(scope.get('ticket_title') or f'Ticket {run.ticket_id}')
         safe_summary = redact_text(redact_stop_report(str(summary or '')), limit=20000)
         message = _telegram_summary(safe_summary, outcome, title=title)
     except Exception:
         logger.debug('Could not summarize terminal Telegram report for run %s', run.id, exc_info=True)
+    clean_message = sanitize_owner_text(message, max_chars=420) if message else ''
     scope['terminal_telegram_report'] = {
         'recipient_id': owner, 'status': run.status, 'state': 'pending',
-        'text': message or plain,
+        'text': clean_message or plain,
     }
 
 
@@ -417,17 +423,21 @@ def _execution_header(ticket):
 
 
 def _execution_update_text(ticket, execution, status):
-    message = f"{_execution_header(ticket)}\n{_STAGES[status]}."
+    from distr.core.comms import sanitize_owner_text
+
+    header = sanitize_owner_text(_execution_header(ticket), max_chars=180).rstrip(".") or "Work update"
+    stage_line = f"{_STAGES[status]}."
     if status in {"done", "failed", "blocked"}:
         packet = execution.get("output_packet")
         packet = packet if isinstance(packet, dict) else {}
         public_result = packet.get("human_summary") if status == "done" else ""
         response = str(public_result or packet.get("output") or packet.get("summary") or execution.get("worker_question") or execution.get("summary") or execution.get("error") or "").strip()
         if status == "failed" and str(execution.get("status") or "") in {"completed", "completed_noop"}:
-            message += " Final verification evidence is missing. Review the result before retrying."
-        if response:
-            message += f"\n\n{response}"
-    return message
+            stage_line += " Final verification evidence is missing. Review the result before retrying."
+        clean_response = sanitize_owner_text(response, max_chars=1200) if response else ""
+        if clean_response:
+            return f"{header}\n{stage_line}\n\n{clean_response}"
+    return f"{header}\n{stage_line}"
 
 
 def _delivery_keys(receipt):

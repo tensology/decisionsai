@@ -152,28 +152,32 @@ def format_approval_prompt(
     classified_reason: str = "",
     added_instructions: list[str] | None = None,
 ) -> str:
-    lines = [
-        "**Linked inbound work ready for your call**",
-        "",
-        f"Classified as `{classified_action}`"
-        + (f" — {classified_reason}" if classified_reason else "")
-        + ".",
-        "",
-        "Draft:",
-        draft_text.strip() or "(empty)",
+    from distr.core.comms import sanitize_owner_text
+
+    reason_clean = sanitize_owner_text(classified_reason, max_chars=180).rstrip(".!?: ")
+    raw_lines = [line.strip() for line in str(draft_text or "").splitlines() if line.strip()]
+    clean_draft_lines = [sanitize_owner_text(line, max_chars=360) for line in raw_lines]
+    clean_draft = "\n".join(line for line in clean_draft_lines if line) or "(no message text)"
+
+    lines = ["**New work request**"]
+    if reason_clean and len(reason_clean.split()) >= 2:
+        lines.append(f"{reason_clean}.")
+    lines.extend(["", clean_draft])
+
+    extras = [
+        sanitize_owner_text(str(x), max_chars=240)
+        for x in (added_instructions or [])
+        if str(x).strip()
     ]
-    extras = [str(x).strip() for x in (added_instructions or []) if str(x).strip()]
+    extras = [item for item in extras if item]
     if extras:
         lines.append("")
-        lines.append("Folded adds:")
+        lines.append("Extra notes:")
         for item in extras:
             lines.append(f"- {item}")
     lines.extend([
         "",
-        "Reply **Yes** / **ready** / **build it** to snapshot the incoming WhatsApp messages "
-        "into a ticket and run that ticket as a thread. This is the only pre-work approval.",
-        "Reply **No** to discard.",
-        "Reply **Add** then an instruction, or `add <instruction>`, to fold into the ticket.",
+        "Reply **Yes** to start this, **Add** with a note to include more detail, or **No** to skip (or tap a button below).",
     ])
     return "\n".join(lines)
 
@@ -864,7 +868,7 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
             """), {"error": str(exc)[:1000], "now": time.time(), "token": token})
         return {
             "handled": True,
-            "text": f"Could not create the ticket yet: {exc}. It is still pending — say ready again when fixed.",
+            "text": f"Could not create the ticket yet: {exc}. It is still pending. Say ready again when fixed.",
             "reply_markup": intake_markup(token),
             "token": token,
             "action": "ready_failed",

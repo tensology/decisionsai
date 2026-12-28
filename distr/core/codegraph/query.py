@@ -497,3 +497,17 @@ def blast_radius(
     finally:
         if owned:
             st.close()
+
+
+def project_impact(graph, subjects=(), *, paths=(), read_only=False):
+    """Return an explicit degraded answer instead of treating unknown scope as safe."""
+    import sqlite3
+    import subprocess
+    from .project_graph import degraded
+
+    if graph is None:
+        return degraded("project graph unavailable")
+    try:
+        return graph.impact(subjects, paths=paths, read_only=read_only)
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        return degraded(str(error))

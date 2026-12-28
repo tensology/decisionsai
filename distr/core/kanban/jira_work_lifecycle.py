@@ -247,11 +247,13 @@ def prepare_completed_jira_review(
         issue_key = str(ticket.external_id or lifecycle.get("issue_key") or "").strip().upper()
         channel, target, contact = _resolve_outbound(ticket, dict(lifecycle))
 
+    draft_channel = "email" if channel in {"email", "mailshot_email"} else ("whatsapp" if channel == "whatsapp" else "jira")
     draft = build_client_work_update(
         contact=contact,
         work_title=title,
         result_summary=result_summary,
         time_spent=time_spent,
+        channel=draft_channel,
     )
     token = secrets.token_urlsafe(12)
     now = time.time()
@@ -308,6 +310,7 @@ def review_markup(token: str) -> dict[str, Any]:
 
 def notify_telegram_jira_review(review: dict[str, Any]) -> bool:
     try:
+        from distr.core.comms import format_client_message, sanitize_owner_text
         from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
 
         manager = _telegram_manager_from_app()
@@ -315,12 +318,21 @@ def notify_telegram_jira_review(review: dict[str, Any]) -> bool:
             return False
         channel = review.get("outbound_channel") or "client"
         contact = review.get("contact") or review.get("issue_key") or "the client"
-        time_bit = f"\nTime on it: {review['time_spent']}" if review.get("time_spent") else ""
-        body = (
-            f"Work is done. I drafted this for {contact} ({channel}):{time_bit}\n\n"
-            f"{review['draft']}\n\n"
-            "Send it to the client, revise it, or leave it as a draft?"
+        time_bit = f" Time on it: {review['time_spent']}." if review.get("time_spent") else ""
+        header = sanitize_owner_text(
+            f"Work is done. I drafted this for {contact} ({channel}).{time_bit}",
+            max_chars=360,
         )
+        draft_channel = "email" if channel in {"email", "mailshot_email"} else ("whatsapp" if channel == "whatsapp" else "jira")
+        clean_draft = format_client_message(
+            str(review.get("draft") or ""),
+            contact=str(contact),
+            channel=draft_channel,
+        )
+        clean_draft = sanitize_owner_text(clean_draft, max_chars=900) if clean_draft else ""
+        footer = "Send it to the client, revise it, or leave it as a draft?"
+        parts = [p for p in (header, clean_draft, footer) if p]
+        body = "\n\n".join(parts)
         return bool(manager.send_to_telegram(body, reply_markup=review_markup(review["token"])))
     except Exception:
         logger.exception("Could not send client review to Telegram")
@@ -406,9 +418,16 @@ def post_jira_comment(
 
 
 def _send_client_message(row: dict[str, Any], *, comment_fn: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+    from distr.core.comms import format_client_message
+
     channel = str(row.get("outbound_channel") or "jira_comment").strip().lower()
     target = str(row.get("outbound_target") or "").strip()
-    draft = str(row.get("comment_draft") or "").strip()
+    draft_channel = "email" if channel in {"email", "mailshot_email"} else ("whatsapp" if channel == "whatsapp" else "jira")
+    draft = format_client_message(
+        str(row.get("comment_draft") or "").strip(),
+        contact=str(row.get("client_contact") or "").strip(),
+        channel=draft_channel,
+    )
     if not draft:
         return {"success": False, "error": "empty draft"}
 
