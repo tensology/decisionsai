@@ -20,8 +20,41 @@ logger = logging.getLogger(__name__)
 
 class VisionAnalyzerInput(BaseModel):
     """Input schema for vision_analyzer tool."""
-    prompt: str = Field(description="The question or instruction about what to analyze in the image (e.g., 'What do you see?', 'Describe this image', 'What's in this picture?')")
+    prompt: str = Field(
+        default="Describe and extract all relevant details and text from this image.",
+        description="The question or instruction about what to analyze in the image (e.g., 'What do you see?', 'Describe this image', 'What's in this picture?')",
+    )
     file_path: Optional[str] = Field(default=None, description="Optional: Path to the image file to analyze. If not provided, will use the most recently dropped file.")
+
+
+def _resolve_missing_image_path(file_path: str) -> Optional[str]:
+    """If an image path moved (e.g. ~/Downloads/foo.jpg -> ~/Downloads/AI/foo.jpg), locate it by basename."""
+    target_name = os.path.basename(file_path)
+    if not target_name or not is_image_file(target_name):
+        return None
+    home = os.path.expanduser("~")
+    search_roots = [
+        os.path.dirname(file_path),
+        os.path.join(home, "Downloads"),
+        os.path.join(home, "Desktop"),
+    ]
+    seen_roots: set[str] = set()
+    for root in search_roots:
+        if not root or root in seen_roots or not os.path.isdir(root):
+            continue
+        seen_roots.add(root)
+        direct = os.path.join(root, target_name)
+        if os.path.isfile(direct):
+            return direct
+        try:
+            for entry in os.scandir(root):
+                if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                    candidate = os.path.join(entry.path, target_name)
+                    if os.path.isfile(candidate):
+                        return candidate
+        except OSError:
+            continue
+    return None
 
 
 def is_image_file(file_path: str) -> bool:
@@ -150,7 +183,12 @@ class VisionAnalyzerTool(BaseTool):
             # Explicit path provided
             file_path = os.path.expanduser(str(file_path).strip())
             if not os.path.exists(file_path):
-                return f"Error: File not found: {file_path}"
+                relocated = _resolve_missing_image_path(file_path)
+                if relocated:
+                    logger.info(f"VisionAnalyzer: Relocated moved image '{file_path}' -> '{relocated}'")
+                    file_path = relocated
+                else:
+                    return f"Error: File not found: {file_path}"
             if not is_image_file(file_path):
                 return f"Error: File is not an image file: {file_path}. Supported formats: PNG, JPG, JPEG, GIF, BMP, WEBP, TIFF, SVG, etc."
             image_path = file_path
@@ -220,7 +258,10 @@ class VisionAnalyzerTool(BaseTool):
         
         from distr.core.agent.services.llm.image_utils import convert_image_to_base64
 
-        base64_image, image_mime = convert_image_to_base64(image_path, convert_to_webp=True)
+        try:
+            base64_image, image_mime = convert_image_to_base64(image_path, convert_to_webp=True)
+        except Exception as e:
+            return f"Error: Failed to process image file: {image_path} ({e})"
         if not base64_image:
             return f"Error: Failed to process image file: {image_path}"
         

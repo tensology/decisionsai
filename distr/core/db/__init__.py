@@ -137,6 +137,7 @@ class Settings(Base):
     artifact_language = Column(String, default='')
     remote_controls_side = Column(String, default='right')
     seasonal_composer_theme = Column(String, default='auto')
+    queue_auto_archive_every = Column(Integer, default=5)
     jira_auto_transition_on_cli_complete = Column(Boolean, default=False)
     jira_auto_transition_target_status = Column(String, default='Done')
     whatsapp_send_dry_run = Column(Boolean, default=False)
@@ -1082,6 +1083,7 @@ try:
                 ("default_project_editor", "VARCHAR DEFAULT 'codex'"),
                 ("owner_display_name", "VARCHAR DEFAULT ''"),
                 ("seasonal_composer_theme", "VARCHAR DEFAULT 'auto'"),
+                ("queue_auto_archive_every", "INTEGER DEFAULT 5"),
                 ("ui_language", "VARCHAR DEFAULT 'en'"),
                 ("trial_mode", "BOOLEAN DEFAULT 0"),
                 ("assistant_language", "VARCHAR DEFAULT ''"),

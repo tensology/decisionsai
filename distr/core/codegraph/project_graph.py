@@ -207,6 +207,13 @@ class ProjectGraph:
             self.store.set_meta(self.scope, "stale", "0")
         return {"watermark": watermark, "indexed": stats["files_indexed"], "removed": stats["files_removed"]}
 
+    def journey_edges(self, graph, reviews=None):
+        """Read-only projection. Navigation evidence never grants code dependencies."""
+        from distr.core.planning.journeys import project_edges
+        if str(graph["project"]) != self.project:
+            raise ValueError("wrong journey project")
+        return list(project_edges(graph, reviews))
+
     def snapshot(self):
         meta = json.loads(self.store.get_meta(self.scope, "projection", "{}"))
         if not meta or self.store.get_meta(self.scope, "stale") != "0":

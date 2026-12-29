@@ -540,6 +540,15 @@ class FileDropMixin:
         items_to_show = dropped_folders + individual_files
         if not items_to_show:
             return  # Nothing to notify about
+
+        # If any image was just dropped, update active image context and clear stale generated renders
+        try:
+            from distr.core.agent.tools.vision.image_generator import is_image_file, remember_image_context
+            dropped_images = [p for p in individual_files if os.path.isfile(p) and is_image_file(p)]
+            if dropped_images:
+                remember_image_context(uploaded_path=dropped_images[-1], clear_generated=True)
+        except Exception:
+            pass
         
         try:
             # Format timestamp helper
@@ -578,7 +587,7 @@ class FileDropMixin:
                     notification_parts.append(f"  [{i}] 📄 {os.path.basename(item_path)} ({item_path}) - {file_info}")
             
             notification_parts.append("")
-            notification_parts.append("⚡ Focus on these just-dropped items. Ask the user what they'd like to do with them.")
+            notification_parts.append("⚡ Most recently dropped item(s). If the user already gave an instruction, execute it directly on these item(s); only ask what to do if no instruction was given.")
             notification_parts.append("  - Access via execute_code or file_operations tools")
             notification_parts.append("  - Index folders on-demand using IndexFolderTool for semantic search")
 

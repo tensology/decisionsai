@@ -1639,7 +1639,7 @@ textarea:focus-visible {
 
 @media (min-width: 1024px) {
     #skins_grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
     }
 }
 
@@ -2083,8 +2083,48 @@ textarea:focus-visible {
     color: #fecaca;
 }
 
+.skins-editor-header {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+}
+.skins-editor-header.hidden {
+    display: none;
+}
 .skin-hooks-editor { grid-template-columns: minmax(0, 1fr) 224px; }
 .skin-hooks-editor td:first-child { overflow-wrap: anywhere; }
+.skin-visualizer-editor { grid-template-columns: 248px minmax(0, 1fr); }
+.vis-selects-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+.vis-sliders-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 28px;
+}
+.vis-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 30px;
+}
+.vis-slider-row label {
+    width: 112px;
+    flex-shrink: 0;
+}
+.vis-checkerboard {
+    background-color: #0b0f1c;
+    background-image:
+        linear-gradient(45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
 .skin-toolbar-callout--oracle { min-width: min(100%, 9rem); }
 
 @media (max-width: 639px) {
@@ -2099,6 +2139,9 @@ textarea:focus-visible {
     .skin-toolbar-callout--player .voice-player-size { width: 100%; min-width: 0; }
     .skin-toolbar-callout--player #voice_player_size_value { width: auto; }
     .skin-hooks-editor { grid-template-columns: minmax(0, 1fr); }
+    .skin-visualizer-editor { grid-template-columns: minmax(0, 1fr); }
+    .vis-selects-2 { grid-template-columns: minmax(0, 1fr); }
+    .vis-sliders-grid { grid-template-columns: minmax(0, 1fr); }
     .skin-oracle-editor { flex-direction: column; }
     .audio-device-layout { flex-direction: column; }
     .audio-device-actions {

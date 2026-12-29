@@ -26,9 +26,13 @@ _READ_NAMES = {
     "list_files", "file_search", "codebase_search", "search_files", "rg", "open_file",
     "memory_read", "memory_search", "web_fetch", "web_search", "accessibility_tree",
     "screenshot_analyzer", "terminal_overview", "developer_context", "system_info",
+    "vision_analyzer", "vision_probe", "document_extractor", "pdf_page_extractor",
 }
 _READ_PREFIXES = ("read", "get", "list", "find", "search", "grep", "show", "inspect", "check", "fetch", "view", "ls")
-_READ_ACTIONS = ("get", "list", "read", "search", "find", "show", "status", "overview", "check", "inspect", "preview")
+_READ_ACTIONS = ("get", "list", "read", "search", "find", "show", "status", "overview", "check", "inspect", "preview", "extract")
+_PROGRESS_RESET_READ_TOOLS = frozenset({
+    "vision_analyzer", "document_extractor", "pdf_page_extractor",
+})
 
 
 _EXECUTE_CODE_WRITE_RE = __import__("re").compile(
@@ -49,6 +53,15 @@ _EXECUTE_CODE_READ_CODE_RE = __import__("re").compile(
 def is_read_call(tool_name: str, arguments: dict[str, Any] | None = None) -> bool:
     name = str(tool_name or "").strip().lower()
     args = arguments if isinstance(arguments, dict) else {}
+    if name == "call_domain_tool":
+        inner_name = str(args.get("tool_name") or "").strip().lower()
+        inner_args = args.get("arguments")
+        if inner_name:
+            return is_read_call(inner_name, inner_args if isinstance(inner_args, dict) else {})
+    if name == "file_operations":
+        op = str(args.get("operation") or args.get("action") or "").strip().lower()
+        if op:
+            return op in {"read", "list", "find", "search", "stat", "exists"}
     if name == "execute_code":
         code = str(args.get("code") or "")
         desc = str(args.get("description") or "")
@@ -121,7 +134,7 @@ class ReadLoopGuard:
             stop_at=_env_int("DECISIONS_CHAT_READ_STOP", 12),
             repeat_stop_at=3,
             no_gain_stop_at=_env_int("DECISIONS_CHAT_NO_GAIN_STOP", 2),
-            silent_budget_sec=_env_float("DECISIONS_CHAT_SILENT_BUDGET_SEC", 10.0),
+            silent_budget_sec=_env_float("DECISIONS_CHAT_SILENT_BUDGET_SEC", 30.0),
         )
 
     @classmethod
@@ -143,6 +156,7 @@ class ReadLoopGuard:
             self.consecutive_no_gain = 0
             self.repeats.clear()
             self.nudged = False
+            self.started_monotonic = time.monotonic()
             return ""
         self.consecutive_reads += 1
         self.total_reads += 1
@@ -188,6 +202,8 @@ class ReadLoopGuard:
                 return "stop"
         else:
             self.consecutive_no_gain = 0
+            if str(tool_name or "").strip().lower() in _PROGRESS_RESET_READ_TOOLS:
+                self.started_monotonic = time.monotonic()
         return ""
 
     def check_silent_budget(self, *, now_monotonic: float | None = None) -> str:

@@ -23,15 +23,41 @@ export function buildSitemapTree(model) {
     const byKey = new Map(nodes.map(n => [n.key, n]));
     const childrenMap = new Map(nodes.map(n => [n.key, []]));
     const indegree = new Map(nodes.map(n => [n.key, 0]));
+    const competingParents = new Map();
 
-    // Prefer explicit parent URL hierarchy edges first, then non-chrome link edges
+    const isStaffNode = (n) => {
+        if (!n) return false;
+        const route = String(n.route || '');
+        const access = String(n.access || n.authZone || '');
+        return sitemapBranch({ route, access }) === 'Administration' || n.lane === 'backend';
+    };
+
+    const edgePriority = (e) => {
+        if (e.kind === 'user-parent') return 3;
+        if (e.kind === 'nav' || e.kind === 'breadcrumb' || e.verified) return 2;
+        if (e.kind === 'parent') return 1;
+        return 0;
+    };
+
+    // Strict parentage order: explicit user-parent > verified nav/breadcrumb > route prefix parent > link.
     const sortedEdges = [...edges]
         .filter(e => !e.chrome && e.from && e.to && e.from !== e.to && byKey.has(e.from) && byKey.has(e.to))
-        .sort((a, b) => Number(b.kind === 'parent') - Number(a.kind === 'parent'));
+        .sort((a, b) => edgePriority(b) - edgePriority(a));
 
-    const assignedParent = new Set();
+    const assignedParent = new Map();
     for (const e of sortedEdges) {
-        if (assignedParent.has(e.to)) continue;
+        const fromNode = byKey.get(e.from);
+        const toNode = byKey.get(e.to);
+        // Keep staff/admin entry points separately rooted from public/customer pages.
+        if (isStaffNode(toNode) !== isStaffNode(fromNode)) continue;
+        if (assignedParent.has(e.to)) {
+            if (assignedParent.get(e.to) !== e.from) {
+                const list = competingParents.get(e.to) || [];
+                if (!list.includes(e.from)) list.push(e.from);
+                competingParents.set(e.to, list);
+            }
+            continue;
+        }
         // Break immediate cycles via reachability check from e.to to e.from
         const stack = [e.to];
         const visited = new Set();
@@ -45,8 +71,15 @@ export function buildSitemapTree(model) {
         }
         if (createsCycle) continue;
         childrenMap.get(e.from).push(e.to);
-        assignedParent.add(e.to);
+        assignedParent.set(e.to, e.from);
         indegree.set(e.to, (indegree.get(e.to) || 0) + 1);
+    }
+
+    for (const n of nodes) {
+        n.branch = sitemapBranch({ route: String(n.route || ''), access: String(n.access || n.authZone || '') });
+        const competing = competingParents.get(n.key);
+        if (competing?.length) n.competingParents = competing;
+        else delete n.competingParents;
     }
 
     const roots = nodes
@@ -55,6 +88,9 @@ export function buildSitemapTree(model) {
             const aHome = a.route === '/' ? 0 : 1;
             const bHome = b.route === '/' ? 0 : 1;
             if (aHome !== bHome) return aHome - bHome;
+            const aStaff = isStaffNode(a) ? 1 : 0;
+            const bStaff = isStaffNode(b) ? 1 : 0;
+            if (aStaff !== bStaff) return aStaff - bStaff;
             const aOut = (childrenMap.get(a.key) || []).length;
             const bOut = (childrenMap.get(b.key) || []).length;
             if (aOut !== bOut) return bOut - aOut;
@@ -72,7 +108,7 @@ export function buildSitemapTree(model) {
     const forest = roots.map(r => buildNode(r.key));
     const connected = forest.filter(t => t.children.length > 0);
     const detached = forest.filter(t => t.children.length === 0);
-    return { forest, connected, detached, childrenMap };
+    return { forest, connected, detached, childrenMap, competingParents };
 }
 
 function countDescendants(tree) {
@@ -260,4 +296,46 @@ export function findSpatialNeighbor(current, nodes = [], direction = 'ArrowRight
         }
     }
     return best;
+}
+
+// The overview groups templates, never concrete product or record URLs.
+export function sitemapBranch({route, access}) {
+    const path = route.replace(/^\//, '');
+    if (/^(admin|staff|management)(\/|$)/.test(path) || ['staff','admin'].includes(access)) return 'Administration';
+    if (/^(login|logout|auth|activate|activate-account|register|sign-in|sign-up|change-email|forgot-password|reset-password)(\/|$)/.test(path)) return 'Authentication';
+    if (/^(account|profile|dashboard|orders?|shop\/(orders?|returns?))(\/|$)/.test(path)) return 'Customer account';
+    if (/^(category|catalogue|categories|products?|box-finder|search|packaging-for|collections)(\/|$)/.test(path)) return 'Catalogue';
+    if (/^(basket|cart|checkout|shop|gift-vouchers)(\/|$)/.test(path)) return 'Shopping';
+    if (/^(support|faq|help|privacy-request|contact)(\/|$)/.test(path)) return 'Support';
+    if (access === 'customer') return 'Customer account';
+    if (/^(?:$|:slug$|about(?:-|\/|$)|terms(?:-|\/|$)|privacy$|blog(?:\/|$))/.test(path)) return 'Public website';
+    return access === 'unknown' ? 'Other pages' : 'Public website';
+}
+
+export function pageTitle(route) {
+    if (route === '/') return 'Home';
+    if (route === '/:slug') return 'Content page';
+    if (route === '/catalogue/:sku') return 'Product detail';
+    if (route === '/category/:ids/*') return 'Category';
+    const parts = route.split('/').filter(Boolean);
+    const words = parts.filter(s => !/^[:<*{]/.test(s));
+    const label = words.at(-1) || 'Page';
+    const title = ['success','failed','confirm'].includes(label) ? words.slice(-2).join(' ') : label;
+    return title.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace(/^Faq$/, 'FAQ')
+        + (parts.at(-1) !== label ? ' detail' : '');
+}
+
+export function sitemapIndex(data) {
+    const branches = ['Public website','Catalogue','Shopping','Customer account','Authentication','Support','Administration','Other pages'];
+    const pages = data.pages.map(p => {
+        const label = p.label || pageTitle(p.route);
+        const branch = sitemapBranch(p);
+        const terms = [label, p.route, p.owner, ...p.aliases].join(' ').toLowerCase();
+        return {...p, label, branch, terms};
+    });
+    const priority = p => ['/shop/orders','/shop/checkout','/','/category/:ids/*','/catalogue/:sku','/login','/admin'].includes(p.route) ? 0 : p.route.split('/').length;
+    const groups = branches.map(name => ({name, pages:pages.filter(p=>p.branch===name)
+        .sort((a,b)=>priority(a)-priority(b) || a.route.localeCompare(b.route))}))
+        .filter(g=>g.pages.length);
+    return {pages, groups, byId:new Map(pages.map(p=>[p.id,p]))};
 }

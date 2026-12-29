@@ -19,21 +19,45 @@ logger = logging.getLogger("distr.core.initiative.arrival")
 DEFAULT_AWAY_THRESHOLD_S = 20 * 60.0   # 20 minutes away counts as an arrival
 DEFAULT_ARRIVAL_COOLDOWN_S = 90 * 60.0  # at most one arrival greeting per 90 min
 DEFAULT_THOUGHT_MAX_AGE_S = 8 * 3600.0  # only surface thoughts from last 8 hours
+DEFAULT_POST_TURN_QUIET_S = 120.0       # never inject arrival nudges during/right after a turn
 MIN_ARRIVAL_CONFIDENCE = 0.55
 
 _LOCK = threading.Lock()
 _LAST_ACTIVE_AT: float = 0.0
 _LAST_ARRIVAL_AT: float = 0.0
+_ACTIVE_TURN_COUNT: int = 0
+_LAST_TURN_ENDED_AT: float = 0.0
 _SPOKEN_IDS: set[int] = set()
 
 
 def reset_state() -> None:
     """Reset in-memory arrival tracking (for tests)."""
-    global _LAST_ACTIVE_AT, _LAST_ARRIVAL_AT
+    global _LAST_ACTIVE_AT, _LAST_ARRIVAL_AT, _ACTIVE_TURN_COUNT, _LAST_TURN_ENDED_AT
     with _LOCK:
         _LAST_ACTIVE_AT = 0.0
         _LAST_ARRIVAL_AT = 0.0
+        _ACTIVE_TURN_COUNT = 0
+        _LAST_TURN_ENDED_AT = 0.0
         _SPOKEN_IDS.clear()
+
+
+def mark_turn_started(now: float | None = None) -> None:
+    """Mark an interactive user turn active so arrival nudges never hijack the chat."""
+    global _ACTIVE_TURN_COUNT, _LAST_ACTIVE_AT
+    ts = float(now if now is not None else time.time())
+    with _LOCK:
+        _ACTIVE_TURN_COUNT += 1
+        _LAST_ACTIVE_AT = ts
+
+
+def mark_turn_finished(now: float | None = None) -> None:
+    """Mark an interactive turn finished and start the post-turn quiet window."""
+    global _ACTIVE_TURN_COUNT, _LAST_TURN_ENDED_AT, _LAST_ACTIVE_AT
+    ts = float(now if now is not None else time.time())
+    with _LOCK:
+        _ACTIVE_TURN_COUNT = max(0, _ACTIVE_TURN_COUNT - 1)
+        _LAST_TURN_ENDED_AT = ts
+        _LAST_ACTIVE_AT = ts
 
 
 def record_user_activity(now: float | None = None) -> float:
@@ -91,6 +115,10 @@ def maybe_run_arrival_checkin(
         return None
 
     with _LOCK:
+        if _ACTIVE_TURN_COUNT > 0:
+            return None
+        if _LAST_TURN_ENDED_AT > 0.0 and (ts - _LAST_TURN_ENDED_AT) < DEFAULT_POST_TURN_QUIET_S:
+            return None
         if _LAST_ARRIVAL_AT > 0.0 and (ts - _LAST_ARRIVAL_AT) < DEFAULT_ARRIVAL_COOLDOWN_S:
             return None
 

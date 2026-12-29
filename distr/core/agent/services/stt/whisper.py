@@ -25,6 +25,49 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+_LATIN_STT_LANGS = frozenset({
+    "en", "af", "de", "fr", "es", "pt", "it", "nl", "sv", "no", "da", "fi", "pl", "cs", "ro", "tr",
+})
+_ICELANDIC_CHARS = frozenset("þðÞÐ")
+
+
+def is_suspicious_stt_hallucination(text: str, expected_lang: str = "en") -> bool:
+    """Detect common Whisper auto-detect hallucinations (e.g. Icelandic 'það það' or CJK on English)."""
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    lang_code = (expected_lang or "en").strip().lower().split("-")[0]
+    if lang_code in _LATIN_STT_LANGS and lang_code != "is":
+        if any(ch in _ICELANDIC_CHARS for ch in clean):
+            return True
+        letters = [ch for ch in clean if ch.isalpha()]
+        if letters:
+            non_latin = sum(1 for ch in letters if ord(ch) > 0x024F)
+            if (non_latin / len(letters)) >= 0.4:
+                return True
+    words = [w.strip(".,!?;:\"'").lower() for w in clean.split() if w.strip(".,!?;:\"'")]
+    if len(words) >= 4:
+        run = 1
+        for i in range(1, len(words)):
+            if words[i] == words[i - 1]:
+                run += 1
+                if run >= 4:
+                    return True
+            else:
+                run = 1
+    return False
+
+
+def _segments_to_text(segments) -> str:
+    parts = []
+    for seg in segments or []:
+        t = getattr(seg, "text", None)
+        if t is None and isinstance(seg, dict):
+            t = seg.get("text", "")
+        if t:
+            parts.append(str(t).strip())
+    return " ".join(p for p in parts if p).strip()
+
 @contextmanager
 def suppress_stderr():
     """Context manager to suppress stderr output from C libraries (whisper.cpp).
@@ -156,12 +199,14 @@ class WhisperSTTService(BaseSTTService):
             except Exception:
                 pass
             lang = ""
+            preferred_lang = "en"
             try:
                 from distr.core.agent.language_detect import should_auto_detect_stt
                 from distr.core.i18n import get_stt_language_code
 
+                preferred_lang = get_stt_language_code() or "en"
                 if not should_auto_detect_stt():
-                    lang = get_stt_language_code()
+                    lang = preferred_lang
             except Exception:
                 logger.debug("Could not load the preferred transcription language", exc_info=True)
             kwargs = {"language": lang, "translate": False}
@@ -170,15 +215,36 @@ class WhisperSTTService(BaseSTTService):
             try:
                 # The binding keeps decode options between calls. Set auto
                 # explicitly when leaving a pinned language.
-                return self.model.transcribe(audio_np, **kwargs)
+                segments = self.model.transcribe(audio_np, **kwargs)
             except TypeError:
                 if "initial_prompt" in kwargs:
                     kwargs.pop("initial_prompt", None)
                     try:
-                        return self.model.transcribe(audio_np, **kwargs)
+                        segments = self.model.transcribe(audio_np, **kwargs)
                     except TypeError:
-                        return self.model.transcribe(audio_np)
-                return self.model.transcribe(audio_np)
+                        segments = self.model.transcribe(audio_np)
+                else:
+                    segments = self.model.transcribe(audio_np)
+            if not lang and preferred_lang:
+                raw_text = _segments_to_text(segments)
+                if is_suspicious_stt_hallucination(raw_text, expected_lang=preferred_lang):
+                    logger.warning(
+                        "STT: Auto-detect produced suspicious hallucination (%r); retrying pinned language=%s",
+                        raw_text[:80],
+                        preferred_lang,
+                    )
+                    retry_kwargs = {"language": preferred_lang, "translate": False}
+                    if initial_prompt:
+                        retry_kwargs["initial_prompt"] = initial_prompt
+                    try:
+                        segments = self.model.transcribe(audio_np, **retry_kwargs)
+                    except TypeError:
+                        retry_kwargs.pop("initial_prompt", None)
+                        try:
+                            segments = self.model.transcribe(audio_np, **retry_kwargs)
+                        except TypeError:
+                            pass
+            return segments
 
     async def _transcribe_pcm_segment(
         self,

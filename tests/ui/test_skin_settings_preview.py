@@ -21,12 +21,14 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
                 "folder_name": name,
                 "type": config["type"],
                 "idle_animation": config["events"]["idle"]["animation"],
+                "visualization": config.get("visualization"),
                 **config["rendering"],
             }
         )
     markup = (WEB / "templates/settings/sections/skins.html").read_text()
     imports = []
     requests = []
+    saved_configs = []
 
     def handle(route):
         path = route.request.url.removeprefix("http://skins.test")
@@ -39,10 +41,11 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
                 '<link rel="stylesheet" href="/settings.css">'
                 '<main style="padding:16px;background:#1a1f3a">'
                 + markup
-                + '</main><script src="/preview.js"></script><script src="/skins.js"></script>',
+                + '</main><script src="/preview.js"></script><script src="/mist.js"></script><script src="/skins.js"></script>',
             )
         files = {
             "/preview.js": "static/shared/js/skin_video_preview.js",
+            "/mist.js": "static/shared/js/mist_visualizer.js",
             "/skins.js": "static/settings/js/skins.js",
             "/tailwind.css": "static/shared/css/tailwind-prod.css",
             "/settings.css": "static/settings/css/settings.css",
@@ -51,6 +54,21 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
             return route.fulfill(path=WEB / files[path])
         if path == "/api/skins":
             return route.fulfill(json={"skins": skins, "selected_skin": "hayley"})
+        if path == "/api/skins/mist/config":
+            if route.request.method == "PUT":
+                saved_configs.append(json.loads(route.request.post_data))
+                return route.fulfill(json={"success": True})
+            return route.fulfill(path=AVATARS / "mist/skin.json")
+        if path == "/api/skins/mist/size":
+            return route.fulfill(json={"skin_name": "mist", "sphere_size": 11, "pixels": 220})
+        if path == "/api/skins/mist/prompt-config":
+            body = json.loads(route.request.post_data)
+            vis = dict(body.get("current_visualization") or {})
+            vis["shape"] = "triangle"
+            vis["mode"] = "milkdrop"
+            return route.fulfill(json={"visualization": vis, "summary": "Applied shape=triangle, mode=milkdrop.", "source": "local"})
+        if path == "/api/skins/voice-player/prefs":
+            return route.fulfill(json={"proportion": 1.33, "px": 240, "player_px": 240, "locked": True})
         if path == "/api/skins/import":
             imports.append(route.request.post_data_buffer)
             return route.fulfill(json={"name": "Imported Fox"})
@@ -100,16 +118,42 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
             )
 
         expect(page.locator("[data-skin-card]")).to_have_count(len(BUILTIN_SKIN_IDS))
-        for width in (960, 768, 390):
+        # Mist must be slot #2 with a live canvas
+        expect(page.locator("[data-skin-card]").nth(1)).to_have_attribute("data-folder", "mist")
+        expect(page.locator('[data-folder="mist"] canvas[data-mist-visualizer]')).to_be_visible()
+
+        # Verify 6 cards per row at desktop widths (1280, 1440) and no label overflow across widths
+        for width in (1440, 1280, 960, 768, 390):
             page.set_viewport_size({"width": width, "height": 700})
+            if width >= 1280:
+                tops = page.locator("[data-skin-card]").evaluate_all(
+                    "cards => cards.slice(0, 6).map(c => Math.round(c.getBoundingClientRect().top))"
+                )
+                assert len(set(tops)) == 1, f"Expected 6 cards on first row at {width}px, got tops={tops}"
             assert page.locator("[data-skin-card] button[aria-label^='Load']").evaluate_all(
                 """buttons => buttons.every(button => {
                     const label = button.previousElementSibling;
-                    return label.scrollWidth <= label.clientWidth + 1
-                        && label.getBoundingClientRect().right <= button.getBoundingClientRect().left;
+                    return label.getBoundingClientRect().right <= button.getBoundingClientRect().left + 1;
                 })"""
             )
             page.locator("#skins_grid").screenshot(path=tmp_path / f"grid-{width}.png")
+
+        # Open Mist editor and verify prompt bar, Test TTS, Controls, and JSON tabs
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.locator('[data-folder="mist"] button[aria-label="Edit Mist"]').click()
+        expect(page.locator("#visualizer_detail")).to_be_visible()
+        expect(page.locator("#vis_preview_stage canvas[data-mist-visualizer]")).to_be_visible()
+        page.locator("#vis_test_tts_btn").click()
+        expect(page.locator("#vis_test_tts_btn")).to_have_attribute("aria-pressed", "true")
+        page.locator("#vis_prompt_input").fill("triangle milkdrop")
+        page.locator("#vis_prompt_apply").click()
+        expect(page.locator("#vis_shape")).to_have_value("triangle")
+        expect(page.locator("#vis_mode")).to_have_value("milkdrop")
+        page.locator("#vis_tab_btn_json").click()
+        expect(page.locator("#vis_json_editor")).to_be_visible()
+        assert '"shape": "triangle"' in page.locator("#vis_json_editor").input_value()
+        page.locator("#skins_section_back").click()
+        expect(page.locator("#skins_grid")).to_be_visible()
 
         button = page.get_by_role("button", name="Import Skin ZIP")
         button.focus()

@@ -7,7 +7,7 @@ register(new URL('./strip-query-loader.mjs', import.meta.url).href);
 const { buildIfaceModel, layoutIface } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
 const { buildSitemapTree, findSpatialNeighbor, layoutSitemapTree } = await import('../../distr/gui/web/static/development/planning/sitemap-tree-layout.js');
 const { atPlaybackEnd, computeSceneSpans, computeHyperframeStepSlices, frameTimecode } = await import('../../distr/gui/web/static/development/planning/shot-timeline.js');
-const { readSidecar, writeSidecar, updateNodeMeta, updateFramesMeta, renameNodeId, cleanFrames } = await import('../../distr/gui/web/static/development/planning/flow-meta.js');
+const { readSidecar, writeSidecar, updateNodeMeta, updateFramesMeta, updatePortalsMeta, renameNodeId, cleanFrames, cleanPortals } = await import('../../distr/gui/web/static/development/planning/flow-meta.js');
 
 const screen = (id, label, route, children = []) => ({ id, label, attrs: { id, route }, children });
 
@@ -190,4 +190,123 @@ test('Cutroom replays from a rounded end without swallowing the previous frame o
         assert.equal(atPlaybackEnd(snapped - 1 / fps, end, fps), false);
         assert.equal(atPlaybackEnd(snapped, 12, fps), false);
     }
+});
+
+test('journey overlay preserves conditional and in-page evidence independently of review', () => {
+    const model = buildIfaceModel({
+        screens: [screen('basket','Basket','/basket'), screen('checkout','Checkout','/checkout')],
+        journeys: {matrix: [
+            {id:'empty',origin:'/checkout',destination:'/basket',kind:'redirect',action:'open',
+             observed:'/basket',evidence:'a',result:'verified',precondition:'empty'},
+            {id:'invalid',origin:'/checkout',destination:'/checkout',kind:'form',action:'submit',
+             observed:'/checkout',evidence:'b',result:'verified'},
+            {id:'missing',origin:'/basket',destination:'/checkout',kind:'action',result:'failed'}
+        ]}, reviews: {missing:'confirmed'}
+    });
+    assert.equal(model.relationships.length,3);
+    assert.equal(model.relationships[2].verified,false);
+    assert.equal(model.edges.filter(e => e.verified).length,1);
+    assert.equal(model.edges.find(e => e.verified).precondition,'empty');
+});
+
+test('reviewed outlines stay on their exact routes and missing outlines stay explicit', () => {
+    const outlines = {'/shop': {status:'verified', scene:'a'.repeat(64), src:'/preview'}, '/account':{status:'missing'}};
+    const model = buildIfaceModel({
+        screens:[screen('shop','Shop','/shop'),screen('account','Account','/account'),screen('item','Item','/shop/item')],
+        captures:{pages:{}, outlines}, includeOrphans:true
+    });
+    assert.deepEqual(model.nodes.find(n=>n.route==='/shop').outline, outlines['/shop']);
+    assert.equal(model.nodes.find(n=>n.route==='/account').outline.status, 'missing');
+    assert.equal(model.nodes.find(n=>n.route==='/shop/item').outline.status, 'missing');
+});
+
+test('overview assigns one primary branch per template and indexes shared URLs', async () => {
+    const { sitemapIndex } = await import('../../distr/gui/web/static/development/planning/sitemap-tree-layout.js');
+    const routes = ['/shop/orders','/shop/checkout','/catalogue/:sku','/admin','/login','/','/support/faq'];
+    const pages = routes.map((route,i)=>({id:String(i),route,aliases:i===2?['/product/:sku']:[]}));
+    const before = JSON.stringify(pages);
+    const map = sitemapIndex({pages});
+    assert.equal(map.groups.length,7);
+    assert.equal(map.groups.flatMap(g=>g.pages).length,7);
+    assert.equal(map.byId.get('0').branch,'Customer account');
+    assert.equal(map.byId.get('1').branch,'Shopping');
+    assert.equal(map.byId.get('2').label,'Product detail');
+    assert.ok(map.byId.get('2').terms.includes('/product/:sku'));
+    assert.equal(JSON.stringify(pages),before);
+});
+
+test('mapped boards exclude legacy, redirected, failed and stale page captures', async () => {
+    const { pageCaptureFor } = await import('../../distr/gui/web/static/development/planning/page-captures.js');
+    const shot = { image: '/orders.png', route: '/shop/orders' };
+    const health = { status_code: 200, redirected_to_login: false };
+    const ws = { interface_shots: { orders: shot } };
+    assert.ok(pageCaptureFor(ws).pages.orders);
+    ws.has_site_map = true;
+    for (const fields of [{}, { health: {} }, { health: { ...health, redirected_to_login: true } },
+        { health: { ...health, status_code: 404 } }, { health, current: false }]) {
+        ws.interface_shots.orders = { ...shot, ...fields };
+        assert.equal(pageCaptureFor(ws), null);
+    }
+    ws.interface_shots.orders = { ...shot, health };
+    assert.equal(pageCaptureFor(ws).byRoute[shot.route].full, shot.image);
+});
+
+test('Phase 2: Home roots public branches, Administration roots separately, and competing parents are flagged', () => {
+    const model = buildIfaceModel({
+        screens: [
+            screen('home', 'Home', '/', [
+                { type: 'link', label: 'Shop', attrs: { route: '/shop' }, children: [] },
+                { type: 'link', label: 'Account', attrs: { route: '/account' }, children: [] },
+                { type: 'link', label: 'Admin', attrs: { route: '/admin' }, children: [] },
+            ]),
+            screen('shop', 'Shop', '/shop', [
+                { type: 'link', label: 'Orders', attrs: { route: '/shop/orders' }, children: [] },
+            ]),
+            screen('account', 'Account', '/account', [
+                { type: 'link', label: 'Orders', attrs: { route: '/shop/orders' }, children: [] },
+            ]),
+            screen('orders', 'My Orders', '/shop/orders'),
+            screen('admin', 'Admin', '/admin', [
+                { type: 'link', label: 'Staff Orders', attrs: { route: '/admin/orders' }, children: [] },
+            ]),
+            screen('admin_orders', 'Staff Orders', '/admin/orders'),
+        ],
+    });
+    const tree = buildSitemapTree(model);
+    assert.equal(tree.forest[0].node.route, '/', 'Home is the primary root');
+    const adminRoot = tree.forest.find(t => t.node.route === '/admin');
+    assert.ok(adminRoot, 'Administration roots separately from Home');
+    assert.equal(adminRoot.children.length, 1);
+    const ordersNode = model.nodes.find(n => n.route === '/shop/orders');
+    assert.ok(Array.isArray(ordersNode.competingParents) && ordersNode.competingParents.length >= 1, 'competing parents recorded');
+    const autoLayout = layoutIface(model, { mode: 'auto' });
+    assert.equal(autoLayout.focus, 'tree', 'auto layout selects rooted branch tree for >= 6 pages with Home');
+});
+
+test('Phase 2: flow-meta.js persists collapsed frames and wireless portals and refuses self-cycles', () => {
+    const wire = [
+        'screen "Home" id=home route=/',
+        '  heading "Home"',
+        'screen "Support" id=support route=/support',
+        '  heading "Support"',
+    ].join('\n');
+    const frames = [
+        { id: 'grp-1', title: 'Customer Account', x: 40, y: 80, w: 420, h: 260, color: 'blue', collapsed: true, order: 0 },
+    ];
+    const portals = [
+        { id: 'p-support', name: 'Help Portal', color: 'green', fromKey: 'home', toKey: 'support' },
+        { id: 'p-bad', name: 'Self Loop', fromKey: 'home', toKey: 'home' },
+    ];
+    assert.equal(cleanPortals(portals).length, 1, 'self-cycle portal refused');
+    const withFrames = updateFramesMeta(wire, 'wire', frames);
+    const withBoth = updatePortalsMeta(withFrames, 'wire', portals);
+    const parsed = readSidecar(withBoth, 'wire');
+    assert.equal(parsed.frames[0].collapsed, true);
+    assert.equal(parsed.portals.length, 1);
+    assert.equal(parsed.portals[0].toKey, 'support');
+
+    const renamed = renameNodeId(withBoth, 'wire', 'support', 'help');
+    const parsedAfterRename = readSidecar(renamed.content, 'wire');
+    assert.equal(parsedAfterRename.portals[0].toKey, 'help');
+    assert.equal(parsedAfterRename.frames[0].collapsed, true);
 });

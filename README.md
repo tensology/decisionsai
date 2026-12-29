@@ -14,9 +14,11 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
 
 <p align="center">
   <a href="https://decisions.tensology.com/"><strong>Website</strong></a> ·
-  <a href="#basejump-live"><strong>Basejump Live</strong></a> ·
-  <a href="#development-and-video-studio"><strong>Development</strong></a> ·
-  <a href="#the-mobile-remote-control"><strong>Remote App</strong></a> ·
+  <a href="https://decisions.tensology.com/docs"><strong>Docs</strong></a> ·
+  <a href="https://decisions.tensology.com/skills"><strong>Skills Hub (270+)</strong></a> ·
+  <a href="https://decisions.tensology.com/security"><strong>Security</strong></a> ·
+  <a href="https://decisions.tensology.com/vs/openclaw"><strong>vs OpenClaw</strong></a> ·
+  <a href="https://decisions.tensology.com/blog"><strong>Blog</strong></a> ·
   <a href="#install"><strong>Install</strong></a> ·
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>

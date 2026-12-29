@@ -1514,6 +1514,12 @@ def _cmd_dictation_hotkey_pressed(session, params):
     GUI emits Qt signals; agent runs in a subprocess so we bridge via command_queue only.
     """
     session.logger.debug("Dictation hotkey: pressed")
+    try:
+        from distr.core.initiative.arrival import record_user_activity
+
+        record_user_activity()
+    except Exception:
+        pass
     dictation_params = dict(params or {})
     dictation_params["for_dictation"] = True
     # Coalesce rapid TTS teardown so dictation capture is not starved by interrupt storms
@@ -1623,10 +1629,20 @@ def _cmd_interrupt_tts(session, params):
     if _loop is None:
         _loop = getattr(session, '_main_loop', None)
 
-    # Set cancelled flags IMMEDIATELY (thread-safe direct attribute sets).
+    # Set cancelled flags IMMEDIATELY (thread-safe direct attribute sets),
+    # EXCEPT when the LLM is running an external-channel task (Telegram/remote):
+    # desktop TTS stop / dictation hotkeys must never kill an in-flight Telegram job.
     if hasattr(session, 'llm_service') and session.llm_service:
-        if hasattr(session.llm_service, '_cancelled'):
-            session.llm_service._cancelled = True
+        llm = session.llm_service
+        is_external_turn = bool(getattr(llm, '_is_telegram_request', False)) or (
+            getattr(llm, '_external_surface', None) in {'telegram', 'remote'}
+        )
+        if is_external_turn:
+            session.logger.info(
+                "⏹ Preserving in-flight external-channel turn during desktop TTS interrupt"
+            )
+        elif hasattr(llm, '_cancelled'):
+            llm._cancelled = True
 
     if hasattr(session, 'tts_service') and session.tts_service:
         if hasattr(session.tts_service, '_cancelled'):

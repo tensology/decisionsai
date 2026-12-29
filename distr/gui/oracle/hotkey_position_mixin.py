@@ -476,7 +476,7 @@ class OracleHotkeyPositionMixin:
         self._hidden_voice_indicator.set_state(None)
 
     def _ensure_macos_on_top(self):
-        """Use NSWindow API to force floating window level on macOS."""
+        """Use NSWindow API to force floating window level and disable native drop shadow on macOS."""
         try:
             from AppKit import NSApp
             win_id = int(self.winId())
@@ -484,6 +484,8 @@ class OracleHotkeyPositionMixin:
                 if ns_window.windowNumber() == win_id:
                     # NSFloatingWindowLevel = 3 (CGWindowLevelForKey kCGFloatingWindowLevelKey)
                     ns_window.setLevel_(3)
+                    ns_window.setOpaque_(False)
+                    ns_window.setHasShadow_(False)
                     break
         except Exception:
             # Fallback to Qt raise

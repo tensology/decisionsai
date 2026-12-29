@@ -361,6 +361,20 @@ def open_project_plan(
     runs the blocking project scan on a background worker; ``scan`` in the payload and
     :func:`plan_scan_status` tell the UI when it is done.
     """
+    if defer_scan and not start_new_plan and project_id:
+        # An existing mapped workspace can open without ensure_workspace's commit,
+        # scaffolding, cache refresh or queued project scan.
+        with get_session() as db:
+            existing = db.query(PlanWorkspace.id).filter(
+                PlanWorkspace.board_key == str(board_key).strip(),
+                PlanWorkspace.project_id == project_id).scalar()
+            if existing and not _has_site_map(db, project_id):
+                existing = None
+        if existing:
+            detail = get_workspace(existing)
+            if detail and detail["project_id"] == project_id:
+                detail["scan"] = plan_scan_status(existing)
+                return detail
     payload = ensure_workspace(
         board_key=board_key,
         board_provider=board_provider,
@@ -772,7 +786,20 @@ def materialize_project_scan(workspace_id: int, *, force: bool = False, instruct
 
 
 
-def _workspace_sitemap(db, row) -> dict[str, Any] | None:
+def _has_site_map(db, project_id):
+    from distr.core.planning.sitemap_overview import ROOT, read
+    if type(project_id) is not int or project_id <= 0:
+        return False
+    try:
+        inv = read(ROOT / f"page-inventory-phase1/project-{project_id}.json", {})
+        project = db.get(Project, project_id)
+        return bool(project and inv.get("project") == project_id and inv.get("name") == project.name
+                    and inv.get("matrix"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _workspace_sitemap(db, row, *, read_only=False) -> dict[str, Any] | None:
     """Attach the HTML sitemap cache. Does not rewrite plan items or wireframes."""
     if not getattr(row, "project_id", None):
         return None
@@ -783,7 +810,10 @@ def _workspace_sitemap(db, row) -> dict[str, Any] | None:
     if not root.is_dir():
         return None
     try:
-        from distr.core.planning.project_scan import ensure_sitemap_cache
+        from distr.core.planning.project_scan import ensure_sitemap_cache, _read_sitemap_cache, sitemap_cache_path
+        if read_only:
+            root = root.resolve()
+            return (_read_sitemap_cache(sitemap_cache_path(root), root) or {}).get("model")
         return ensure_sitemap_cache(root)
     except OSError:
         return None
@@ -855,7 +885,8 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
             if item["id"] in starter_ids and item["revision_count"] == 1:
                 item["is_starter"] = True
         payload["summary"] = _workspace_summary(items)
-        payload["sitemap"] = _workspace_sitemap(db, row)
+        payload["has_site_map"] = _has_site_map(db, row.project_id)
+        payload["sitemap"] = _workspace_sitemap(db, row, read_only=payload["has_site_map"])
     if include_data_model:
         from distr.core.planning.db_erd import erd_read_view
 
@@ -880,6 +911,15 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
         payload["interface_shots"] = shots
     except Exception:
         payload["interface_shots"] = {}
+    try:
+        from distr.core.planning.open_pencil_sync import staged_outlines
+        outlines = staged_outlines(payload.get("project_id"))
+        for item in outlines.values():
+            if item.get("scene"):
+                item["src"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/outline/{item['scene']}"
+        payload["interface_outlines"] = outlines
+    except (OSError, ValueError, KeyError, TypeError):
+        payload["interface_outlines"] = {}
     try:
         from distr.core.planning.blueprint import project_file_assets
         payload["project_assets"] = project_file_assets(folder or payload.get("root_path") or "")

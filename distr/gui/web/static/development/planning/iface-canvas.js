@@ -42,6 +42,12 @@ export function createIfaceCanvas(opts) {
     let frames = Array.isArray(opts.frames) ? opts.frames.map((f) => ({ ...f })) : [];
     let selectedFrameId = null;
     let presentState = null; // { index, order }
+    const readPref = (k, fallback = false) => { try { const v = localStorage.getItem(k); return v == null ? fallback : v === '1'; } catch { return fallback; } };
+    const writePref = (k, val) => { try { localStorage.setItem(k, val ? '1' : '0'); } catch {} };
+    let snapGrid = readPref('decisions.iface.snapGrid', false);
+    let showGroupTabs = readPref('decisions.iface.groupTabs', true);
+    let lastPointer = { x: 240, y: 180 };
+    const GRID_STEP = 24;
 
     let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, altitude, collapsed: collapsedKeys });
     let view = opts.view || null;
@@ -99,6 +105,7 @@ export function createIfaceCanvas(opts) {
             <span class="erd-dock-divider" aria-hidden="true"></span>
             <button type="button" class="erd-dock-button" data-iface="undo" aria-label="Undo" title="Undo (⌘Z)">${icon('M6 4 3 7l3 3M3.5 7H10a3 3 0 0 1 0 6H8')}</button>
             <button type="button" class="erd-dock-button" data-iface="redo" aria-label="Redo" title="Redo (⇧⌘Z)">${icon('M10 4l3 3-3 3M12.5 7H6a3 3 0 0 0 0 6h2')}</button>
+            ${stripMode ? '' : `<button type="button" class="erd-dock-button" data-iface="export-png" aria-label="Export full sitemap PNG" title="Export full sitemap as PNG">${icon('M8 2.5v8M5 7.5l3 3 3-3M3 12.5h10')}</button>`}
             <span data-iface="advanced-slot"></span>
             ${stripMode ? '' : `<button type="button" class="erd-dock-button erd-dock-wide iface-orphans-btn" data-iface="orphans" aria-haspopup="dialog" title="Inspect, restore, or prune stale and orphan screens"${(model.orphans || []).length ? '' : ' hidden'}><span class="iface-orphan-dot" aria-hidden="true"></span><span class="erd-dock-label erd-dock-label-keep" data-orphans-label>${(model.orphans || []).length} stale/orphan</span></button>`}
             <span class="erd-dock-divider" data-iface="count-divider" hidden aria-hidden="true"></span>
@@ -114,13 +121,20 @@ export function createIfaceCanvas(opts) {
             <button type="button" class="erd-dock-button erd-dock-wide" data-iface="fit" aria-label="Fit to view" title="Fit to view"><span class="erd-dock-label erd-dock-label-keep">Fit</span></button>
             ${stripMode ? '' : `<button type="button" class="erd-dock-button erd-dock-wide" data-iface="tidy" aria-label="Tidy layout" title="Reset dragged cards to organized bands">${icon('M2.5 3.5h4.5v4H2.5zM9 3.5h4.5v4H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z')}<span class="erd-dock-label erd-dock-label-keep">Tidy</span></button>`}
         </div>
-        ${stripMode ? '' : `<div class="iface-minimap" aria-label="${isStoryboard ? 'Storyboard' : 'Sitemap'} minimap" title="Click or drag to pan"><canvas width="180" height="112"></canvas></div>`}
+        ${stripMode ? '' : `<nav class="iface-group-tabs" aria-label="Journey groups" hidden></nav>
+        <div class="iface-mobile-branch-wrap" hidden><label class="sr-only" for="iface-branch-select">Focus branch</label><select id="iface-branch-select" class="iface-mobile-branch" aria-label="Focus branch"></select></div>
+        <div class="iface-quick-add" role="menu" aria-label="Quick add" hidden></div>
+        <div class="iface-minimap" aria-label="${isStoryboard ? 'Storyboard' : 'Sitemap'} minimap" title="Click or drag to pan"><canvas width="180" height="112"></canvas></div>`}
         <aside class="erd-panel iface-panel" aria-label="${isStoryboard ? 'Shot' : 'Page'} details" hidden></aside>
     </div>`;
     const $ = (s) => el.querySelector(s);
     const viewport = $('.erd-viewport'), stage = $('.erd-stage'), nodesEl = $('.iface-nodes'), lanesEl = $('.iface-lanes'), lines = $('.iface-lines'), panel = $('.iface-panel');
     const framesEl = $('.iface-frames'), guidesEl = $('.iface-guides'), ghostLayer = $('.iface-ghost-layer'), marqueeEl = $('.iface-marquee');
     const multiBar = $('.iface-multi-bar'), presentBar = $('.iface-present-bar');
+    const groupTabsEl = $('.iface-group-tabs');
+    const quickAddEl = $('.iface-quick-add');
+    const mobileBranchWrap = $('.iface-mobile-branch-wrap');
+    const mobileBranchSelect = $('.iface-mobile-branch');
     const dock = $('.iface-dock');
     const minimapWrap = $('.iface-minimap');
     const minimapCanvas = minimapWrap?.querySelector('canvas');
@@ -164,6 +178,11 @@ export function createIfaceCanvas(opts) {
         const realShotSrc = n.shot?.thumb || n.shot?.image || '';
         if (isShotNode(n) && realShotSrc) {
             return `<img class="iface-shot iface-shot-frame iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Shot frame ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
+        if (n.outline?.status === 'verified') {
+            if (n.outline.src && n.outline.scene)
+                return `<img class="iface-shot iface-stencil-thumb" alt="Editable outline" decoding="async" loading="lazy" draggable="false" data-scene="${esc(n.outline.scene)}" src="${esc(n.outline.src)}">`;
+            return '<div class="iface-mini-stencil" style="place-content:center;align-items:center;color:#405167;font:500 13px system-ui">Outline unavailable</div>';
         }
         if (realShotSrc) {
             return `<img class="iface-shot iface-shot-real iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : ''}>`;
@@ -504,10 +523,11 @@ export function createIfaceCanvas(opts) {
     let viewAnim = 0;
     function applyView() {
         stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
-        const grid = 22 * view.zoom;
+        const grid = 24 * view.zoom;
         viewport.style.backgroundSize = `${grid}px ${grid}px`;
         viewport.style.backgroundPosition = `${view.x % grid}px ${view.y % grid}px`;
         viewport.classList.toggle('iface-grid-quiet', view.zoom < 0.4);
+        viewport.dataset.lod = view.zoom < 0.35 ? 'far' : (view.zoom >= 0.95 ? 'close' : 'work');
         $('.erd-zoom').textContent = `${Math.round(view.zoom * 100)}%`;
         drawMinimap();
         updateStripArrows();
@@ -800,6 +820,52 @@ export function createIfaceCanvas(opts) {
         const cx = node.x + node.w / 2, cy = node.y + node.h / 2;
         return cx >= frame.x && cx <= frame.x + frame.w && cy >= frame.y && cy <= frame.y + frame.h;
     }
+    function frameMembers(frame) {
+        return stripMode ? [] : model.nodes.filter((n) => frameContainsNode(frame, n));
+    }
+    function syncCollapsedFrames() {
+        const hiddenByFrame = new Set();
+        for (const f of frames) {
+            if (!f.collapsed) continue;
+            for (const n of frameMembers(f)) hiddenByFrame.add(n.key);
+        }
+        for (const n of model.nodes) {
+            const card = byKeyEl.get(n.key);
+            if (!card) continue;
+            const hide = Boolean(layout.hiddenKeys?.has(n.key) || hiddenByFrame.has(n.key));
+            card.hidden = hide;
+            card.classList.toggle('iface-hidden-by-frame', hiddenByFrame.has(n.key));
+        }
+    }
+    function focusFrame(frame) {
+        if (!frame || !viewport) return;
+        selectedFrameId = frame.id;
+        const vw = viewport.clientWidth || 800;
+        const vh = readableHeight();
+        const fw = frame.collapsed ? 220 : frame.w;
+        const fh = frame.collapsed ? 96 : frame.h;
+        const pad = 64;
+        const zoom = Math.max(MIN_ZOOM, Math.min(1.1, Math.min((vw - pad * 2) / Math.max(fw, 1), (vh - pad * 2) / Math.max(fh, 1))));
+        animateViewTo({
+            x: Math.round((vw - fw * zoom) / 2 - frame.x * zoom),
+            y: Math.round((vh - fh * zoom) / 2 - frame.y * zoom),
+            zoom,
+        }, 260);
+        renderFrames();
+        renderGroupTabs();
+    }
+    function renderGroupTabs() {
+        if (!groupTabsEl) return;
+        const ordered = orderedPresentFrames();
+        groupTabsEl.hidden = !showGroupTabs || ordered.length === 0;
+        if (groupTabsEl.hidden) { groupTabsEl.innerHTML = ''; return; }
+        groupTabsEl.innerHTML = ordered.map((f) => {
+            const active = f.id === selectedFrameId ? ' is-active' : '';
+            const color = FRAME_COLORS.includes(f.color) ? f.color : 'slate';
+            const count = frameMembers(f).length;
+            return `<button type="button" class="iface-group-tab${active}" data-group-tab="${esc(f.id)}" data-color="${esc(color)}" title="${esc(f.title)} (${count} ${itemNoun}s)${f.collapsed ? ' · Collapsed' : ''}"><span class="iface-group-dot" aria-hidden="true"></span><span class="iface-group-label">${esc(f.title)}</span>${f.collapsed ? '<span class="iface-group-fold" aria-hidden="true">▸</span>' : ''}</button>`;
+        }).join('');
+    }
     function renderFrames() {
         if (!framesEl) return;
         el.classList.toggle('iface-has-frames', frames.length > 0);
@@ -807,18 +873,26 @@ export function createIfaceCanvas(opts) {
         if (presentBtn) presentBtn.hidden = frames.length === 0;
         framesEl.innerHTML = frames.map((f) => {
             const sel = f.id === selectedFrameId ? ' selected' : '';
+            const collapsed = Boolean(f.collapsed);
             const color = FRAME_COLORS.includes(f.color) ? f.color : 'slate';
-            return `<section class="iface-frame${sel}" data-frame-id="${esc(f.id)}" data-color="${esc(color)}" style="transform: translate(${f.x}px, ${f.y}px); width: ${f.w}px; height: ${f.h}px">
+            const fw = collapsed ? 220 : f.w;
+            const fh = collapsed ? 96 : f.h;
+            const count = frameMembers(f).length;
+            return `<section class="iface-frame${sel}${collapsed ? ' is-collapsed' : ''}" data-frame-id="${esc(f.id)}" data-color="${esc(color)}" style="transform: translate(${f.x}px, ${f.y}px); width: ${fw}px; height: ${fh}px">
                 <header class="iface-frame-head" data-frame-drag="${esc(f.id)}">
                     <strong class="iface-frame-title" title="Double-click to rename">${esc(f.title)}</strong>
                     ${opts.onFramesChange ? `<span class="iface-frame-actions">
+                        <button type="button" class="iface-frame-btn" data-frame-collapse="${esc(f.id)}" title="${collapsed ? 'Expand group' : 'Collapse group into proxy card'}" aria-label="${collapsed ? 'Expand group' : 'Collapse group'}">${collapsed ? '▸' : '▾'}</button>
                         <button type="button" class="iface-frame-btn" data-frame-color="${esc(f.id)}" title="Cycle frame colour" aria-label="Cycle frame colour">●</button>
                         <button type="button" class="iface-frame-btn" data-frame-del="${esc(f.id)}" title="Remove frame" aria-label="Remove frame">×</button>
                     </span>` : ''}
                 </header>
-                ${opts.onFramesChange ? `<span class="iface-frame-resize" data-frame-resize="${esc(f.id)}" aria-hidden="true"></span>` : ''}
+                ${collapsed ? `<div class="iface-frame-proxy-body" data-frame-collapse="${esc(f.id)}" title="Click to expand group"><span>${count} ${itemNoun}${count === 1 ? '' : 's'} folded</span></div>` : ''}
+                ${opts.onFramesChange && !collapsed ? `<span class="iface-frame-resize" data-frame-resize="${esc(f.id)}" aria-hidden="true"></span>` : ''}
             </section>`;
         }).join('');
+        syncCollapsedFrames();
+        renderGroupTabs();
     }
     function placeFrameEl(frame) {
         const box = framesEl?.querySelector(`[data-frame-id="${CSS.escape(frame.id)}"]`);
@@ -1066,8 +1140,14 @@ export function createIfaceCanvas(opts) {
 
         for (const n of groupNodes) {
             const orig = g.groupOrigins.get(n.key);
-            n.x = orig[0] + dxWorld;
-            n.y = orig[1] + dyWorld;
+            let nx = orig[0] + dxWorld;
+            let ny = orig[1] + dyWorld;
+            if (!stripMode && snapGrid && !altKey) {
+                nx = Math.round(nx / GRID_STEP) * GRID_STEP;
+                ny = Math.round(ny / GRID_STEP) * GRID_STEP;
+            }
+            n.x = nx;
+            n.y = ny;
             placeCard(n);
             spatialGrid.update(n.key, { x: n.x, y: n.y, w: n.w, h: n.h });
         }
@@ -1276,6 +1356,18 @@ export function createIfaceCanvas(opts) {
                 const y = Math.round(dir === 'bottom' ? node.y + node.h + NODE.gapY : node.y);
                 hideGhost();
                 opts.onBranch(node, { x, y, direction: dir });
+            }
+            return;
+        }
+        const frameCollapse = e.target.closest('[data-frame-collapse]');
+        if (frameCollapse) {
+            e.stopPropagation();
+            const f = frames.find(item => item.id === frameCollapse.dataset.frameCollapse);
+            if (f) {
+                f.collapsed = !f.collapsed;
+                renderFrames();
+                drawEdges();
+                persistFrames();
             }
             return;
         }
@@ -1613,7 +1705,7 @@ export function createIfaceCanvas(opts) {
             e.preventDefault();
             const entry = model.byKey.get(node.dataset.node);
             opts.onSelect?.(entry);
-            opts.onOpen?.(entry, 'compare');
+            opts.onOpen?.(entry, 'design');
         }
     });
     viewport.addEventListener('wheel', (e) => {
@@ -1704,8 +1796,121 @@ export function createIfaceCanvas(opts) {
             createFrameFromSelection();
             return;
         }
+        if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'g' && !stripMode) {
+            e.preventDefault();
+            showGroupTabs = !showGroupTabs;
+            writePref('decisions.iface.groupTabs', showGroupTabs);
+            renderGroupTabs();
+            return;
+        }
+        if (!e.metaKey && !e.ctrlKey && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'g' && !stripMode) {
+            e.preventDefault();
+            snapGrid = !snapGrid;
+            writePref('decisions.iface.snapGrid', snapGrid);
+            $('[data-iface="snap-grid"]')?.setAttribute('aria-pressed', String(snapGrid));
+            return;
+        }
+        if (((e.shiftKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'a') || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) && !stripMode) {
+            e.preventDefault();
+            openQuickAdd(lastPointer.x, lastPointer.y);
+            return;
+        }
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? opts.onRedo : opts.onUndo)?.(); }
     });
+
+    viewport.addEventListener('pointermove', (e) => {
+        const vr = viewport.getBoundingClientRect();
+        lastPointer = { x: e.clientX - vr.left, y: e.clientY - vr.top };
+    });
+
+    function closeQuickAdd() {
+        if (!quickAddEl) return;
+        quickAddEl.hidden = true;
+        quickAddEl.innerHTML = '';
+    }
+    function openQuickAdd(px, py) {
+        if (!quickAddEl || stripMode) return;
+        const items = [
+            opts.onAddPage && { id: 'add-page', label: `Add ${itemNoun}`, hint: 'New page on map', run: () => opts.onAddPage() },
+            opts.onAddEndpoint && !isStoryboard && { id: 'add-endpoint', label: 'Add endpoint', hint: 'API / Ajax route', run: () => opts.onAddEndpoint() },
+            opts.onFramesChange && { id: 'add-frame', label: 'Add journey frame', hint: 'F', run: () => createFrameFromSelection() },
+            { id: 'toggle-grid', label: snapGrid ? 'Disable 24px snap grid' : 'Enable 24px snap grid', hint: '⇧G', run: () => { snapGrid = !snapGrid; writePref('decisions.iface.snapGrid', snapGrid); $('[data-iface="snap-grid"]')?.setAttribute('aria-pressed', String(snapGrid)); } },
+            { id: 'export-png', label: 'Export full sitemap PNG', hint: 'PNG', run: () => exportCanvasPng() },
+            { id: 'fit', label: 'Fit map to view', hint: '0', run: () => fit() },
+        ].filter(Boolean);
+        quickAddEl.innerHTML = items.map((it, i) => `<button type="button" role="menuitem" class="iface-quick-add-item" data-qa="${i}"><span>${esc(it.label)}</span><kbd>${esc(it.hint)}</kbd></button>`).join('');
+        quickAddEl.hidden = false;
+        const vw = el.clientWidth || 800, vh = el.clientHeight || 500;
+        const left = Math.max(12, Math.min(px, vw - 220));
+        const top = Math.max(12, Math.min(py, vh - items.length * 36 - 20));
+        quickAddEl.style.left = `${Math.round(left)}px`;
+        quickAddEl.style.top = `${Math.round(top)}px`;
+        quickAddEl.querySelectorAll('[data-qa]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const action = items[Number(btn.dataset.qa)];
+                closeQuickAdd();
+                action?.run();
+            });
+        });
+        quickAddEl.querySelector('button')?.focus();
+    }
+    el.addEventListener('pointerdown', (e) => {
+        if (quickAddEl && !quickAddEl.hidden && !quickAddEl.contains(e.target)) closeQuickAdd();
+    });
+    el.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && quickAddEl && !quickAddEl.hidden) { e.preventDefault(); closeQuickAdd(); }
+    });
+    groupTabsEl?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-group-tab]');
+        if (!btn) return;
+        const f = frames.find((item) => item.id === btn.dataset.groupTab);
+        if (f) focusFrame(f);
+    });
+    groupTabsEl?.addEventListener('keydown', (e) => {
+        if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+        const btn = e.target.closest('[data-group-tab]');
+        if (!btn) return;
+        e.preventDefault();
+        const ordered = orderedPresentFrames();
+        const idx = ordered.findIndex((f) => f.id === btn.dataset.groupTab);
+        const nextIdx = e.key === 'ArrowUp' ? idx - 1 : idx + 1;
+        if (idx < 0 || nextIdx < 0 || nextIdx >= ordered.length) return;
+        const [moved] = ordered.splice(idx, 1);
+        ordered.splice(nextIdx, 0, moved);
+        ordered.forEach((f, i) => { f.order = i; });
+        renderGroupTabs();
+        persistFrames();
+        groupTabsEl.querySelector(`[data-group-tab="${CSS.escape(moved.id)}"]`)?.focus();
+    });
+    $('[data-iface="snap-grid"]')?.addEventListener('click', (e) => {
+        snapGrid = !snapGrid;
+        writePref('decisions.iface.snapGrid', snapGrid);
+        e.currentTarget.setAttribute('aria-pressed', String(snapGrid));
+    });
+    if (mobileBranchWrap && mobileBranchSelect && !stripMode) {
+        const branches = [...new Set(model.nodes.map((n) => n.branch).filter(Boolean))];
+        if (branches.length > 1) {
+            mobileBranchSelect.innerHTML = `<option value="">All branches (${model.nodes.length})</option>` + branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+            mobileBranchWrap.hidden = false;
+            mobileBranchSelect.addEventListener('change', () => {
+                const chosen = mobileBranchSelect.value;
+                if (!chosen) { fit(); return; }
+                const targets = model.nodes.filter((n) => n.branch === chosen || n.route === '/');
+                if (!targets.length) return;
+                const minX = Math.min(...targets.map((n) => n.x));
+                const minY = Math.min(...targets.map((n) => n.y));
+                const maxX = Math.max(...targets.map((n) => n.x + n.w));
+                const maxY = Math.max(...targets.map((n) => n.y + n.h));
+                const vw = viewport.clientWidth || 390, vh = readableHeight();
+                const zoom = Math.max(MIN_ZOOM, Math.min(1, Math.min((vw - 32) / Math.max(maxX - minX, 1), (vh - 64) / Math.max(maxY - minY, 1))));
+                animateViewTo({
+                    x: Math.round((vw - (maxX - minX) * zoom) / 2 - minX * zoom),
+                    y: Math.round((vh - (maxY - minY) * zoom) / 2 - minY * zoom),
+                    zoom,
+                }, 240);
+            });
+        }
+    }
 
     // ---- docks & contextual multi-bar -------------------------------------------------
     const edgeStyles = ['auto', 'orthogonal', 'curved'];
@@ -1859,6 +2064,7 @@ export function createIfaceCanvas(opts) {
         const card = byKeyEl.get(key);
         if (!card) return;
         const realShotSrc = shot?.thumb || shot?.image || '';
+        if (node.outline?.status === 'verified' && !isShotNode(node)) return;
         if (realShotSrc) {
             const cls = isShotNode(node) ? 'iface-shot iface-shot-frame iface-shot-current' : 'iface-shot iface-shot-real iface-shot-current';
             const existing = card.querySelector('img.iface-shot-frame, img.iface-shot-real');
@@ -1925,8 +2131,136 @@ export function createIfaceCanvas(opts) {
         if (node) slot.append(node);
     }
 
+    async function exportCanvasPng({ download = true, scale = 1.5, filename = 'sitemap.png' } = {}) {
+        const b = contentBounds();
+        const pad = 48;
+        const rawW = Math.max(400, Math.ceil(b.w + pad * 2));
+        const rawH = Math.max(300, Math.ceil(b.h + pad * 2));
+        // Cap pixel budget so giant 100-page boards stay within browser canvas limits (~12000px max dim)
+        const effScale = Math.min(scale, 8000 / Math.max(rawW, rawH, 1));
+        const cw = Math.max(1, Math.round(rawW * effScale));
+        const ch = Math.max(1, Math.round(rawH * effScale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(effScale, effScale);
+        ctx.fillStyle = '#0d1642';
+        ctx.fillRect(0, 0, rawW, rawH);
+
+        const ox = pad - b.x;
+        const oy = pad - b.y;
+
+        // 1. Lanes
+        for (const l of layout.lanes || []) {
+            ctx.fillStyle = 'rgba(27, 33, 64, 0.45)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(l.x + ox, l.y + oy, l.w, l.h, 12);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#a5acc5';
+            ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillText(`${l.label || l.id} (${l.count ?? 0})`, l.x + ox + 12, l.y + oy + 20);
+        }
+
+        // 2. Journey frames
+        for (const f of frames) {
+            const fw = f.collapsed ? 220 : f.w;
+            const fh = f.collapsed ? 96 : f.h;
+            ctx.fillStyle = f.collapsed ? '#202852' : 'rgba(249, 115, 22, 0.06)';
+            ctx.strokeStyle = 'rgba(249, 115, 22, 0.5)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(f.x + ox, f.y + oy, fw, fh, 12);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ececf1';
+            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillText(f.title || 'Frame', f.x + ox + 10, f.y + oy + 20);
+        }
+
+        // 3. Edges (read live SVG path data)
+        ctx.save();
+        ctx.translate(ox, oy);
+        for (const edgeG of lines.querySelectorAll('.iface-edge')) {
+            if (edgeG.hidden) continue;
+            const pathEl = edgeG.querySelector('path');
+            const d = pathEl?.getAttribute('d');
+            if (!d) continue;
+            ctx.strokeStyle = edgeG.dataset.kind === 'parent' ? 'rgba(148, 163, 184, 0.55)' : 'rgba(249, 115, 22, 0.72)';
+            ctx.lineWidth = edgeG.dataset.kind === 'parent' ? 1.5 : 1.8;
+            ctx.setLineDash(edgeG.dataset.kind === 'parent' ? [4, 4] : []);
+            ctx.stroke(new Path2D(d));
+        }
+        ctx.restore();
+
+        // 4. Visible cards + loaded thumbnails
+        const visibleNodes = model.nodes.filter((n) => !byKeyEl.get(n.key)?.hidden);
+        for (const n of visibleNodes) {
+            const x = n.x + ox;
+            const y = n.y + oy;
+            ctx.fillStyle = '#1b2140';
+            ctx.strokeStyle = n.route === '/' ? '#f97316' : 'rgba(255, 255, 255, 0.22)';
+            ctx.lineWidth = n.route === '/' ? 2 : 1;
+            ctx.beginPath();
+            ctx.roundRect(x, y, n.w, n.h, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            // Header bar
+            ctx.fillStyle = '#202852';
+            ctx.beginPath();
+            ctx.roundRect(x + 1, y + 1, n.w - 2, 28, [9, 9, 0, 0]);
+            ctx.fill();
+
+            ctx.fillStyle = '#ececf1';
+            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+            const title = String(n.label || n.route || n.key).slice(0, 26);
+            ctx.fillText(title, x + 10, y + 19);
+
+            // Thumbnail image if loaded
+            const cardEl = byKeyEl.get(n.key);
+            const img = cardEl?.querySelector('img');
+            const bodyY = y + 32;
+            const bodyH = Math.max(16, n.h - 54);
+            if (img && img.complete && img.naturalWidth > 0) {
+                try {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.roundRect(x + 6, bodyY, n.w - 12, bodyH, 6);
+                    ctx.clip();
+                    const scaleImg = (n.w - 12) / img.naturalWidth;
+                    ctx.drawImage(img, x + 6, bodyY, n.w - 12, img.naturalHeight * scaleImg);
+                    ctx.restore();
+                } catch { /* cross-origin image skipped */ }
+            } else {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+                ctx.fillRect(x + 6, bodyY, n.w - 12, bodyH);
+            }
+
+            // Route footer
+            if (n.route) {
+                ctx.fillStyle = '#a5acc5';
+                ctx.font = '11px ui-monospace, Menlo, monospace';
+                ctx.fillText(String(n.route).slice(0, 28), x + 10, y + n.h - 8);
+            }
+        }
+
+        const dataUrl = canvas.toDataURL('image/png');
+        if (download) {
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = filename;
+            a.click();
+        }
+        return { dataUrl, width: cw, height: ch, rawWidth: rawW, rawHeight: rawH, nodeCount: visibleNodes.length };
+    }
+    $('[data-iface="export-png"]')?.addEventListener('click', () => exportCanvasPng());
+
     return {
-        el, dock, get layout() { return layout; }, fit, zoomAt, resetZoom, reveal, select, setHistory, setShot, setPageCount, setAdvanced, canFilterLinks, setAllLinks,
+        el, dock, get layout() { return layout; }, fit, zoomAt, resetZoom, reveal, select, setHistory, setShot, setPageCount, setAdvanced, canFilterLinks, setAllLinks, exportPng: exportCanvasPng,
         get view() { return view; },
         get selectedKey() { return selectedKey; },
         mounted() {

@@ -370,10 +370,13 @@ class OracleVoiceStateMixin:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
 
-        content_rect = QtCore.QRect(self.shadow_size + self.stroke_width, 
-                                    self.shadow_size + self.stroke_width, 
-                                    self.content_size, 
-                                    self.content_size)
+        if hasattr(self, "round_container") and self.round_container is not None:
+            content_rect = self.round_container.geometry()
+        else:
+            content_rect = QtCore.QRect(self.shadow_size + self.stroke_width,
+                                        self.shadow_size + self.stroke_width,
+                                        self.content_size,
+                                        self.content_size)
 
         # Render strategy drives round vs square painting
         if self._render_strategy is not None:
@@ -407,12 +410,14 @@ class OracleVoiceStateMixin:
 
 
     def resizeEvent(self, event):
-        if self._render_strategy is not None:
-            mask = self._render_strategy.create_mask(self.total_size, self.total_size)
+        if self._skin_config is not None and self._skin_config.type == "visualizer":
+            self.clearMask()
+        elif self._render_strategy is not None:
+            mask = self._render_strategy.create_mask(self.width(), self.height())
             self.setMask(mask)
         else:
             path = QtGui.QPainterPath()
-            path.addEllipse(0, 0, self.total_size, self.total_size)
+            path.addEllipse(0, 0, self.width(), self.height())
             self.setMask(QtGui.QRegion(path.toFillPolygon().toPolygon()))
 
     def changeEvent(self, event):
@@ -474,7 +479,10 @@ class OracleVoiceStateMixin:
 
 
     def mouseMoveEvent(self, event):
-        if not self.dragging and self.is_hands_free and hasattr(self, 'offset'):
+        can_single_drag = self.is_hands_free or (
+            self._skin_config is not None and self._skin_config.type == "visualizer"
+        )
+        if not self.dragging and can_single_drag and hasattr(self, 'offset'):
             move_distance = (event.position().toPoint() - self.offset).manhattanLength()
             if move_distance > 5:
                 logging.info(f"[PTT GUI] Switching to drag mode (moved {move_distance}px)")

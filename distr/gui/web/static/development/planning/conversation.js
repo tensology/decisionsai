@@ -1,13 +1,13 @@
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
-import { artboardWidthControls, bindArtboardWidth, mountLivePageStudio, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261227-pen-p4';
+import { artboardWidthControls, bindArtboardWidth, mountLivePageStudio, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=visual-map6';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
 import { mountPlanPanelTabs, panelTabsHtml } from './panel-tabs.js?v=20261126-library';
 import { buildResultsHtml } from './build-results.js';
 import { layoutConnectedSitemap, pageAccessGroup, sitemapRouteKey, SITEMAP_ACCESS_GROUPS } from './sitemap.js?v=20261119-preview-routes';
-import { pageCaptureFor } from './page-captures.js?v=20261003-sitemap-groups';
+import { pageCaptureFor } from './page-captures.js?v=20261003-checked-shots';
 import { mountStencilComparison } from './stencil-comparison.js?v=20261130-fit';
 import { planningProviderLabel } from './routes.js';
 import { createInlineEditor, addUnsavedCheck, isRevisionConflict } from './inline-edit/editor.js?v=20261208-slice3c';
@@ -25,7 +25,8 @@ import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, o
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261227-loop-p3';
+import { inspectPair } from './fidelity-compare.js?v=6';
+import { createIfaceCanvas } from './iface-canvas.js?v=visual-map6';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261216-cutroom1';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261214-cutroom2';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
@@ -2499,14 +2500,15 @@ export function createPlanConversation(host, root) {
                 preview.classList.remove('is-live-studio');
                 const designDraft = session.designerDrafts?.[item.id];
                 const screenKey = page?.attrs?.id || session.openScreenKey?.[item.id] || (page ? slugId(page.label || page.attrs?.route || 'page') : '');
-                const probed = screenKey ? (session.probedStencils?.[screenKey] || null) : null;
-                if (page && screenKey && !probed && !session.probedStencilLoading?.[screenKey]) {
+                const allowProbe = !session.workspace.has_site_map || (layer !== 'design' && pageCaptureFor(session.workspace)?.pages?.[screenKey]);
+                const probed = screenKey && allowProbe ? (session.probedStencils?.[screenKey] || null) : null;
+                if (allowProbe && page && screenKey && !probed && !session.probedStencilLoading?.[screenKey]) {
                     session.probedStencilLoading ||= {};
                     session.probedStencilLoading[screenKey] = true;
                     api(path(session, `/interface-shots/${encodeURIComponent(screenKey)}/stencil`)).then(async (data) => {
                         let resolved = data || { has_stencil: false };
                         // If a saved screenshot predates layout_probe (has_stencil=false), capture it once live to get the real layout-v2 stencil.
-                        if (!resolved.has_stencil && page.attrs?.route && !(session.probedAutoCaptured ||= {})[screenKey]) {
+                        if (!session.workspace.has_site_map && !resolved.has_stencil && page.attrs?.route && !(session.probedAutoCaptured ||= {})[screenKey]) {
                             session.probedAutoCaptured[screenKey] = true;
                             try {
                                 const lane = page.attrs?.layer || (String(page.attrs.route).startsWith('/admin') ? 'backend' : 'public');
@@ -2944,9 +2946,9 @@ export function createPlanConversation(host, root) {
                             </header>
                             <div class="plan-artboard-scroll plan-compare-artboard">${loadingStencil ? '<div class="plan-compare-empty"><p>Probing live page layout…</p></div>' : ''}</div>
                         </section>
-                        <section class="plan-compare-pane" aria-label="${hasThemedPreview ? 'Themed preview' : 'Final render'}">
+                        <section class="plan-compare-pane" aria-label="${hasThemedPreview ? 'Synthetic preview' : 'Final render'}">
                             <header class="plan-compare-head">
-                                <strong>${hasThemedPreview ? 'Themed preview' : 'Final render'}</strong>
+                                <strong>${hasThemedPreview ? 'Synthetic preview' : 'Final render'}</strong>
                                 <div class="plan-compare-head-right">
                                     <span class="plan-compare-meta" data-compare-meta>${esc(capturedNote || (hasThemedPreview ? 'Base template preview' : (probed?.url || page.attrs?.route || '')))}</span>
                                     ${!isDynamicRoute ? `<button type="button" class="plan-refresh-capture plan-refresh-capture-compact" data-recapture-page title="Re-fetch live screenshot and layout stencil">${refreshIcon}<span>Refresh capture</span></button>` : ''}
@@ -2959,6 +2961,16 @@ export function createPlanConversation(host, root) {
                             </div>
                         </section>
                     </div>`;
+                    if (session.workspace.has_site_map && page.attrs?.route) {
+                        const url = path(session, '/site-map');
+                        const review = document.createElement('button');
+                        review.type = 'button';
+                        review.className = 'header-button';
+                        review.textContent = 'Inspect pair';
+                        review.onclick = () => inspectPair(preview, () => api(url), session.workspace.project_id,
+                            page.attrs.route, key => '/api'+url+'/images/'+key);
+                        preview.querySelector('.plan-compare-head').append(review);
+                    }
                     const artboardScroll = preview.querySelector('.plan-compare-artboard');
                     const themedScroll = preview.querySelector('.plan-compare-themed');
                     const fitCompareFrame = (scrollEl, frameEl, isPhone) => {
@@ -3076,7 +3088,7 @@ export function createPlanConversation(host, root) {
                         ifaceTools.remove();
                     }
                     const drafts = session.designerDrafts ||= {};
-                    const useProbedForDesign = Boolean(!drafts[item.id] && page.attrs?.layout !== 'v2' && probed?.has_stencil && probed?.stencil_source);
+                    const useProbedForDesign = Boolean(!session.workspace.has_site_map && !drafts[item.id] && page.attrs?.layout !== 'v2' && probed?.has_stencil && probed?.stencil_source);
                     const initialSource = useProbedForDesign ? replaceScreenInWire(item.content, page, probed.stencil_source) : item.content;
                     const draft = drafts[item.id] || { source: initialSource, cleanSource: initialSource, baseSource: item.content, revision: revisionOf(item) };
                     const fracItem = (session.workspace.items || []).find((entry) => entry.item_type === 'frac' && !entry.archived_at);
@@ -4504,7 +4516,7 @@ export function createPlanConversation(host, root) {
                 ${row('View', node.view)}${row('Status', node.status)}${row('Method', node.method)}${row('Screenshot', isShot || node.lane === 'ajax' || node.lane === 'guidance' ? '' : (node.shot?.image ? '' : node.shot?.reason || (node.shot ? '' : 'none saved')))}</dl>
             ${node.note ? `<p class="iface-note">${esc(node.note)}</p>` : ''}`;
     }
-    function openIfacePage(session, item, node, layer = 'compare') {
+    function openIfacePage(session, item, node, layer = 'design') {
         if (node?.kind === 'endpoint') {
             const source = item?.content || '';
             const screen = node.screenId && parseWireframe(source).sourceScreens.find(entry => String(entry.id) === node.screenId);

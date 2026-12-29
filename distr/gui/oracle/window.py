@@ -252,7 +252,11 @@ class OracleWindow(
         # Setup window flags and attributes
         # Tool flag keeps the oracle off the Windows taskbar, but on macOS it causes
         # the window (and all child windows) to hide when focus moves to another app.
-        _flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        _flags = (
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
         if platform.system() == 'Windows':
             _flags |= Qt.WindowType.Tool
         self.setWindowFlags(_flags)
@@ -423,6 +427,7 @@ class OracleWindow(
 
         # WebM view for avatar skins (uses QWebEngineView for VP9 alpha transparency)
         self._webm_view = None  # Created lazily when an avatar skin is loaded
+        self._visualizer_widget = None  # Created lazily when a visualizer skin (e.g. Mist) is loaded
 
         self._chat_bubble = ChatBubbleWidget()
 

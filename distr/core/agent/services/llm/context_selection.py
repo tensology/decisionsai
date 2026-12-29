@@ -18,12 +18,38 @@ def _estimated_tokens(messages: Iterable[dict[str, Any]]) -> int:
     return total
 
 
+_INTERNAL_GUARD_PREFIXES = (
+    "[LOOP GUARD]",
+    "[SILENT WORK BUDGET]",
+)
+
+
+def _is_internal_control_message(message: dict[str, Any]) -> bool:
+    """Return True for synthetic loop/budget guard notes appended mid-turn.
+
+    These notes are delivered with ``role='user'`` for provider compatibility,
+    but they belong to the active user turn and must never start a new unit
+    (which would allow the actual user prompt and tool results to be evicted).
+    """
+    if message.get("role") != "user":
+        return False
+    content = message.get("content")
+    if not isinstance(content, str):
+        return False
+    stripped = content.lstrip()
+    return any(stripped.startswith(prefix) for prefix in _INTERNAL_GUARD_PREFIXES)
+
+
 def _conversation_units(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """Group messages into user-led units so tool exchanges are never split."""
     units: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     for message in messages:
-        if message.get("role") == "user" and current:
+        if (
+            message.get("role") == "user"
+            and current
+            and not _is_internal_control_message(message)
+        ):
             units.append(current)
             current = []
         current.append(message)

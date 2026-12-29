@@ -506,6 +506,44 @@ def register_routes(router, templates):
         except ValueError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    def read_map(workspace_id, image=None):
+        from distr.core.planning.service import PlanWorkspace, get_session, _has_site_map
+        from distr.core.planning.sitemap_overview import overview, evidence_image
+        with get_session() as db:
+            workspace = db.get(PlanWorkspace, workspace_id)
+            if not workspace or not _has_site_map(db, workspace.project_id):
+                raise LookupError("Missing project")
+            pid = workspace.project_id
+        return evidence_image(pid, image) if image else overview(pid)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/site-map")
+    async def plan_site_map(workspace_id: int):
+        try:
+            return JSONResponse(await asyncio.to_thread(read_map, workspace_id),
+                                headers={"Cache-Control": "private, no-store"})
+        except (OSError, LookupError, ValueError, TypeError):
+            return JSONResponse({"detail": "Inventory unavailable"}, status_code=404)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/site-map/images/{image}")
+    async def plan_site_map_image(workspace_id: int, image: str):
+        try:
+            return Response(await asyncio.to_thread(read_map, workspace_id, image), media_type="image/png",
+                            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        except (OSError, LookupError, ValueError, TypeError):
+            return JSONResponse({"detail": "Evidence unavailable"}, status_code=404)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/outline/{scene}")
+    async def plan_outline(workspace_id: int, scene: str):
+        from distr.core.planning.iface_shots import _load
+        from distr.core.planning.open_pencil_sync import outline_image
+        try:
+            workspace, _ = await asyncio.to_thread(_load, workspace_id)
+            path = await asyncio.to_thread(outline_image, workspace["project_id"], scene)
+        except (OSError, ValueError, LookupError):
+            return JSONResponse({"detail": "Outline unavailable"}, status_code=404)
+        return FileResponse(path, media_type="image/svg+xml", headers={
+            "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options":"nosniff"})
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}")
     async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False, phone: bool = False, stencil: bool = False):
         from distr.core.planning.iface_shots import interface_shot_file
@@ -3275,6 +3313,62 @@ def register_routes(router, templates):
             return apply_brand_kit(Path(folder), workspace_id, payload or {})
 
         return await _plan_call(_apply)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/sketch-to-pencil")
+    async def workflow_studio_plan_sketch_to_pencil(workspace_id: int, payload: dict = Body(...)):
+        """Compose a Double-Sided Open Pencil Side B page from sketch regions and project tokens."""
+        from distr.core.planning.sketch_to_pencil import compose_sketch_to_pencil
+
+        def _compose():
+            data = payload if isinstance(payload, dict) else {}
+            return compose_sketch_to_pencil(
+                title=str(data.get("title") or "New Page"),
+                route=str(data.get("route") or ""),
+                template_name=data.get("template_name", "site-shell"),
+                regions=data.get("regions") if isinstance(data.get("regions"), list) else None,
+                design_tokens=data.get("design_tokens") if isinstance(data.get("design_tokens"), dict) else None,
+                erd_tables=data.get("erd_tables") if isinstance(data.get("erd_tables"), dict) else None,
+                sketch_ref=str(data.get("sketch_ref") or ""),
+            )
+
+        return await _plan_call(_compose)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/build-package/validate")
+    async def workflow_studio_plan_build_package_validate(workspace_id: int, payload: dict = Body(...)):
+        """Compile or validate a digest-pinned Send-to-Build package (fail closed)."""
+        from distr.core.planning.build_package import compile_build_package, validate_build_package
+
+        def _run():
+            data = payload if isinstance(payload, dict) else {}
+            pkg = data.get("package")
+            if not isinstance(pkg, dict):
+                pkg = compile_build_package(
+                    page_id=str(data.get("page_id") or ""),
+                    route=str(data.get("route") or ""),
+                    parent_route=str(data.get("parent_route") or "/"),
+                    roles=data.get("roles"),
+                    template_name=str(data.get("template_name") or "site-shell"),
+                    side_a_preserve=data.get("side_a_preserve"),
+                    changes=data.get("changes"),
+                    design_tokens=data.get("design_tokens"),
+                    erd_bindings=data.get("erd_bindings"),
+                    value_flow=data.get("value_flow"),
+                    element_notes=data.get("element_notes"),
+                    allowed_files=data.get("allowed_files"),
+                    acceptance_tests=data.get("acceptance_tests"),
+                    source_revision=str(data.get("source_revision") or ""),
+                    unsaved_edits=bool(data.get("unsaved_edits")),
+                )
+            check = validate_build_package(
+                pkg,
+                expected_digest=data.get("expected_digest"),
+                current_source_revision=data.get("current_source_revision"),
+                known_erd_tables=set(data.get("known_erd_tables") or []),
+                known_pages=set(data.get("known_pages") or []),
+            )
+            return {"package": pkg, "validation": check}
+
+        return await _plan_call(_run)
 
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/storyboards/{item_id}/ticket")
     async def workflow_studio_plan_storyboard_ticket_create(workspace_id: int, item_id: int):

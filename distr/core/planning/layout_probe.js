@@ -140,6 +140,30 @@
     const hint = clean((el.id || '') + ' ' + cls + ' ' + (el.getAttribute('role') || ''), 90);
     if (hint) rec.hint = hint;
     if (tag === 'li') rec.li = 1;
+    if (options.outline) {
+      // Only a fixed UI vocabulary leaves the page. Record line geometry, never arbitrary copy.
+      const safe = s => /^(home|about us|contact us|my orders|orders|order details|order history|my basket|shopping basket|basket|cart|shopping cart|search( for products| by categories| orders)?|categories|all categories|products|account|my account|my profile|email|email address|password|forgot password\??|log ?in|sign in|register|sign up|next|checkout|order summary|order number|quantity|product|unit price|total price|total|date|status|reference|sku|add to (basket|cart)|close|colour|color|size|pack|packaging|kraft gift box|kraft box|your basket is empty|continue shopping|place order|accept all|reject non-essential|menu|blog|support|contact|name|phone|first name|last name|submit|send|privacy policy|terms and conditions|pdf|per page|no orders yet|browse products)$/i.test(s) ? s : '';
+      rec.label = safe(rec.lab || rec.txt || rec.alt || '');
+      rec.lines = [];
+      for (const node of el.childNodes) {
+        if (node.nodeType !== 3 || !node.textContent.trim() || ['textarea','select','script','style'].includes(tag)) continue;
+        const range = document.createRange(); range.selectNodeContents(node);
+        const lines = [...range.getClientRects()].filter(b=>b.width>1 && b.height>1);
+        for (const b of lines) rec.lines.push([Math.round(b.x+scrollX), Math.round(b.y+scrollY),
+          Math.round(b.width), Math.round(b.height), lines.length===1?safe(clean(node.textContent,80)):'']);
+      }
+      rec.z = num(cs.zIndex);
+      rec.scroll = [el.scrollWidth > el.clientWidth+1 && /auto|scroll/.test(cs.overflowX),
+                    el.scrollHeight > el.clientHeight+1 && /auto|scroll/.test(cs.overflowY)];
+      rec.kind = ['navigation','search','dialog','tab','button','table','heading','banner','listitem','form'].includes(el.role) ? el.role :
+        /(?:^|[\s_-])(?:product-)?card(?:$|[\s_-])/i.test(cls) ? 'card' : tag;
+      if (tag==='iframe') rec.unsupported = el.contentDocument ? 'embedded' : 'inaccessible';
+      if (tag==='canvas' || tag==='video') rec.unsupported = tag;
+      if (display.includes('grid')) rec.gtr = cs.gridTemplateRows;
+      for (const key of ['txt','lab','alt','ph','href','hint','gc']) delete rec[key];
+      if (rec.it) rec.it = el.type || tag;
+      for (const key of ['gtc','gtr']) if (rec[key]) rec[key] = rec[key].replace(/\[.*?\]/g,'').slice(0,500);
+    }
     records.push(rec);
     // Leaves hide their children; the DSL stops there.
     const stop = ['svg', 'select', 'textarea', 'picture', 'video', 'canvas', 'iframe', 'img', 'input'].includes(tag);

@@ -410,6 +410,40 @@ class OpenAICompatibleLLMService(
         logger.info("%s: _generate_response() started (_speaker_enabled=%s)", self.SERVICE_NAME, self._speaker_enabled)
 
         self._propagate_telegram_flags()
+        _queue_job_id = None
+        try:
+            from distr.core.initiative.arrival import mark_turn_started
+
+            mark_turn_started()
+        except Exception:
+            pass
+        try:
+            from distr.core.agent.job_queue import get_agent_job_queue
+            from distr.core.agent.services.llm.tool_execution_policy import _latest_user_instruction
+
+            _q_channel = (
+                "telegram"
+                if getattr(self, "_is_telegram_request", False)
+                else (
+                    "remote"
+                    if getattr(self, "_external_surface", None) == "remote"
+                    else "desktop"
+                )
+            )
+            _q_raw = ""
+            for _m in reversed(getattr(self, "_messages", []) or []):
+                if _m.get("role") == "user":
+                    _q_raw = str(_m.get("content") or "")
+                    break
+            _q_title = _latest_user_instruction(_q_raw) or "Request"
+            _q_chat = self.chat_manager.get_current_chat() if getattr(self, "chat_manager", None) else None
+            _queue_job_id = get_agent_job_queue().track_request(
+                _q_title,
+                channel=_q_channel,
+                chat_id=int(_q_chat) if _q_chat else None,
+            )
+        except Exception:
+            _queue_job_id = None
 
         try:
             await self._refresh_system_prompt_for_generation()
@@ -609,7 +643,10 @@ class OpenAICompatibleLLMService(
             from distr.core.agent.services.llm.kv_prompt_compiler import unwrap_openai_tool_calls_view
 
             ack_spoken = False
-            if tool_calls and not full_content.strip():
+            is_external_channel = bool(getattr(self, "_is_telegram_request", False)) or (
+                getattr(self, "_external_surface", None) in {"telegram", "remote"}
+            )
+            if tool_calls and not full_content.strip() and not is_external_channel:
                 unwrapped_for_ack = unwrap_openai_tool_calls_view(tool_calls)
                 if self._should_speak_acknowledgment(last_user_msg, unwrapped_for_ack):
                     from distr.core.agent.tool_audio_timing import wait_before_tool_side_effects
@@ -643,6 +680,18 @@ class OpenAICompatibleLLMService(
                 await wait_before_tool_side_effects(self, full_content.strip())
 
             while tool_calls and round_num < max_tool_rounds:
+                if _queue_job_id:
+                    try:
+                        from distr.core.agent.job_queue import get_agent_job_queue
+
+                        _q = get_agent_job_queue()
+                        while _q.is_paused(_queue_job_id) and not self._cancelled:
+                            await asyncio.sleep(0.25)
+                        if _q.is_stopped(_queue_job_id):
+                            self._cancelled = True
+                            break
+                    except Exception:
+                        pass
                 round_num += 1
                 logger.info("%s: Tool round %d/%d — executing %d tool call(s)",
                             self.SERVICE_NAME, round_num, max_tool_rounds, len(tool_calls))
@@ -877,6 +926,25 @@ class OpenAICompatibleLLMService(
             needs_end_frame = self._cleanup_generation(end_frame_sent, full_content, follow_up_content)
             if needs_end_frame:
                 await self._push_pipeline_frame(LLMFullResponseEndFrame())
+            try:
+                from distr.core.initiative.arrival import mark_turn_finished
+
+                mark_turn_finished()
+            except Exception:
+                pass
+            if _queue_job_id:
+                try:
+                    from distr.core.agent.job_queue import get_agent_job_queue
+
+                    _q = get_agent_job_queue()
+                    _final_status = "stopped" if self._cancelled or _q.is_stopped(_queue_job_id) else "done"
+                    _q.finish_request(
+                        _queue_job_id,
+                        status=_final_status,
+                        summary=(follow_up_content or full_content or "")[:200],
+                    )
+                except Exception:
+                    pass
 
     def _root_chat_id(self, chat_id: int) -> int:
         """Normalise to the conversation the web UI is actually subscribed to.
@@ -985,11 +1053,13 @@ class OpenAICompatibleLLMService(
 
         messages = list(self._messages)
 
-        # Fast sliding window for live voice / Push-to-Talk turns.
-        is_voice_turn = bool(getattr(self, "_speaker_enabled", False)) and not bool(
-            getattr(self, "_is_telegram_request", False)
+        # Fast sliding window for live voice / Push-to-Talk turns and external channels
+        # (Telegram/remote) so long chats never serialize thousands of ancient turns.
+        is_external_channel = bool(getattr(self, "_is_telegram_request", False)) or (
+            getattr(self, "_external_surface", None) in {"telegram", "remote"}
         )
-        if is_voice_turn:
+        is_voice_turn = bool(getattr(self, "_speaker_enabled", False)) and not is_external_channel
+        if is_voice_turn or is_external_channel:
             messages = window_messages_for_voice_turn(messages)
 
         brevity_instruction = ""
@@ -1382,16 +1452,23 @@ class OpenAICompatibleLLMService(
                     tool_call_detected = True
                     self._last_tool_call_time = time.time()
                     for tc_chunk in delta.tool_calls:
-                        if tc_chunk.id:
+                        chunk_id = getattr(tc_chunk, "id", None)
+                        chunk_fn = getattr(tc_chunk, "function", None)
+                        chunk_name = getattr(chunk_fn, "name", None) if chunk_fn else None
+                        chunk_args = getattr(chunk_fn, "arguments", None) if chunk_fn else None
+                        if chunk_id and (not current_tool_call or current_tool_call["id"] != chunk_id):
                             if current_tool_call:
                                 tool_calls.append(current_tool_call)
                             current_tool_call = {
-                                "id": tc_chunk.id,
+                                "id": chunk_id,
                                 "type": "function",
-                                "function": {"name": tc_chunk.function.name, "arguments": ""},
+                                "function": {"name": chunk_name or "", "arguments": chunk_args or ""},
                             }
-                        elif current_tool_call and tc_chunk.function and tc_chunk.function.arguments:
-                            current_tool_call["function"]["arguments"] += tc_chunk.function.arguments
+                        elif current_tool_call:
+                            if chunk_name:
+                                current_tool_call["function"]["name"] = chunk_name
+                            if chunk_args:
+                                current_tool_call["function"]["arguments"] += chunk_args
 
             if current_tool_call:
                 tool_calls.append(current_tool_call)
@@ -1583,18 +1660,23 @@ class OpenAICompatibleLLMService(
                 if delta.tool_calls:
                     tool_call_detected = True
                     for tc_chunk in delta.tool_calls:
-                        if tc_chunk.id:
+                        chunk_id = getattr(tc_chunk, "id", None)
+                        chunk_fn = getattr(tc_chunk, "function", None)
+                        chunk_name = getattr(chunk_fn, "name", None) if chunk_fn else None
+                        chunk_args = getattr(chunk_fn, "arguments", None) if chunk_fn else None
+                        if chunk_id and (not current_tc or current_tc["id"] != chunk_id):
                             if current_tc:
                                 tool_calls.append(current_tc)
                             current_tc = {
-                                "id": tc_chunk.id, "type": "function",
-                                "function": {"name": tc_chunk.function.name, "arguments": ""},
+                                "id": chunk_id,
+                                "type": "function",
+                                "function": {"name": chunk_name or "", "arguments": chunk_args or ""},
                             }
-                        elif current_tc and tc_chunk.function:
-                            if tc_chunk.function.name:
-                                current_tc["function"]["name"] = tc_chunk.function.name
-                            if tc_chunk.function.arguments:
-                                current_tc["function"]["arguments"] += tc_chunk.function.arguments
+                        elif current_tc:
+                            if chunk_name:
+                                current_tc["function"]["name"] = chunk_name
+                            if chunk_args:
+                                current_tc["function"]["arguments"] += chunk_args
 
                 if delta.content:
                     c = delta.content

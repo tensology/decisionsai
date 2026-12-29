@@ -888,13 +888,23 @@ class ChatManagerCore:
                     ensure_turn_started(int(root_id), int(new_chat.id))
                 except Exception:
                     logger.debug("Could not initialize durable chat turn", exc_info=True)
-                record_chat_audit_event(
+                _audit_kwargs = dict(
                     chat_id=int(root_id),
                     chat_row_id=int(new_chat.id) if new_chat.id is not None else None,
                     role="user",
                     content=cleaned_text,
                     source_platform=source_platform,
                 )
+                def _run_chat_audit_async(kw=_audit_kwargs):
+                    try:
+                        record_chat_audit_event(**kw)
+                    except Exception:
+                        logger.debug("Async record_chat_audit_event failed", exc_info=True)
+                threading.Thread(
+                    target=_run_chat_audit_async,
+                    name="chat-audit-event",
+                    daemon=True,
+                ).start()
                 persisted_row_id = int(new_chat.id)
 
             self.emit("chat_updated", root_id)

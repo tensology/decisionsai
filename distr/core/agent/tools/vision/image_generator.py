@@ -63,6 +63,7 @@ def remember_image_context(
     *,
     uploaded_path: Optional[str] = None,
     generated_path: Optional[str] = None,
+    clear_generated: bool = False,
 ) -> None:
     """Persist the latest uploaded and generated image paths so follow-up re-renders survive turns and restarts."""
     try:
@@ -71,6 +72,8 @@ def remember_image_context(
         if uploaded_path and os.path.exists(uploaded_path) and is_image_file(uploaded_path):
             state["last_uploaded_image"] = str(uploaded_path)
             changed = True
+            if clear_generated and "last_generated_image" in state:
+                state.pop("last_generated_image", None)
         if generated_path and os.path.exists(generated_path) and is_image_file(generated_path):
             state["last_generated_image"] = str(generated_path)
             changed = True

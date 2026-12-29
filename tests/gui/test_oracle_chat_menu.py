@@ -538,6 +538,52 @@ def test_get_available_skins_for_menu_oracle_first(tmp_path) -> None:
     assert skins == [("oracle", "Oracle"), ("adam", "Custom Skin"), ("zebra", "Zebra")]
 
 
+def test_get_available_skins_for_menu_dynamically_reflects_added_and_edited_skins(tmp_path) -> None:
+    (tmp_path / "oracle").mkdir()
+    (tmp_path / "oracle" / "skin.json").write_text(json.dumps({
+        "type": "oracle",
+        "name": "Oracle",
+        "rendering": {"shape": "round", "border": True, "shadow": True, "glow_on_hold": True},
+        "events": {"idle": {"animation": "6.webm"}},
+    }))
+    assert get_available_skins_for_menu(str(tmp_path)) == [("oracle", "Oracle")]
+
+    # Add a visualizer skin (Mist) and an avatar skin dynamically
+    (tmp_path / "mist").mkdir()
+    (tmp_path / "mist" / "skin.json").write_text(json.dumps({
+        "type": "visualizer",
+        "name": "Mist",
+        "rendering": {"shape": "freeform", "border": False, "shadow": False, "glow_on_hold": True},
+        "visualization": {"mode": "mist", "shape": "freeform"},
+        "events": {"idle": {"animation": "procedural"}},
+    }))
+    (tmp_path / "nova").mkdir()
+    (tmp_path / "nova" / "skin.json").write_text(json.dumps({
+        "type": "avatar",
+        "name": "Nova",
+        "rendering": {"shape": "square", "border": False, "shadow": False, "glow_on_hold": False},
+        "events": {"idle": {"animation": "idle.webp"}},
+    }))
+    assert get_available_skins_for_menu(str(tmp_path)) == [
+        ("oracle", "Oracle"),
+        ("mist", "Mist"),
+        ("nova", "Nova"),
+    ]
+
+    # Rename Nova -> Aurora in skin.json and verify menu reflects it immediately
+    (tmp_path / "nova" / "skin.json").write_text(json.dumps({
+        "type": "avatar",
+        "name": "Aurora",
+        "rendering": {"shape": "square", "border": False, "shadow": False, "glow_on_hold": False},
+        "events": {"idle": {"animation": "idle.webp"}},
+    }))
+    assert get_available_skins_for_menu(str(tmp_path)) == [
+        ("oracle", "Oracle"),
+        ("mist", "Mist"),
+        ("nova", "Aurora"),
+    ]
+
+
 def test_automation_menu_uses_web_store_and_preserves_public_ids(monkeypatch) -> None:
     from distr.gui.oracle import menu
 

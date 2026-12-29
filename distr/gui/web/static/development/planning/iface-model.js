@@ -213,7 +213,20 @@ export function pageLayer(node = {}, screen = null, access = '') {
 
 // sitemap: workspace.sitemap (may be null), screens: parseWireframe(...).screens, captures: pageCaptureFor(...)
 // meta: readSidecar(content, 'wire').nodes keyed by screen attrs.id.
-export function buildIfaceModel({ sitemap = null, screens = [], captures = null, meta = {}, source = '', includeOrphans = false } = {}) {
+export function journeyRelationships(nodes, graph, reviews = {}) {
+    const keys = new Map(nodes.filter(n => n.route).map(n => [normalizePageRoute(n.route), n.key]));
+    return graph.matrix.flatMap(row => {
+        const from = keys.get(row.origin), to = keys.get(row.destination);
+        if (!from || !to) return [];
+        const detail = row.menu ? graph.menus[row.menu] : row;
+        const verified = row.result === 'verified' && row.observed === row.destination &&
+            Boolean(row.evidence) && !['inferred', 'parent'].includes(row.kind);
+        return [{ ...row, from, to, label: detail.action, chrome: row.kind === 'menu',
+            journey: verified, verified, review: reviews[row.id] || null }];
+    });
+}
+
+export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null, screens = [], captures = null, meta = {}, source = '', includeOrphans = false } = {}) {
     const graph = connectedSitemap(sitemap || {}, screens);
     const byScreen = new Map(screens.map((s) => [String(s.id), s]));
     const comments = screenComments(source);
@@ -251,7 +264,9 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
         const reality = base.reality || (shot?.image ? 'live' : (base.view || base.template ? 'code' : 'planned'));
         const health = nodeHealthState({ ...base, reality, status }, shot);
-        nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, authZone, reality, health,
+        nodes.push({ ...base, outline: base.route && captures?.outlines
+            ? (captures.outlines[normalizePageRoute(base.route)] || { status: 'missing' }) : null,
+            key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, authZone, reality, health,
             sourceFile: base.sourceFile || '', sourceLine: base.sourceLine ?? null, sampleRoute: base.sampleRoute || '', actions: base.actions || [],
             status, summary, stencilBlocks,
             shape, shapeSource: sidecar?.shape ? 'sidecar' : 'default', note, method, links: sidecar?.links || {},
@@ -377,8 +392,11 @@ const a = bySitemap.get(e.from), b = bySitemap.get(e.to);
     const activeEdges = quarantinedKeys.size
         ? edges.filter((e) => !quarantinedKeys.has(e.from) && !quarantinedKeys.has(e.to))
         : edges;
+    const relationships = journeys ? journeyRelationships(activeNodes, journeys, reviews) : [];
     // Outlined counts real pages only (guidance and endpoints are not pages).
-    return { nodes: activeNodes, edges: activeEdges, byKey: activeByKey, orphans, coverage: graph.coverage, note: graph.note, hidden,
+    return { nodes: activeNodes, relationships, edges: journeys
+        ? [...activeEdges.map(e => ({ ...e, kind: e.kind === 'parent' ? 'parent' : 'inferred', verified: false, journey: false })),
+           ...relationships.filter(e => e.verified && e.from !== e.to)] : activeEdges, byKey: activeByKey, orphans, coverage: graph.coverage, note: graph.note, hidden,
         outlined: activeNodes.filter((n) => n.screenId && n.lane !== 'guidance' && n.kind !== 'endpoint').length };
 }
 
@@ -758,12 +776,15 @@ function layoutOverview(model, { aspect = 1.6 } = {}) {
 export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false, mode = 'auto', altitude = 'flows', collapsed = null, treeDirection = 'right' } = {}) {
     if (strip) return layoutStrip(model);
     if (altitude === 'overview') return layoutOverview(model, { aspect });
-    if (mode === 'tree') {
+    const hasHomeRoot = (model.nodes || []).some((n) => n.route === '/');
+    const autoUseTree = mode === 'auto' && hasHomeRoot && (model.nodes || []).length >= 6;
+    if (mode === 'tree' || autoUseTree) {
         for (const n of model.nodes || []) n.pinned = false;
-        return layoutSitemapTree(model, {
+        const treeRes = layoutSitemapTree(model, {
             direction: treeDirection,
             collapsed: collapsed instanceof Set ? collapsed : new Set(collapsed || []),
         });
+        return mode === 'tree' ? treeRes : applyPinned(model, treeRes, pinned);
     }
     const large = model.nodes.length > MAX_RADIAL_PAGES;
     const hub = mode === 'lanes'

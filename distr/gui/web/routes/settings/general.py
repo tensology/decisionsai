@@ -77,6 +77,10 @@ def register_routes(router, templates):
             "remote_controls_side": remote_controls_side,
             "supported_languages": list_supported_languages(),
             "seasonal_composer_theme": settings.get("seasonal_composer_theme") or "auto",
+            "queue_auto_archive_every": (
+                5 if settings.get("queue_auto_archive_every") is None
+                else max(0, min(100, int(settings.get("queue_auto_archive_every"))))
+            ),
             "listening_state": settings.get("listening_state", "remember"),
             # Canonical id for UI selects (normalized). DB may store descriptor display name in tts_provider.
             "tts_provider": _voice_provider_id,

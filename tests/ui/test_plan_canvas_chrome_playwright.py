@@ -283,3 +283,28 @@ def test_dense_data_diagram_respects_saved_view(page, backend):
     expect(page.locator('.erd-zoom')).to_have_text('45%')
     expect(page.locator('.erd-stage')).to_have_attribute('style', 'transform: translate(32px, 48px) scale(0.45);')
     assert backend.saves == []
+
+@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+def test_mapped_board_opens_visual_editor_and_undo(page, backend, size):
+    workspace = backend.workspace
+    backend.workspace = lambda: dict(workspace(), has_site_map=True)
+    writes = []
+    page.on("request", lambda r: writes.append(r.url) if r.method != "GET" and "/interface-shots" in r.url else None)
+    _open(page, "Interfaces", ".iface-viewport", size)
+    assert not page.locator(".site-overview").count()
+    card = page.locator('.iface-node[data-screen-key="customers"]').first
+    if size[0] == 390:
+        card.press("Enter")
+    else:
+        card.dblclick(position={"x": 45, "y": 14})
+    page.locator(".plan-designer").wait_for()
+    page.locator(".plan-design-tree [role=treeitem]").filter(has_text="Save").first.click()
+    field = page.get_by_label("Visible text", exact=True)
+    field.fill("Save customer")
+    field.press("Enter")
+    expect(page.locator(".plan-design-tree")).to_contain_text("Save customer")
+    page.locator("[data-design-undo]").click()
+    expect(page.locator(".plan-design-tree")).not_to_contain_text("Save customer")
+    page.locator("[data-iface-back]").first.click()
+    expect(card).to_be_visible()
+    assert not writes and not backend.saves

@@ -126,7 +126,7 @@
       "playback": "loop"
     },
     "tts_response": {
-      "animation": "talking.webm",
+      "animation": "tts-response.webm",
       "show_player": false,
       "show_chat_bubble": false,
       "glow": false,
@@ -141,7 +141,7 @@
       "playback": "loop"
     },
     "talking": {
-      "animation": "tts-response.webm",
+      "animation": "talking.webm",
       "show_player": false,
       "show_chat_bubble": false,
       "glow": false,
@@ -231,26 +231,5 @@
       "playback": "loop"
     }
   },
-  "transitions": {},
-  "lip_sync": {
-    "enabled": true,
-    "anchor_x": 0.502,
-    "anchor_y": 0.352,
-    "width": 0.14,
-    "height": 0.098,
-    "base_animation": "idle.webm",
-    "hooks": [
-      "talking",
-      "tts_response"
-    ],
-    "sprites": {
-      "closed": "mouths/closed.png",
-      "small": "mouths/small.png",
-      "ah": "mouths/ah.png",
-      "oh": "mouths/oh.png",
-      "ee": "mouths/ee.png",
-      "fv": "mouths/fv.png"
-    },
-    "track_face": true
-  }
+  "transitions": {}
 }

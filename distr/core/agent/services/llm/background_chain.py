@@ -231,18 +231,23 @@ class BackgroundChainRunner:
                 if delta.tool_calls:
                     tool_call_detected = True
                     for tc_chunk in delta.tool_calls:
-                        if tc_chunk.id:
+                        chunk_id = getattr(tc_chunk, "id", None)
+                        chunk_fn = getattr(tc_chunk, "function", None)
+                        chunk_name = getattr(chunk_fn, "name", None) if chunk_fn else None
+                        chunk_args = getattr(chunk_fn, "arguments", None) if chunk_fn else None
+                        if chunk_id and (not current_tc or current_tc["id"] != chunk_id):
                             if current_tc:
                                 tool_calls.append(current_tc)
                             current_tc = {
-                                "id": tc_chunk.id, "type": "function",
-                                "function": {"name": tc_chunk.function.name, "arguments": ""},
+                                "id": chunk_id,
+                                "type": "function",
+                                "function": {"name": chunk_name or "", "arguments": chunk_args or ""},
                             }
-                        elif current_tc and tc_chunk.function:
-                            if tc_chunk.function.name:
-                                current_tc["function"]["name"] = tc_chunk.function.name
-                            if tc_chunk.function.arguments:
-                                current_tc["function"]["arguments"] += tc_chunk.function.arguments
+                        elif current_tc:
+                            if chunk_name:
+                                current_tc["function"]["name"] = chunk_name
+                            if chunk_args:
+                                current_tc["function"]["arguments"] += chunk_args
 
                 if delta.content:
                     content += delta.content

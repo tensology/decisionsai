@@ -251,7 +251,14 @@ class TelegramMixin:
 
     def _user_explicitly_asked_telegram(self, text: str = "") -> bool:
         """True when the user explicitly asked to send/upload something to Telegram."""
-        text_lower = (text or self._last_user_message_text() or "").lower()
+        raw = text or self._last_user_message_text() or ""
+        try:
+            from distr.core.agent.services.llm.tool_execution_policy import _latest_user_instruction
+
+            raw = _latest_user_instruction(raw)
+        except Exception:
+            pass
+        text_lower = raw.lower()
         if not text_lower:
             return False
         patterns = (

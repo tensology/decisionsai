@@ -24,13 +24,20 @@ from urllib.parse import quote_plus
 from distr.core.agent.services.live.flight_plan import flight_plan_manager
 
 # Explicit map/directions requests or classic street-address pattern
+_DIRECTIONS_FROM_TO_RE = re.compile(
+    r"^(?:(?:can\s+you\s+)?(?:get|give|send)\s+(?:me\s+)?(?:a\s+)?)?"
+    r"(?:(?:google\s+maps?|maps?)\s+(?:link\s+)?(?:for\s+)?)?"
+    r"(?:directions?|route|navigate|how\s+do\s+i\s+get)\s+from\s+(.+?)\s+to\s+(.+)$",
+    re.IGNORECASE,
+)
 _MAPS_PREFIX_RE = re.compile(
-    r"^(?:maps?|google\s+maps|directions?\s+to|navigate\s+to|where\s+is|pin)\s+(.+)$",
+    r"^(?:(?:(?:can\s+you\s+)?(?:get|give|send)\s+(?:me\s+)?(?:a\s+)?)?(?:google\s+maps?|maps?)\s+(?:link\s+)?(?:for|to)|"
+    r"maps?|google\s+maps?|map\s+link\s*:?|directions?\s+to|route\s+to|navigate\s+to|how\s+do\s+i\s+get\s+to|where\s+is|pin)\s+(.+)$",
     re.IGNORECASE,
 )
 _STREET_ADDRESS_RE = re.compile(
     r"^\d{1,6}\s+[A-Za-z0-9.\-'\s]{2,50}\b"
-    r"(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Boulevard|Blvd|Way|Close|Crescent|Cres|Place|Pl|Court|Ct|Terrace|Square|Sq|Parkway|Pkwy)\b"
+    r"(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Boulevard|Blvd|Way|Close|Crescent|Cres|Place|Pl|Court|Ct|Terrace|Square|Sq|Parkway|Pkwy|Circle|Cir|Mews|Rise|Walk|Grove)\b"
     r"(?:[,\s]+[A-Za-z0-9.\-'\s]{2,60})*$",
     re.IGNORECASE,
 )
@@ -56,27 +63,68 @@ class ReflexResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-def build_maps_links(query: str) -> dict[str, str]:
-    """Build direct deep links for Google Maps, Waze, Apple Maps, and Uber."""
-    q = quote_plus(query.strip())
+def build_maps_links(query: str, *, origin: Optional[str] = None) -> dict[str, str]:
+    """Build direct deep links for Google Maps, Waze, Apple Maps, and Uber.
+
+    When ``origin`` is provided, builds origin-to-destination directions links.
+    """
+    dest = quote_plus(query.strip())
+    if origin and origin.strip():
+        orig = quote_plus(origin.strip())
+        return {
+            "google_maps": f"https://www.google.com/maps/dir/?api=1&origin={orig}&destination={dest}",
+            "waze": f"https://waze.com/ul?q={dest}&navigate=yes",
+            "apple_maps": f"https://maps.apple.com/?saddr={orig}&daddr={dest}",
+            "uber": f"https://m.uber.com/ul/?action=setPickup&dropoff[formatted_address]={dest}",
+        }
     return {
-        "google_maps": f"https://www.google.com/maps/search/?api=1&query={q}",
-        "waze": f"https://waze.com/ul?q={q}&navigate=yes",
-        "apple_maps": f"https://maps.apple.com/?q={q}",
-        "uber": f"https://m.uber.com/ul/?action=setPickup&dropoff[formatted_address]={q}",
+        "google_maps": f"https://www.google.com/maps/search/?api=1&query={dest}",
+        "waze": f"https://waze.com/ul?q={dest}&navigate=yes",
+        "apple_maps": f"https://maps.apple.com/?q={dest}",
+        "uber": f"https://m.uber.com/ul/?action=setPickup&dropoff[formatted_address]={dest}",
     }
+
+
+def _looks_like_non_address_payload(raw: str) -> bool:
+    low = raw.lower()
+    if low.startswith(("http://", "https://", "/")):
+        return True
+    if any(tok in raw for tok in ("{", "}", ";", "```", "http://", "https://")):
+        return True
+    return False
+
+
+def detect_directions_query(text: str) -> Optional[tuple[str, str]]:
+    """Return ``(origin, destination)`` when ``text`` asks for directions from A to B."""
+    raw = (text or "").strip()
+    if not raw or len(raw) > 220 or "\n" in raw or _looks_like_non_address_payload(raw):
+        return None
+    m = _DIRECTIONS_FROM_TO_RE.match(raw)
+    if not m:
+        return None
+    origin = m.group(1).strip(" ?.!\"',:")
+    dest = m.group(2).strip(" ?.!\"',:")
+    if len(origin) < 2 or len(dest) < 2:
+        return None
+    return (origin, dest)
 
 
 def detect_address_query(text: str) -> Optional[str]:
     """Return the normalized address/place query if ``text`` is an address or map request."""
     raw = (text or "").strip()
-    if not raw or len(raw) > 180 or "\n" in raw:
+    if not raw or len(raw) > 220 or _looks_like_non_address_payload(raw):
         return None
-    if raw.lower().startswith(("http://", "https://", "/")):
+    if "\n" in raw:
+        lines = [line.strip(" ,.") for line in raw.splitlines() if line.strip()]
+        if not (2 <= len(lines) <= 4):
+            return None
+        joined = ", ".join(lines)
+        if len(joined) <= 220 and _STREET_ADDRESS_RE.match(joined):
+            return joined
         return None
     m = _MAPS_PREFIX_RE.match(raw)
     if m:
-        place = m.group(1).strip(" ?.!\"'")
+        place = m.group(1).strip(" ?.!\"':")
         return place if len(place) >= 2 else None
     if _STREET_ADDRESS_RE.match(raw):
         return raw.strip(" .")
@@ -122,13 +170,26 @@ def find_local_file(
             continue
         try:
             for item in root.iterdir():
-                if not item.is_file() or item.name.startswith("."):
+                if item.name.startswith("."):
                     continue
-                low = item.name.lower()
-                if low == needle:
-                    exact.append(item)
-                elif needle in low:
-                    fuzzy.append(item)
+                if item.is_file():
+                    low = item.name.lower()
+                    if low == needle:
+                        exact.append(item)
+                    elif needle in low:
+                        fuzzy.append(item)
+                elif item.is_dir() and not item.is_symlink():
+                    try:
+                        for sub in item.iterdir():
+                            if not sub.is_file() or sub.name.startswith("."):
+                                continue
+                            low = sub.name.lower()
+                            if low == needle:
+                                exact.append(sub)
+                            elif needle in low:
+                                fuzzy.append(sub)
+                    except OSError:
+                        continue
         except OSError:
             continue
     matches = exact or fuzzy
@@ -317,7 +378,32 @@ def try_handle_reflex(
         msg = "Copied to your Mac clipboard." if ok else "Could not write to the Mac clipboard."
         return ReflexResult(handled=True, kind="clipboard_write", text=msg)
 
-    # 3. Address / venue -> Google Maps, Waze, Apple Maps, Uber links + inline buttons
+    # 3a. Origin-to-destination directions -> Google Maps / Apple Maps / Waze / Uber links
+    route = detect_directions_query(raw)
+    if route is not None:
+        origin, dest = route
+        links = build_maps_links(dest, origin=origin)
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": "Google Maps", "url": links["google_maps"]},
+                    {"text": "Waze", "url": links["waze"]},
+                ],
+                [
+                    {"text": "Apple Maps", "url": links["apple_maps"]},
+                    {"text": "Uber", "url": links["uber"]},
+                ],
+            ]
+        }
+        return ReflexResult(
+            handled=True,
+            kind="address_maps",
+            text=f"📍 {origin} -> {dest}\n{links['google_maps']}",
+            reply_markup=markup,
+            metadata={"origin": origin, "address": dest, "links": links},
+        )
+
+    # 3b. Address / venue -> Google Maps, Waze, Apple Maps, Uber links + inline buttons
     addr = detect_address_query(raw)
     if addr is not None:
         links = build_maps_links(addr)
@@ -409,6 +495,7 @@ __all__ = [
     "ReflexResult",
     "build_maps_links",
     "detect_address_query",
+    "detect_directions_query",
     "find_local_file",
     "try_handle_reflex",
 ]

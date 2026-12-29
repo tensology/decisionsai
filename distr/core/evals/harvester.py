@@ -14,9 +14,17 @@ from distr.core.evals.readability import detect_repetition_loop, grade_response
 
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+(?:/[^\s'\",)]+)*|/var/www/[^\s'\",)]+)")
+_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+(?:/[^\s'\",)]+)*|/var/www/[^\s'\",)]+|~/[^\s'\",)]+)")
 _PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{8,}\d")
 _TOKEN_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9._-]+)\b")
+_AMNESIA_RESP_RE = re.compile(
+    r"(?:what\s+do\s+you\s+want\s+me\s+to\s+do\s+with|anything\s+in\s+particular\s+you\s+want\s+me\s+to\s+do)",
+    re.IGNORECASE,
+)
+_FRUSTRATION_USER_RE = re.compile(
+    r"\b(?:i\s+just\s+(?:fucking\s+)?told\s+you|wrong\s+image|transcription\s+(?:fucked|messed)|doesn't\s+know\s+what)\b",
+    re.IGNORECASE,
+)
 
 
 def anonymize_text(text: str, *, limit: int = 320) -> str:
@@ -155,6 +163,20 @@ def harvest_conversation_mistakes(
 
             if detect_repetition_loop(user_in):
                 categories.append("stt_repetition_loop")
+
+            if len(user_in.split()) >= 4 and _AMNESIA_RESP_RE.search(resp):
+                categories.append("context_amnesia")
+
+            if _FRUSTRATION_USER_RE.search(user_in):
+                categories.append("user_correction_frustration")
+
+            try:
+                from distr.core.agent.services.stt.whisper import is_suspicious_stt_hallucination
+
+                if is_suspicious_stt_hallucination(user_in, expected_lang="en"):
+                    categories.append("stt_hallucination")
+            except Exception:
+                pass
 
             if not categories:
                 continue

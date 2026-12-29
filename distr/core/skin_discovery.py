@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 BUILTIN_SKIN_IDS = (
     "oracle",
+    "mist",
     "hayley",
     "headphone-llama",
     "rusty",
@@ -30,6 +31,8 @@ BUILTIN_SKIN_IDS = (
     "layla",
     "potato",
 )
+
+_SKIN_TYPE_ORDER = {"oracle": 0, "visualizer": 1, "avatar": 2}
 
 
 def discover_skins(
@@ -85,8 +88,8 @@ def discover_skins(
 
         results.append((folder_name, config))
 
-    # Sort: oracle type first, then alphabetically by name
-    results.sort(key=lambda item: (item[1].type != "oracle", item[1].name.lower()))
+    # Sort: oracle first, visualizer (Mist) second, then avatars alphabetically
+    results.sort(key=lambda item: (_SKIN_TYPE_ORDER.get(item[1].type, 9), item[1].name.lower()))
     return results
 
 

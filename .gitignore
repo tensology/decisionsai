@@ -107,6 +107,13 @@ playground/
 scripts/*
 !scripts/page_inventory.py
 !scripts/inventory_cards.mjs
+!scripts/inventory_staff_fixture.py
+!scripts/inventory_storefront_fixture.py
+!scripts/capture_states.py
+!scripts/trace_journeys.py
+!scripts/merrypak_journeys.py
+!scripts/pencil_outlines.py
+!scripts/pencil_reader.mjs
 !scripts/
 !scripts/enforce_1_ancestry.py
 !scripts/enforce_2_literals.py
@@ -247,3 +254,5 @@ assets/**/*.mp3
 
 !docs/MACOS_DISTRIBUTION.md
 !scripts/update_site_downloads.py
+!scripts/audit_sitemap.py
+!scripts/audit_fidelity.py

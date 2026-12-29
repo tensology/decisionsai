@@ -203,6 +203,7 @@ class GeneralSettings(BaseModel):
         default="auto",
         pattern="^(auto|christmas|new_year|valentine|easter|spring|heritage|halloween|off)$",
     )
+    queue_auto_archive_every: int = Field(default=5, ge=0, le=100)
     listening_state: str = "remember"
     voice_provider: str = "kokoro"
     kokoro_voice: str = "af_heart"

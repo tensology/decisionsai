@@ -987,36 +987,6 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         self.approvals_box.hide()
         layout.addWidget(self.approvals_box)
 
-        # Agent background job queue (shown whenever jobs are queued, running, or recently finished).
-        self.agent_queue_box = QtWidgets.QFrame()
-        self.agent_queue_box.setObjectName("developmentDrawerAgentQueueBox")
-        self.agent_queue_box.setStyleSheet(
-            "#developmentDrawerAgentQueueBox {"
-            "  background: rgba(19, 28, 66, 0.72);"
-            "  border: 1px solid rgba(124, 142, 188, 0.24);"
-            "  border-radius: 8px;"
-            "}"
-        )
-        queue_outer = QtWidgets.QVBoxLayout(self.agent_queue_box)
-        queue_outer.setContentsMargins(8, 6, 8, 6)
-        queue_outer.setSpacing(4)
-        self._agent_queue_header = QtWidgets.QLabel("Queued Jobs")
-        self._agent_queue_header.setStyleSheet(
-            "color: #9aa7cc; font-size: 11px; font-weight: 700; letter-spacing: 0.4px;"
-        )
-        queue_outer.addWidget(self._agent_queue_header)
-        self._agent_queue_list = QtWidgets.QVBoxLayout()
-        self._agent_queue_list.setContentsMargins(0, 0, 0, 0)
-        self._agent_queue_list.setSpacing(3)
-        queue_outer.addLayout(self._agent_queue_list)
-        self.agent_queue_box.hide()
-        layout.addWidget(self.agent_queue_box)
-
-        self._agent_queue_timer = QtCore.QTimer(self)
-        self._agent_queue_timer.setInterval(1500)
-        self._agent_queue_timer.timeout.connect(self._render_agent_queue)
-        self._agent_queue_timer.start()
-
         # Keep hidden stub attributes for legacy references without cluttering the sidebar.
         self.search_input = QtWidgets.QLineEdit()
         self.search_input.hide()
@@ -1064,6 +1034,66 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             lambda column, _before, _after: self._title_layout_timer.start(0) if column == 0 else None
         )
         layout.addWidget(self.tree, 1)
+
+        # Dedicated bottom scrollable container for Queued Requests (Telegram, Remote, Desktop).
+        # Placed below Pinned/Boards (self.tree) and expanded by default.
+        self._agent_queue_expanded = True
+        self.agent_queue_box = QtWidgets.QFrame()
+        self.agent_queue_box.setObjectName("developmentDrawerAgentQueueBox")
+        self.agent_queue_box.setStyleSheet(
+            "#developmentDrawerAgentQueueBox {"
+            "  background: rgba(19, 28, 66, 0.78);"
+            "  border: 1px solid rgba(124, 142, 188, 0.24);"
+            "  border-radius: 8px;"
+            "}"
+        )
+        queue_outer = QtWidgets.QVBoxLayout(self.agent_queue_box)
+        queue_outer.setContentsMargins(8, 6, 8, 6)
+        queue_outer.setSpacing(4)
+
+        self._agent_queue_toggle = QtWidgets.QPushButton("▼  Queued Requests")
+        self._agent_queue_toggle.setObjectName("developmentDrawerAgentQueueToggle")
+        self._agent_queue_toggle.setFlat(True)
+        self._agent_queue_toggle.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._agent_queue_toggle.setStyleSheet(
+            "QPushButton { text-align: left; color: #a5acc5; font-size: 11px; font-weight: 700;"
+            "  letter-spacing: 0.4px; border: 0; padding: 1px 0; background: transparent; }"
+            "QPushButton:hover { color: #ececf1; }"
+        )
+        self._agent_queue_toggle.clicked.connect(self._toggle_agent_queue_expanded)
+        self._agent_queue_header = self._agent_queue_toggle
+        queue_outer.addWidget(self._agent_queue_toggle)
+
+        self._agent_queue_scroll = QtWidgets.QScrollArea()
+        self._agent_queue_scroll.setObjectName("developmentDrawerAgentQueueScroll")
+        self._agent_queue_scroll.setWidgetResizable(True)
+        self._agent_queue_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self._agent_queue_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._agent_queue_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._agent_queue_scroll.setMinimumHeight(96)
+        self._agent_queue_scroll.setMaximumHeight(210)
+        self._agent_queue_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: 0; }"
+            "QScrollBar:vertical { width: 6px; background: transparent; }"
+            "QScrollBar::handle:vertical { background: rgba(165, 172, 197, 0.35); border-radius: 3px; min-height: 20px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        )
+        self._agent_queue_container = QtWidgets.QWidget()
+        self._agent_queue_container.setStyleSheet("background: transparent;")
+        self._agent_queue_list = QtWidgets.QVBoxLayout(self._agent_queue_container)
+        self._agent_queue_list.setContentsMargins(0, 0, 2, 0)
+        self._agent_queue_list.setSpacing(4)
+        self._agent_queue_list.addStretch(1)
+        self._agent_queue_scroll.setWidget(self._agent_queue_container)
+        queue_outer.addWidget(self._agent_queue_scroll)
+        layout.addWidget(self.agent_queue_box, 0)
+
+        self._agent_queue_timer = QtCore.QTimer(self)
+        self._agent_queue_timer.setInterval(1500)
+        self._agent_queue_timer.timeout.connect(self._render_agent_queue)
+        self._agent_queue_timer.start()
+        self._render_agent_queue()
+
         focus_order = (new_thread, self.panel_pin, *list(self.quick_actions.values())[1:], self.tree)
         for previous, current in zip(focus_order, focus_order[1:]):
             self.setTabOrder(previous, current)
@@ -1138,12 +1168,18 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             inside = self._pointer_inside(pointer) or (
                 self._open_screen is not None and self._screen_at_hot_corner(pointer) is self._open_screen
             ) or bool(self._context_menu and self._context_menu.isVisible())
+            # Release stuck keyboard focus mode if macOS screenshot or another app took focus
+            if self._keyboard_mode and not inside and not self.isActiveWindow():
+                self._restore_hover_focus()
             keep_open = self.panel_pin.isChecked() or self._keyboard_mode or inside
             if self._hiding:
                 if self._close_for_pointer and (keep_open or self._open_geometry.contains(pointer)):
                     self._hiding = False
                     self._last_inside_at = now
                     self._animate_geometry(self.geometry(), self._open_geometry)
+                elif self._slide.state() != QtCore.QAbstractAnimation.State.Running:
+                    # Recover if macOS screenshot overlay interrupted the slide-out animation
+                    self._finish_slide()
             elif keep_open:
                 self._last_inside_at = now
             elif now - self._last_inside_at >= self.LEAVE_SECONDS:
@@ -1220,6 +1256,12 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         self.panel_pin.setAccessibleName(self.panel_pin.toolTip())
         self._last_inside_at = time.monotonic()
         self._view_settings.setValue(PANEL_PINNED_SETTING, bool(pinned))
+        if not pinned:
+            # Always recover from any stuck keyboard/hiding state when unpinning
+            self._hiding = False
+            self._restore_hover_focus()
+            if self._enabled and not self._timer.isActive():
+                self._timer.start()
         # Qt aborts on an exception escaping a slot, so the screen name is best effort.
         screen_name = getattr(self._open_screen, "name", None)
         if pinned and callable(screen_name):
@@ -1451,18 +1493,43 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         if not self._proposal_tasks:
             self._proposal_task_timer.stop()
 
+    def _toggle_agent_queue_expanded(self) -> None:
+        self._agent_queue_expanded = not getattr(self, "_agent_queue_expanded", True)
+        if hasattr(self, "_agent_queue_scroll"):
+            self._agent_queue_scroll.setVisible(self._agent_queue_expanded)
+        self._render_agent_queue()
+
+    def _queue_action(self, action: str, job_id: str) -> None:
+        try:
+            from distr.core.agent.job_queue import get_agent_job_queue
+
+            q = get_agent_job_queue()
+            if action == "pause":
+                q.pause_job(job_id)
+            elif action == "resume":
+                q.resume_job(job_id)
+            elif action == "stop":
+                q.stop_job(job_id)
+            elif action == "archive":
+                q.archive_job(job_id)
+            elif action == "delete":
+                q.delete_job(job_id)
+        except Exception:
+            logger.debug("Agent queue action %s failed for %s", action, job_id, exc_info=True)
+        self._render_agent_queue()
+
     def _render_agent_queue(self):
-        """Render active and recent background agent jobs in the left desktop side panel."""
+        """Render the bottom scrollable Queued Requests panel (Telegram, Remote, Desktop)."""
         if not hasattr(self, "agent_queue_box") or not hasattr(self, "_agent_queue_list"):
             return
         try:
             from distr.core.agent.job_queue import get_agent_job_queue
 
-            jobs = get_agent_job_queue().snapshot(limit=6)
+            jobs = get_agent_job_queue().snapshot(limit=30)
         except Exception:
             jobs = []
 
-        # Clear previous rows
+        # Clear previous rows (preserving trailing stretch)
         while self._agent_queue_list.count():
             child = self._agent_queue_list.takeAt(0)
             widget = child.widget()
@@ -1470,62 +1537,144 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 widget.hide()
                 widget.deleteLater()
 
+        expanded = getattr(self, "_agent_queue_expanded", True)
+        chevron = "▼" if expanded else "▶"
+        active_count = sum(1 for j in jobs if j.get("status") in ("queued", "running", "paused"))
+        if active_count:
+            header_text = f"{chevron}  Queued Requests ({active_count} active)"
+        elif jobs:
+            header_text = f"{chevron}  Queued Requests ({len(jobs)})"
+        else:
+            header_text = f"{chevron}  Queued Requests"
+        self._agent_queue_header.setText(header_text)
+        if hasattr(self, "_agent_queue_scroll"):
+            self._agent_queue_scroll.setVisible(expanded)
+
         if not jobs:
-            self.agent_queue_box.hide()
+            empty_lbl = QtWidgets.QLabel("No queued requests.")
+            empty_lbl.setStyleSheet("color: #727b9a; font-size: 11px; padding: 6px 2px;")
+            self._agent_queue_list.addWidget(empty_lbl)
+            self._agent_queue_list.addStretch(1)
+            self.agent_queue_box.show()
             return
 
-        active_count = sum(1 for j in jobs if j.get("status") in ("queued", "running"))
-        self._agent_queue_header.setText(
-            f"Queued Jobs ({active_count} active)" if active_count else f"Queued Jobs ({len(jobs)})"
-        )
         dot_colors = {
             "running": "#60a5fa",
             "queued": "#fbbf24",
+            "paused": "#f59e0b",
             "done": "#34d399",
             "failed": "#f87171",
+            "stopped": "#727b9a",
         }
-        status_labels = {
-            "running": "Running",
-            "queued": "Queued",
-            "done": "Done",
-            "failed": "Failed",
-        }
+        channel_labels = {"telegram": "TG", "remote": "RM", "desktop": "DT"}
+        btn_style = (
+            "QToolButton { background: transparent; border: 0; border-radius: 4px; padding: 2px; }"
+            "QToolButton:hover { background: rgba(255, 255, 255, 0.12); }"
+        )
+
         for job in jobs:
+            job_id = str(job.get("job_id") or "")
             status = str(job.get("status") or "queued")
-            title = str(job.get("title") or "Background task")
+            channel = str(job.get("channel") or "desktop").lower()
+            title = str(job.get("title") or "Request")
             output_path = str(job.get("output_path") or "")
-            row = QtWidgets.QPushButton()
-            row.setFlat(True)
-            row.setCursor(
-                QtCore.Qt.CursorShape.PointingHandCursor
-                if output_path
-                else QtCore.Qt.CursorShape.ArrowCursor
+            is_stopped = status == "stopped"
+            is_active = status in ("running", "queued", "paused")
+
+            row_frame = QtWidgets.QFrame()
+            row_frame.setObjectName(f"queueRow_{job_id}")
+            row_bg = "rgba(255, 255, 255, 0.02)" if is_stopped else "rgba(255, 255, 255, 0.05)"
+            row_frame.setStyleSheet(
+                f"QFrame {{ background: {row_bg}; border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; }}"
             )
-            row.setStyleSheet(
-                "QPushButton { text-align: left; padding: 3px 4px; border: 0; border-radius: 5px; background: transparent; }"
-                "QPushButton:hover { background: rgba(255, 255, 255, 0.06); }"
-            )
-            row_layout = QtWidgets.QHBoxLayout(row)
-            row_layout.setContentsMargins(2, 1, 2, 1)
-            row_layout.setSpacing(6)
+            row_layout = QtWidgets.QHBoxLayout(row_frame)
+            row_layout.setContentsMargins(6, 4, 4, 4)
+            row_layout.setSpacing(5)
+
             dot = QtWidgets.QLabel("●")
-            dot.setStyleSheet(f"color: {dot_colors.get(status, '#9aa7cc')}; font-size: 9px;")
-            row_layout.addWidget(dot, 0)
-            lbl = QtWidgets.QLabel(title)
-            lbl.setStyleSheet("color: #e5e9f5; font-size: 11px;")
-            lbl.setToolTip(str(job.get("result_summary") or title))
-            row_layout.addWidget(lbl, 1)
-            st_lbl = QtWidgets.QLabel(status_labels.get(status, status))
-            st_lbl.setStyleSheet(f"color: {dot_colors.get(status, '#9aa7cc')}; font-size: 10px; font-weight: 600;")
-            row_layout.addWidget(st_lbl, 0)
+            dot.setStyleSheet(f"color: {dot_colors.get(status, '#9aa7cc')}; font-size: 8px; background: transparent; border: 0;")
+            row_layout.addWidget(dot, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+
+            ch_badge = QtWidgets.QLabel(channel_labels.get(channel, "DT"))
+            ch_color = "#727b9a" if is_stopped else "#a5acc5"
+            ch_badge.setStyleSheet(
+                f"color: {ch_color}; font-size: 9px; font-weight: 700;"
+                "background: rgba(255,255,255,0.07); border: 0; border-radius: 3px; padding: 1px 4px;"
+            )
+            row_layout.addWidget(ch_badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+
+            title_btn = QtWidgets.QPushButton()
+            title_btn.setFlat(True)
+            title_color = "#727b9a" if is_stopped else "#ececf1"
+            title_btn.setStyleSheet(
+                f"QPushButton {{ text-align: left; color: {title_color}; font-size: 11px; border: 0; background: transparent; padding: 0 4px 0 0; }}"
+            )
+            fm = QtGui.QFontMetrics(title_btn.font())
+            title_btn.setText(fm.elidedText(title, QtCore.Qt.TextElideMode.ElideRight, 215))
+            title_btn.setToolTip(f"[{channel.upper()} · {status}] {title}")
+            title_btn.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
             if output_path and os.path.exists(output_path):
-                row.clicked.connect(
+                title_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+                title_btn.clicked.connect(
                     lambda _checked=False, p=output_path: QtGui.QDesktopServices.openUrl(
                         QtCore.QUrl.fromLocalFile(p)
                     )
                 )
-            self._agent_queue_list.addWidget(row)
+            row_layout.addWidget(title_btn, 1)
 
+            if is_active:
+                # Single Play/Pause toggle icon button
+                pp_btn = QtWidgets.QToolButton()
+                pp_btn.setStyleSheet(btn_style)
+                pp_btn.setIconSize(QtCore.QSize(13, 13))
+                pp_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+                if status == "paused":
+                    pp_btn.setIcon(vector_nav_icon("play", "#4ade80"))
+                    pp_btn.setToolTip("Resume request")
+                    pp_btn.setAccessibleName("Resume request")
+                    pp_btn.clicked.connect(lambda _c=False, jid=job_id: self._queue_action("resume", jid))
+                else:
+                    pp_btn.setIcon(vector_nav_icon("pause", "#fbbf24"))
+                    pp_btn.setToolTip("Pause request")
+                    pp_btn.setAccessibleName("Pause request")
+                    pp_btn.clicked.connect(lambda _c=False, jid=job_id: self._queue_action("pause", jid))
+                row_layout.addWidget(pp_btn, 0)
+
+                # Stop button (cancels, greys out, moves to bottom)
+                stop_btn = QtWidgets.QToolButton()
+                stop_btn.setStyleSheet(btn_style)
+                stop_btn.setIcon(vector_nav_icon("stop", "#f87171"))
+                stop_btn.setIconSize(QtCore.QSize(13, 13))
+                stop_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+                stop_btn.setToolTip("Stop request")
+                stop_btn.setAccessibleName("Stop request")
+                stop_btn.clicked.connect(lambda _c=False, jid=job_id: self._queue_action("stop", jid))
+                row_layout.addWidget(stop_btn, 0)
+            else:
+                # Stopped / Done / Failed: Archive and Delete icon buttons
+                arch_btn = QtWidgets.QToolButton()
+                arch_btn.setStyleSheet(btn_style)
+                arch_btn.setIcon(vector_nav_icon("archive", "#a5acc5"))
+                arch_btn.setIconSize(QtCore.QSize(13, 13))
+                arch_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+                arch_btn.setToolTip("Archive request")
+                arch_btn.setAccessibleName("Archive request")
+                arch_btn.clicked.connect(lambda _c=False, jid=job_id: self._queue_action("archive", jid))
+                row_layout.addWidget(arch_btn, 0)
+
+                del_btn = QtWidgets.QToolButton()
+                del_btn.setStyleSheet(btn_style)
+                del_btn.setIcon(vector_nav_icon("trash", "#fca5a5"))
+                del_btn.setIconSize(QtCore.QSize(13, 13))
+                del_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+                del_btn.setToolTip("Delete request")
+                del_btn.setAccessibleName("Delete request")
+                del_btn.clicked.connect(lambda _c=False, jid=job_id: self._queue_action("delete", jid))
+                row_layout.addWidget(del_btn, 0)
+
+            self._agent_queue_list.addWidget(row_frame)
+
+        self._agent_queue_list.addStretch(1)
         self.agent_queue_box.show()
 
     def _refresh_proposals(self):

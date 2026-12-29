@@ -1,0 +1,9 @@
+{
+  "case_id": "everyday_chat_2565_whisper_hallucination",
+  "description": "Anonymized replay of chat 2565 turn 6659: Whisper auto-detect hallucinated Icelandic 'það það' on English audio and must automatically retry with pinned English.",
+  "seed": 6659,
+  "kind": "stt_hallucination_replay",
+  "auto_detect_text": "það það",
+  "pinned_en_text": "Extract the routine into a markdown file in my Downloads folder",
+  "expected_lang": "en"
+}

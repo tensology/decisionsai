@@ -144,16 +144,29 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                     <button type="submit" class="header-button">Apply text</button>
                 </form>
                 <form class="plan-design-spec">
-                    <h4>Agent instruction</h4>
+                    <h4>Agent instruction &amp; bindings</h4>
                     <label>Change
                         <select name="change" aria-label="Change status">
-                            <option value="">Existing</option>
+                            <option value="">Existing (preserve)</option>
                             <option value="add">Add (new)</option>
                             <option value="edit">Edit (changed)</option>
                             <option value="remove">Remove</option>
                         </select>
                     </label>
-                    <label>Instruction
+                    <label>ERD field binding
+                        <input name="erd" list="plan-erd-fields" maxlength="120" placeholder="e.g. orders.reference" autocomplete="off" aria-label="ERD field binding">
+                        <datalist id="plan-erd-fields"></datalist>
+                    </label>
+                    <label>UI state
+                        <select name="state" aria-label="UI state">
+                            <option value="">Default / Populated</option>
+                            <option value="empty">Empty</option>
+                            <option value="loading">Loading</option>
+                            <option value="error">Error</option>
+                            <option value="denied">Permission denied</option>
+                        </select>
+                    </label>
+                    <label>Instruction (supports @layer:, @page:, @table:)
                         <textarea name="spec" rows="3" maxlength="600" placeholder="What should the coding agent build or change here?"></textarea>
                     </label>
                     <button type="submit" class="header-button" disabled>Apply instruction</button>
@@ -229,11 +242,13 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     const templateName = inheritance.querySelector('[data-template-name]');
     const editTemplate = inheritance.querySelector('button');
     const layers = root.querySelector('[role=tree]');
-    const field = root.querySelector('input');
     const form = root.querySelector('.plan-design-properties');
+    const field = form.querySelector('input');
     const applyLabel = form.querySelector('[type=submit]');
     const specForm = root.querySelector('.plan-design-spec');
     const changeSelect = specForm.querySelector('select[name="change"]');
+    const erdInput = specForm.querySelector('input[name="erd"]');
+    const stateSelect = specForm.querySelector('select[name="state"]');
     const specInput = specForm.querySelector('textarea[name="spec"]');
     const applySpec = specForm.querySelector('button[type="submit"]');
     const layout = root.querySelector('.plan-design-layout');
@@ -312,6 +327,14 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         applyLayout.disabled = true;
         changeSelect.value = node?.attrs.change || '';
         changeSelect.disabled = busy || !model.valid || !entry?.parent;
+        if (erdInput) {
+            erdInput.value = node?.attrs.erd || '';
+            erdInput.disabled = busy || !model.valid || !entry?.parent;
+        }
+        if (stateSelect) {
+            stateSelect.value = node?.attrs.state || '';
+            stateSelect.disabled = busy || !model.valid || !entry?.parent;
+        }
         specInput.value = node?.attrs.spec || '';
         specInput.disabled = busy || !model.valid || !entry?.parent;
         applySpec.disabled = true;
@@ -1126,14 +1149,23 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         if (applySpec.disabled) return;
         change(editWidgetLayout(source(), selected().node, {
             change: changeSelect.value,
+            erd: erdInput ? erdInput.value.trim() : '',
+            state: stateSelect ? stateSelect.value : '',
             spec: specInput.value.trim(),
         }));
     };
     const syncSpecDirty = () => {
         const node = selected()?.node;
         const nextChange = changeSelect.value;
+        const nextErd = erdInput ? erdInput.value.trim() : '';
+        const nextState = stateSelect ? stateSelect.value : '';
         const nextSpec = specInput.value.trim();
-        applySpec.disabled = !node || (nextChange === String(node.attrs.change || '') && nextSpec === String(node.attrs.spec || ''));
+        applySpec.disabled = !node || (
+            nextChange === String(node.attrs.change || '')
+            && nextErd === String(node.attrs.erd || '')
+            && nextState === String(node.attrs.state || '')
+            && nextSpec === String(node.attrs.spec || '')
+        );
     };
     specForm.oninput = syncSpecDirty;
     specForm.onchange = () => { syncSpecDirty(); commitSpec(); };

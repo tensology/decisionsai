@@ -20,6 +20,7 @@ if _ticket_static.is_dir():
     app.mount("/tickets/static", StaticFiles(directory=_ticket_static), name="ticket_static")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 templates = Jinja2Templates(directory=ROOT / "distr/gui/web/templates")
+templates.env.globals["static_v"] = lambda path: "fixture"
 
 @app.get("/workflows/")
 @app.get("/legacy-workflows/")

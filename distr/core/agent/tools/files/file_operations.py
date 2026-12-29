@@ -259,7 +259,6 @@ class FileOperationsTool(BaseTool):
             resolved_path = self._resolve_path(path)
             
             # GUARDRAIL: Check and confirm if file creation would overwrite existing file
-            import os
             if os.path.exists(resolved_path):
                 logger.info(f"[FILE_OPERATIONS] Create operation would overwrite existing file: {resolved_path}")
                 try:
@@ -464,7 +463,6 @@ class FileOperationsTool(BaseTool):
                 return f"Error: Source does not exist: {source_path}"
             
             # GUARDRAIL: Check and confirm if copy would overwrite
-            import os
             if os.path.exists(dest_path):
                 logger.info(f"[FILE_OPERATIONS] Copy operation would overwrite: {source_path} -> {dest_path}")
                 try:

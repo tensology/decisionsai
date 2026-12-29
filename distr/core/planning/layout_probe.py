@@ -1117,3 +1117,10 @@ def sanitize_lines(value: Any) -> list[str]:
             return []
         out.append(line.rstrip())
     return out
+
+def outline_layout(page):
+    """Preserve individual siblings, text line extents and nested positioning."""
+    layout = page.evaluate(PROBE_JS, {"outline": True})
+    if not layout["records"] or layout["truncated"]:
+        raise ValueError("Incomplete layout")
+    return layout

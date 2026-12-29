@@ -401,3 +401,51 @@ def test_format_visual_context_includes_scene_diff() -> None:
     assert "source=templates/invitations.html:6" in text
     assert "cornerRadius" in text
     assert "source=templates/invitations.html:10" in text
+
+
+def test_compile_double_sided_scene_splits_template_and_content_and_diffs_blast_radius() -> None:
+    """Phase 3: Double-sided scene separates Side A (template) from Side B (page) and detects blast radius."""
+    baseline = open_pencil_sync.compile_double_sided_scene(
+        _sample_element_map(),
+        screen_id="vessel_invitations",
+        label="Vessel Invitations",
+        route="/vessel-invitations",
+        source_file="templates/invitations.html",
+        template_name="app-shell",
+        design_tokens={"colors": {"primary": "#00adef"}},
+    )
+    ds = baseline["double_sided"]
+    assert ds["side_a"]["template"] == "app-shell"
+    assert ds["side_a"]["locked"] is True
+    assert ds["side_a"]["node_count"] >= 1
+    assert ds["side_b"]["slot"] == "main"
+    assert ds["side_b"]["node_count"] >= 1
+    assert baseline["design_contract"]["colors"]["primary"] == "#00adef"
+
+    # Standalone page (uses=none) keeps Side A empty
+    standalone = open_pencil_sync.compile_double_sided_scene(
+        _sample_element_map(),
+        screen_id="landing",
+        template_name="none",
+    )
+    assert standalone["double_sided"]["side_a"]["template"] == "none"
+    assert standalone["double_sided"]["side_a"]["node_count"] == 0
+    assert standalone["double_sided"]["side_b"]["node_count"] > 0
+
+    # Edit only a Side B node -> template_blast_radius stays False
+    edited = copy.deepcopy(baseline)
+    b_node = edited["double_sided"]["side_b"]["children"][0]
+    b_node["name"] = "MAIN: Updated"
+    b_node["change"] = "edit"
+    diff_page = open_pencil_sync.diff_double_sided_scenes(baseline, edited)
+    assert diff_page["template_blast_radius"] is False
+    assert len(diff_page["side_b"]["edited"]) == 1
+    assert len(diff_page["side_a"]["existing_preserved"]) >= 1
+
+    # Edit a Side A template node -> template_blast_radius becomes True
+    edited_shell = copy.deepcopy(baseline)
+    a_node = edited_shell["double_sided"]["side_a"]["children"][0]
+    a_node["name"] = "HEADER: Changed"
+    diff_shell = open_pencil_sync.diff_double_sided_scenes(baseline, edited_shell)
+    assert diff_shell["template_blast_radius"] is True
+    assert len(diff_shell["side_a"]["edited"]) == 1

@@ -73,7 +73,7 @@ test('adding a widget lands after trailing annotations at the right depth', () =
     const row = node(p, 'row');
     const out = D.addWidget(SRC, row.node, 'button');
     assert.ok(D.designPage(out.source, 0).valid);
-    assert.equal(out.source.split('\n')[out.line - 1], '    button "Button" variant=primary');
+    assert.equal(out.source.split('\n')[out.line - 1], '    button "Button" w=160 h=36 pad="8 16" variant=primary change=add');
     assert.equal(D.addWidget(SRC, row.node, 'script'), null);
 });
 
@@ -82,9 +82,9 @@ test('add inserts a dropped widget before the child it was dropped on', () => {
     const row = node(p, 'row');
     const out = D.addWidget(SRC, row.node, 'text', 1);
     const lines = out.source.split('\n');
-    assert.equal(lines[out.line - 1], '    text "Text"');
-    assert.ok(lines.indexOf('    text "Text"') < lines.indexOf('    text "From R250"'));
-    assert.ok(lines.indexOf('      #| primary call to action') < lines.indexOf('    text "Text"'), 'stays after the button note');
+    assert.equal(lines[out.line - 1], '    text "Text" fs=14 change=add');
+    assert.ok(lines.indexOf('    text "Text" fs=14 change=add') < lines.indexOf('    text "From R250"'));
+    assert.ok(lines.indexOf('      #| primary call to action') < lines.indexOf('    text "Text" fs=14 change=add'), 'stays after the button note');
     assert.ok(D.designPage(out.source, 0).valid);
 });
 
@@ -92,7 +92,41 @@ test('add at index 0 goes first and past the end appends', () => {
     const p = page();
     const stack = node(p, 'stack');
     const first = D.addWidget(SRC, stack.node, 'button', 0).source.split('\n');
-    assert.ok(first.indexOf('    button "Button" variant=primary') < first.indexOf('    input "Bike model" required'));
+    assert.ok(first.indexOf('    button "Button" w=160 h=36 pad="8 16" variant=primary change=add') < first.indexOf('    input "Bike model" required'));
     const last = D.addWidget(SRC, stack.node, 'button', 9).source.split('\n');
-    assert.equal(last.at(-1), '    button "Button" variant=primary');
+    assert.equal(last.at(-1), '    button "Button" w=160 h=36 pad="8 16" variant=primary change=add');
+});
+
+test('Phase 3: wireframe.js accepts uses=none, erd=, state=, and injects DESIGN.md tokens', async () => {
+    const { parseWireframe, renderWireframe } = await import('../../distr/gui/web/static/development/planning/wireframe.js');
+    const src = [
+        'screen "My Orders" id=orders route=/shop/orders uses=none',
+        '  input "Search orders" erd="orders.reference" state="populated"',
+        '  text "No orders yet" state="empty"',
+    ].join('\n');
+    const ast = parseWireframe(src);
+    assert.equal(ast.diagnostics.filter(d => d.severity === 'error').length, 0);
+    const rendered = renderWireframe(src, 'My Orders', 'orders', [], {
+        designTokens: { colors: { primary: '#00adef', link: '#075985', surface: '#ffffff', text: '#000000' }, rounded: { md: '6px' } },
+    });
+    assert.equal(rendered.diagnostics.filter(d => d.severity === 'error').length, 0);
+    assert.ok(rendered.html.includes('--wf-primary:#00adef'), 'injects DESIGN.md primary color');
+    assert.ok(rendered.html.includes('--wf-link:#075985'), 'injects DESIGN.md link color');
+    assert.ok(rendered.html.includes('--wf-radius-md:6px'), 'injects DESIGN.md radius');
+});
+
+test('Phase 4: lintStencilPage flags missing empty state, duplicate title, and broken @mentions', () => {
+    const src = [
+        'screen "My Orders" id=orders route=/shop/orders',
+        '  heading "My Orders"',
+        '  input "Search orders" erd="orders.reference" spec="Filter @table:orders.reference and @table:ghost.id"',
+        '  table "Orders"',
+    ].join('\n');
+    const m = D.designPage(src, 0);
+    const findings = D.lintStencilPage(m, '', { erdTables: ['orders', 'customers'] });
+    const codes = findings.map(f => f.code);
+    assert.ok(codes.includes('MISSING_EMPTY_STATE'), 'flags missing empty state for data table');
+    assert.ok(codes.includes('DUPLICATE_TITLE'), 'flags heading duplicating page title');
+    assert.ok(codes.includes('BROKEN_MENTION'), 'flags unresolved @table:ghost.id');
+    assert.equal(findings.filter(f => f.code === 'BROKEN_MENTION').length, 1, 'valid @table:orders.reference passes');
 });

@@ -119,6 +119,22 @@
                     </select>
                     <span class="block text-xs text-gray-400 mt-2">Subtle seasonal details on the Agents and Development message composers. Respects reduced-motion settings.</span>
                 </label>
+                <div class="md:col-span-2">
+                    <label for="queue_auto_archive_every" class="block text-sm font-medium text-[#ececf1] mb-2">Auto-archive request queue</label>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <span class="text-sm text-[#a5acc5]">Every</span>
+                        <input type="number"
+                               id="queue_auto_archive_every"
+                               name="queue_auto_archive_every"
+                               min="0"
+                               max="100"
+                               step="1"
+                               value="5"
+                               class="w-20 bg-[#1a1f3a] border border-white/20 rounded-md px-3 py-2 text-white text-sm text-center focus:outline-none focus:border-[#f97316] transition-colors">
+                        <span class="text-sm text-[#a5acc5]">completed requests (0 = off)</span>
+                    </div>
+                    <span class="block text-xs text-gray-400 mt-2">Automatically archives finished, failed, and stopped items in the Request Queue once this many accumulate. Active and paused items stay visible.</span>
+                </div>
                 <label class="block md:col-span-2">
                     <span class="block text-sm font-medium text-[#ececf1] mb-2">Default project editor</span>
                     <select id="default_project_editor" class="w-full bg-[#1a1f3a] border border-white/20 rounded-md px-4 py-2 text-white">

@@ -19,7 +19,9 @@ var EVENT_HOOKS = [
     "thinking", "needs_attention"
 ];
 var PLAYBACK_MODES = ["loop", "pingpong"];
-var _skinCardBaseClass = 'relative flex flex-col items-center gap-3 p-4 rounded-xl border-2 cursor-pointer transition-all';
+var _skinCardBaseClass = 'relative flex flex-col items-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer transition-all';
+var _visPreviewCanvas = null;
+var _visEditorBound = false;
 // Selection reads as a white border on a black card. The old green wash made a
 // selected skin look tinted, and chroma-keyed skins showed it through as a halo.
 var _skinCardSelectedClass = 'border-white bg-[#0d1117] shadow-lg shadow-black/40';
@@ -58,9 +60,11 @@ function _getSkinFromUrl() {
     return params.get('skin') || '';
 }
 
-function _syncSkinsSectionHeader(isEditorOpen, skinType) {
+function _syncSkinsSectionHeader(isEditorOpen, skinType, skinName) {
     var titleEl = document.getElementById('skins_section_title');
     var subtitleEl = document.getElementById('skins_section_subtitle');
+    var headerRow = document.getElementById('skins_editor_header');
+    var editorTitle = document.getElementById('skin_editor_title');
     var backBtn = document.getElementById('skins_section_back');
     if (titleEl) titleEl.textContent = _skinsSectionTitle;
     if (subtitleEl) {
@@ -68,7 +72,9 @@ function _syncSkinsSectionHeader(isEditorOpen, skinType) {
             ? 'Select and customize your oracle skin'
             : _skinsSectionSubtitle;
     }
+    if (headerRow) headerRow.classList.toggle('hidden', !isEditorOpen);
     if (backBtn) backBtn.classList.toggle('hidden', !isEditorOpen);
+    if (editorTitle) editorTitle.textContent = isEditorOpen ? (skinName || '') : '';
 }
 
 function _setSkinsBusy(busy, message, showOverlay, showButtons) {
@@ -227,6 +233,9 @@ async function _saveSkinEditorState(showToast) {
 
         if (_editingSkin && _editingSkinConfig && !document.getElementById('avatar_detail').classList.contains('hidden')) {
             await _persistAvatarConfig(false);
+        }
+        if (_editingSkin && _editingSkinConfig && document.getElementById('visualizer_detail') && !document.getElementById('visualizer_detail').classList.contains('hidden')) {
+            await _persistVisualizerConfig(false);
         }
 
         var restoreEl = document.getElementById('restore_position');
@@ -418,6 +427,9 @@ function renderSkinsGrid() {
     var grid = document.getElementById('skins_grid');
     if (!grid) return;
     Array.prototype.forEach.call(grid.querySelectorAll('[data-skin-video-preview]'), window.DecisionsSkinVideo.dispose);
+    if (window.DecisionsMistVisualizer) {
+        Array.prototype.forEach.call(grid.querySelectorAll('[data-mist-visualizer]'), window.DecisionsMistVisualizer.dispose);
+    }
     grid.innerHTML = '';
     _skinsList.forEach(function(skin) {
         var sel = skin.folder_name === _selectedSkin;
@@ -427,14 +439,21 @@ function renderSkinsGrid() {
         card.dataset.folder = skin.folder_name;
         card.dataset.skinCard = 'true';
 
-        // Preview image/video — use the idle animation from the API
+        // Preview image/video/canvas
         var idleFile = skin.idle_animation || 'idle.webm';
         var previewUrl = '/api/skins/' + encodeURIComponent(skin.folder_name) + '/preview/' + encodeURIComponent(idleFile);
         var previewEl;
         var ext = idleFile.split('.').pop().toLowerCase();
         var isVideo = (ext === 'webm');
 
-        if (skin.type === 'oracle') {
+        if (skin.type === 'visualizer' && window.DecisionsMistVisualizer) {
+            previewEl = window.DecisionsMistVisualizer.create(skin.visualization || {}, {
+                size: 144,
+                compact: true,
+                demoPulse: true,
+                style: 'width:100%; height:100%; display:block;'
+            });
+        } else if (skin.type === 'oracle') {
             // Oracle: round preview with cover
             var scale = (Number(skin.image_scale) || 1) * 100 + '%';
             var previewStyle = 'width:' + scale + '; height:' + scale + '; object-fit:cover; border-radius:50%';
@@ -469,6 +488,8 @@ function renderSkinsGrid() {
         var selectionRing = sel ? ' border-2 border-white' : ' border border-[#565869]';
         if (skin.type === 'oracle') {
             previewWrap.className = 'w-full aspect-square overflow-hidden rounded-full flex items-center justify-center bg-[#0d1117]' + selectionRing;
+        } else if (skin.type === 'visualizer') {
+            previewWrap.className = 'w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-[#0d1117]';
         } else {
             previewWrap.className = 'w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-[#0d1117]' + selectionRing;
         }
@@ -477,11 +498,12 @@ function renderSkinsGrid() {
         card.appendChild(previewWrap);
 
         var titleRow = document.createElement('div');
-        titleRow.className = 'flex w-full items-center justify-between gap-2';
+        titleRow.className = 'flex w-full items-center justify-between gap-1.5';
 
         var nameEl = document.createElement('span');
-        nameEl.className = 'min-w-0 flex-1 break-words text-sm font-medium text-white';
+        nameEl.className = 'min-w-0 flex-1 truncate text-xs font-medium text-white';
         nameEl.textContent = skin.name;
+        nameEl.title = skin.name;
         titleRow.appendChild(nameEl);
 
         var editButton = document.createElement('button');
@@ -532,7 +554,7 @@ function renderSkinsGrid() {
 
     var importCard = document.createElement('div');
     importCard.id = 'import_skin_card';
-    importCard.className = 'flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-[#565869] transition-all hover:border-[#10a37f] hover:bg-[#10a37f]/5 min-h-0';
+    importCard.className = 'flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-xl border-2 border-dashed border-[#565869] transition-all hover:border-[#10a37f] hover:bg-[#10a37f]/5 min-h-0';
 
     var picker = document.createElement('input');
     picker.type = 'file';
@@ -546,9 +568,9 @@ function renderSkinsGrid() {
 
     var importButton = document.createElement('button');
     importButton.type = 'button';
-    importButton.className = 'flex w-full flex-col items-center gap-2 rounded-lg text-sm font-medium text-[#ececf1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#10a37f]';
+    importButton.className = 'flex w-full flex-col items-center gap-1.5 rounded-lg text-xs font-medium text-[#ececf1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#10a37f]';
     var plusIcon = document.createElement('span');
-    plusIcon.className = 'w-full aspect-square rounded-lg bg-[#0d1117] flex items-center justify-center text-3xl';
+    plusIcon.className = 'w-full aspect-square rounded-lg bg-[#0d1117] flex items-center justify-center text-2xl';
     plusIcon.textContent = '+';
     plusIcon.setAttribute('aria-hidden', 'true');
     importButton.appendChild(plusIcon);
@@ -557,8 +579,8 @@ function renderSkinsGrid() {
     importCard.appendChild(importButton);
 
     var dropHint = document.createElement('span');
-    dropHint.className = 'text-center text-xs text-[#ececf1]';
-    dropHint.textContent = 'Or drop a skin ZIP here';
+    dropHint.className = 'text-center text-[11px] text-[#a5acc5]';
+    dropHint.textContent = 'Or drop ZIP here';
     importCard.appendChild(dropHint);
 
     importCard.addEventListener('dragover', function(event) {
@@ -597,6 +619,8 @@ async function openSkinEditor(folderName) {
     var panel = document.getElementById('skin_detail_panel');
     var oracleDetail = document.getElementById('oracle_detail');
     var avatarDetail = document.getElementById('avatar_detail');
+    var visDetail = document.getElementById('visualizer_detail');
+    var visPromptCallout = document.getElementById('vis_prompt_callout');
     if (folderName !== _selectedSkin) {
         await selectSkin(folderName);
     }
@@ -605,6 +629,8 @@ async function openSkinEditor(folderName) {
     if (panel) panel.classList.remove('hidden');
     if (oracleDetail) oracleDetail.classList.add('hidden');
     if (avatarDetail) avatarDetail.classList.add('hidden');
+    if (visDetail) visDetail.classList.add('hidden');
+    if (visPromptCallout) visPromptCallout.classList.add('hidden');
     try {
         await loadSkinSize(folderName);
         await showEditorForSkin(folderName);
@@ -633,11 +659,21 @@ function closeSkinEditor() {
     var panel = document.getElementById('skin_detail_panel');
     var oracleDetail = document.getElementById('oracle_detail');
     var avatarDetail = document.getElementById('avatar_detail');
+    var visDetail = document.getElementById('visualizer_detail');
+    var visPromptCallout = document.getElementById('vis_prompt_callout');
+
+    if (_visPreviewCanvas && window.DecisionsMistVisualizer) {
+        window.DecisionsMistVisualizer.dispose(_visPreviewCanvas);
+        _visPreviewCanvas.remove();
+        _visPreviewCanvas = null;
+    }
 
     if (grid) grid.classList.remove('hidden');
     if (panel) panel.classList.add('hidden');
     if (oracleDetail) oracleDetail.classList.add('hidden');
     if (avatarDetail) avatarDetail.classList.add('hidden');
+    if (visDetail) visDetail.classList.add('hidden');
+    if (visPromptCallout) visPromptCallout.classList.add('hidden');
     _replaceSkinsUrl('');
     _syncSkinsSectionHeader(false);
 }
@@ -650,19 +686,31 @@ async function showEditorForSkin(folderName) {
     var grid = document.getElementById('skins_grid');
     var oracleDetail = document.getElementById('oracle_detail');
     var avatarDetail = document.getElementById('avatar_detail');
+    var visDetail = document.getElementById('visualizer_detail');
+    var visPromptCallout = document.getElementById('vis_prompt_callout');
 
     if (grid) grid.classList.add('hidden');
     panel.classList.remove('hidden');
     _replaceSkinsUrl(folderName);
-    _syncSkinsSectionHeader(true, skin.type);
+    _syncSkinsSectionHeader(true, skin.type, skin.name);
 
     if (folderName === 'oracle') {
         avatarDetail.classList.add('hidden');
+        if (visDetail) visDetail.classList.add('hidden');
+        if (visPromptCallout) visPromptCallout.classList.add('hidden');
         oracleDetail.classList.remove('hidden');
         document.getElementById('oracle_detail_name').textContent = skin.name;
         await loadOracleEditor(folderName);
+    } else if (skin.type === 'visualizer' && visDetail) {
+        oracleDetail.classList.add('hidden');
+        avatarDetail.classList.add('hidden');
+        visDetail.classList.remove('hidden');
+        if (visPromptCallout) visPromptCallout.classList.remove('hidden');
+        await loadVisualizerEditor(folderName, skin.name);
     } else {
         oracleDetail.classList.add('hidden');
+        if (visDetail) visDetail.classList.add('hidden');
+        if (visPromptCallout) visPromptCallout.classList.add('hidden');
         avatarDetail.classList.remove('hidden');
         await loadAvatarEditor(folderName, skin.name);
     }
@@ -1145,6 +1193,9 @@ async function saveSkinVoicePlayer(enabled) {
         events: events,
         transitions: _editingSkinConfig.transitions || {}
     };
+    if (_editingSkinConfig.visualization) {
+        payload.visualization = _editingSkinConfig.visualization;
+    }
     try {
         var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
             method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
@@ -1160,6 +1211,383 @@ async function saveSkinVoicePlayer(enabled) {
         if (cb) cb.checked = !enabled;
         if (typeof showNotification === 'function') showNotification(e.message, 'error');
     }
+}
+
+// ---------------------------------------------------------------------------
+// Visualizer editor (Mist)
+// ---------------------------------------------------------------------------
+
+var _VIS_SLIDER_IDS = [
+    'tts_reactivity', 'speed', 'turbulence', 'smoke_density',
+    'hue_offset', 'color_saturation', 'hue_shift_speed', 'glow_intensity',
+    'trail_decay', 'edge_feather', 'border_thickness', 'scale'
+];
+
+var _VIS_COLOR_THEMES = {
+    mist: {
+        idle_palette: ['#94a3b8', '#cbd5e1', '#64748b', '#e2e8f0'],
+        tts_palette: ['#ff00cc', '#00f5ff', '#a855f7', '#ffe600', '#00ff88']
+    },
+    aurora: {
+        idle_palette: ['#2dd4bf', '#38bdf8', '#818cf8', '#34d399'],
+        tts_palette: ['#00ff9d', '#00f5ff', '#a855f7', '#38bdf8', '#f472b6']
+    },
+    cyberpunk: {
+        idle_palette: ['#c084fc', '#38bdf8', '#f472b6', '#64748b'],
+        tts_palette: ['#ff00cc', '#00f5ff', '#f97316', '#a855f7', '#ffe600']
+    },
+    ocean: {
+        idle_palette: ['#0ea5e9', '#38bdf8', '#1e40af', '#7dd3fc'],
+        tts_palette: ['#00f5ff', '#00ff88', '#3b82f6', '#22d3ee', '#818cf8']
+    },
+    fire: {
+        idle_palette: ['#f97316', '#ef4444', '#fbbf24', '#9a3412'],
+        tts_palette: ['#ff3d00', '#ffea00', '#ff0080', '#ff9100', '#fffbeb']
+    },
+    violet: {
+        idle_palette: ['#a855f7', '#c084fc', '#6d28d9', '#e9d5ff'],
+        tts_palette: ['#ff00cc', '#a855f7', '#f472b6', '#818cf8', '#00f5ff']
+    },
+    emerald: {
+        idle_palette: ['#10b981', '#34d399', '#065f46', '#a7f3d0'],
+        tts_palette: ['#00ff88', '#a3e635', '#00f5ff', '#fde047', '#10b981']
+    },
+    acid: {
+        idle_palette: ['#a3e635', '#22d3ee', '#e879f9', '#fde047'],
+        tts_palette: ['#39ff14', '#ff00cc', '#00f5ff', '#ffe600', '#ff4d00']
+    },
+    sunset: {
+        idle_palette: ['#fb7185', '#f59e0b', '#a855f7', '#fda4af'],
+        tts_palette: ['#ff006e', '#ffbe0b', '#fb5607', '#8338ec', '#ff70a6']
+    },
+    monochrome: {
+        idle_palette: ['#64748b', '#94a3b8', '#cbd5e1', '#f8fafc'],
+        tts_palette: ['#94a3b8', '#e2e8f0', '#ffffff', '#cbd5e1']
+    }
+};
+
+function _defaultVisConfig() {
+    return window.DecisionsMistVisualizer
+        ? window.DecisionsMistVisualizer.normalizeConfig({})
+        : {};
+}
+
+function _setVisTab(tabName) {
+    var isJson = tabName === 'json';
+    var ctrlPanel = document.getElementById('vis_tab_controls');
+    var jsonPanel = document.getElementById('vis_tab_json');
+    var ctrlBtn = document.getElementById('vis_tab_btn_controls');
+    var jsonBtn = document.getElementById('vis_tab_btn_json');
+    if (ctrlPanel) ctrlPanel.classList.toggle('hidden', isJson);
+    if (jsonPanel) jsonPanel.classList.toggle('hidden', !isJson);
+    if (ctrlBtn) {
+        ctrlBtn.setAttribute('aria-selected', isJson ? 'false' : 'true');
+        ctrlBtn.className = isJson
+            ? 'px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c]'
+            : 'px-3 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white';
+    }
+    if (jsonBtn) {
+        jsonBtn.setAttribute('aria-selected', isJson ? 'true' : 'false');
+        jsonBtn.className = isJson
+            ? 'px-3 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white'
+            : 'px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c]';
+    }
+}
+
+function _syncVisControlsFromConfig(vis, skipJsonTextarea) {
+    if (!vis) return;
+    var modeEl = document.getElementById('vis_mode');
+    var shapeEl = document.getElementById('vis_shape');
+    var styleEl = document.getElementById('vis_tts_style');
+    var bgModeEl = document.getElementById('vis_bg_mode');
+    var bgColorEl = document.getElementById('vis_bg_color');
+    var bgColorWrap = document.getElementById('vis_bg_color_wrap');
+    var themeEl = document.getElementById('vis_color_theme');
+    var psychEl = document.getElementById('vis_psychedelic');
+
+    if (modeEl) modeEl.value = vis.mode || 'mist';
+    if (shapeEl) shapeEl.value = vis.shape || 'freeform';
+    if (styleEl) styleEl.value = vis.tts_style || 'bloom';
+    if (themeEl) themeEl.value = _VIS_COLOR_THEMES[vis.color_theme] ? vis.color_theme : (vis.color_theme === 'custom' ? 'custom' : 'mist');
+    if (bgModeEl) bgModeEl.value = vis.background_mode || 'transparent';
+    if (bgColorEl) bgColorEl.value = vis.background_color || '#070913';
+    if (bgColorWrap) bgColorWrap.classList.toggle('opacity-40', (vis.background_mode || 'transparent') !== 'fixed');
+    if (psychEl) psychEl.checked = vis.psychedelic_mode !== false;
+
+    _VIS_SLIDER_IDS.forEach(function(key) {
+        var el = document.getElementById('vis_' + key);
+        var valEl = document.getElementById('vis_' + key + '_val');
+        if (el && vis[key] !== undefined) {
+            el.value = String(vis[key]);
+            if (valEl) {
+                var formatted = Number(vis[key]).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+                valEl.textContent = key === 'hue_offset' ? (Math.round(Number(vis[key])) + '°') : formatted;
+            }
+        }
+    });
+
+    if (!skipJsonTextarea) {
+        var jsonEl = document.getElementById('vis_json_editor');
+        var errEl = document.getElementById('vis_json_error');
+        if (jsonEl) jsonEl.value = JSON.stringify(vis, null, 2);
+        if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+    }
+
+    if (_visPreviewCanvas && _visPreviewCanvas._mistController) {
+        _visPreviewCanvas._mistController.setConfig(vis);
+    }
+}
+
+function _applyVisUpdate(patch, skipJsonTextarea) {
+    if (!_editingSkinConfig) return;
+    var current = _editingSkinConfig.visualization || _defaultVisConfig();
+    var next = Object.assign({}, current, patch || {});
+    if (window.DecisionsMistVisualizer) {
+        next = window.DecisionsMistVisualizer.normalizeConfig(next);
+    }
+    _editingSkinConfig.visualization = next;
+    if (_editingSkinConfig.rendering && next.shape) {
+        _editingSkinConfig.rendering.shape = next.shape;
+    }
+    _syncVisControlsFromConfig(next, skipJsonTextarea);
+}
+
+function _bindVisualizerEditorControls() {
+    if (_visEditorBound) return;
+    _visEditorBound = true;
+
+    var ctrlBtn = document.getElementById('vis_tab_btn_controls');
+    var jsonBtn = document.getElementById('vis_tab_btn_json');
+    if (ctrlBtn) ctrlBtn.addEventListener('click', function() { _setVisTab('controls'); });
+    if (jsonBtn) jsonBtn.addEventListener('click', function() { _setVisTab('json'); });
+
+    var bindSelect = function(id, key) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', function() {
+            var patch = {};
+            patch[key] = el.value;
+            if (key === 'shape') {
+                patch.aspect_ratio = el.value === 'oval' ? 1.45 : 1.0;
+            }
+            _applyVisUpdate(patch);
+        });
+    };
+    bindSelect('vis_mode', 'mode');
+    bindSelect('vis_shape', 'shape');
+    bindSelect('vis_tts_style', 'tts_style');
+    bindSelect('vis_bg_mode', 'background_mode');
+
+    var themeEl = document.getElementById('vis_color_theme');
+    if (themeEl) {
+        themeEl.addEventListener('change', function() {
+            var key = themeEl.value;
+            var preset = _VIS_COLOR_THEMES[key];
+            if (preset) {
+                _applyVisUpdate({
+                    color_theme: key,
+                    idle_palette: preset.idle_palette.slice(),
+                    tts_palette: preset.tts_palette.slice()
+                });
+            } else {
+                _applyVisUpdate({ color_theme: key });
+            }
+        });
+    }
+
+    var bgColorEl = document.getElementById('vis_bg_color');
+    if (bgColorEl) {
+        bgColorEl.addEventListener('input', function() {
+            _applyVisUpdate({ background_color: bgColorEl.value, background_mode: 'fixed' });
+        });
+    }
+
+    var psychEl = document.getElementById('vis_psychedelic');
+    if (psychEl) {
+        psychEl.addEventListener('change', function() {
+            _applyVisUpdate({ psychedelic_mode: psychEl.checked });
+        });
+    }
+
+    _VIS_SLIDER_IDS.forEach(function(key) {
+        var el = document.getElementById('vis_' + key);
+        if (!el) return;
+        el.addEventListener('input', function() {
+            var patch = {};
+            patch[key] = parseFloat(el.value);
+            _applyVisUpdate(patch);
+        });
+    });
+
+    var jsonEl = document.getElementById('vis_json_editor');
+    if (jsonEl) {
+        jsonEl.addEventListener('input', function() {
+            var errEl = document.getElementById('vis_json_error');
+            try {
+                var parsed = JSON.parse(jsonEl.value);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    throw new Error('Visualization config must be a JSON object.');
+                }
+                if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+                _applyVisUpdate(parsed, true);
+            } catch (err) {
+                if (errEl) {
+                    errEl.textContent = err.message || 'Invalid JSON';
+                    errEl.classList.remove('hidden');
+                }
+            }
+        });
+    }
+
+    var ttsBtn = document.getElementById('vis_test_tts_btn');
+    if (ttsBtn) {
+        ttsBtn.addEventListener('click', function() {
+            if (!_visPreviewCanvas || !_visPreviewCanvas._mistController) return;
+            var next = !_visPreviewCanvas._mistController.isSpeaking();
+            _visPreviewCanvas._mistController.setSpeaking(next);
+            ttsBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+            ttsBtn.textContent = next ? 'Stop preview' : 'Preview voice';
+            ttsBtn.classList.toggle('border-[#f97316]', next);
+            ttsBtn.classList.toggle('bg-[#f97316]/20', next);
+        });
+    }
+
+    var resetBtn = document.getElementById('vis_reset_defaults_btn');
+    if (resetBtn) {
+        resetBtn.addEventListener('click', function() {
+            _applyVisUpdate(_defaultVisConfig());
+            var statusEl = document.getElementById('vis_prompt_status');
+            if (statusEl) {
+                statusEl.textContent = 'Reset to default Mist configuration.';
+                statusEl.classList.remove('hidden');
+            }
+        });
+    }
+
+    var promptInput = document.getElementById('vis_prompt_input');
+    var promptBtn = document.getElementById('vis_prompt_apply');
+    var runPrompt = async function() {
+        if (!_editingSkin || !promptInput) return;
+        var text = (promptInput.value || '').trim();
+        if (!text) return;
+        var statusEl = document.getElementById('vis_prompt_status');
+        if (promptBtn) {
+            promptBtn.disabled = true;
+            promptBtn.textContent = 'Applying...';
+        }
+        try {
+            var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/prompt-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    prompt: text,
+                    current_visualization: _editingSkinConfig ? _editingSkinConfig.visualization : null
+                })
+            });
+            var body = await resp.json().catch(function() { return {}; });
+            if (!resp.ok) throw new Error(body.detail || 'Could not apply prompt');
+            if (body.visualization) {
+                _applyVisUpdate(body.visualization);
+            }
+            if (statusEl) {
+                statusEl.textContent = body.summary || 'Updated Mist configuration.';
+                statusEl.classList.remove('hidden');
+            }
+        } catch (err) {
+            if (statusEl) {
+                statusEl.textContent = err.message || 'Could not apply prompt.';
+                statusEl.classList.remove('hidden');
+            }
+        } finally {
+            if (promptBtn) {
+                promptBtn.disabled = false;
+                promptBtn.textContent = 'Apply prompt';
+            }
+        }
+    };
+    if (promptBtn) promptBtn.addEventListener('click', runPrompt);
+    if (promptInput) {
+        promptInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') { e.preventDefault(); runPrompt(); }
+        });
+    }
+}
+
+async function loadVisualizerEditor(folderName, displayName) {
+    _bindVisualizerEditorControls();
+    var titleEl = document.getElementById('vis_editor_name');
+    if (titleEl) titleEl.textContent = displayName || 'Mist';
+    _setVisTab('controls');
+    try {
+        var resp = await fetch('/api/skins/' + encodeURIComponent(folderName) + '/config');
+        if (!resp.ok) throw new Error('Failed to load visualizer config');
+        _editingSkin = folderName;
+        _editingSkinConfig = await resp.json();
+        var vis = _editingSkinConfig.visualization || _defaultVisConfig();
+        _editingSkinConfig.visualization = window.DecisionsMistVisualizer
+            ? window.DecisionsMistVisualizer.normalizeConfig(vis)
+            : vis;
+
+        var stage = document.getElementById('vis_preview_stage');
+        if (stage && window.DecisionsMistVisualizer) {
+            if (_visPreviewCanvas) {
+                window.DecisionsMistVisualizer.dispose(_visPreviewCanvas);
+                _visPreviewCanvas.remove();
+            }
+            _visPreviewCanvas = window.DecisionsMistVisualizer.create(_editingSkinConfig.visualization, {
+                size: 224,
+                interactive: true,
+                style: 'width:100%; height:100%; display:block;'
+            });
+            stage.innerHTML = '';
+            stage.appendChild(_visPreviewCanvas);
+        }
+
+        var ttsBtn = document.getElementById('vis_test_tts_btn');
+        if (ttsBtn) {
+            ttsBtn.setAttribute('aria-pressed', 'false');
+            ttsBtn.textContent = 'Preview voice';
+            ttsBtn.classList.remove('border-[#f97316]', 'bg-[#f97316]/20');
+        }
+        var statusEl = document.getElementById('vis_prompt_status');
+        if (statusEl) { statusEl.textContent = ''; statusEl.classList.add('hidden'); }
+
+        _syncVisControlsFromConfig(_editingSkinConfig.visualization);
+        _syncVoicePlayerSwitch();
+        await loadVoicePlayerPrefs();
+    } catch (e) {
+        console.error('Error loading visualizer editor:', e);
+    }
+}
+
+async function _persistVisualizerConfig(showToast) {
+    if (!_editingSkin || !_editingSkinConfig) return;
+    var errEl = document.getElementById('vis_json_error');
+    if (errEl && !errEl.classList.contains('hidden')) {
+        throw new Error('Fix JSON errors before saving.');
+    }
+    var payload = {
+        type: _editingSkinConfig.type,
+        name: _editingSkinConfig.name,
+        rendering: _editingSkinConfig.rendering,
+        events: _editingSkinConfig.events,
+        transitions: _editingSkinConfig.transitions || {},
+        visualization: _editingSkinConfig.visualization
+    };
+    var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    if (!resp.ok) {
+        var err = await resp.json().catch(function() { return {}; });
+        throw new Error(err.detail || 'Failed to save visualizer config');
+    }
+    var skin = _skinsList.find(function(item) { return item.folder_name === _editingSkin; });
+    if (skin) {
+        skin.visualization = JSON.parse(JSON.stringify(_editingSkinConfig.visualization));
+    }
+    if (showToast && typeof showNotification === 'function') showNotification('Saved', 'success');
 }
 
 // ---------------------------------------------------------------------------

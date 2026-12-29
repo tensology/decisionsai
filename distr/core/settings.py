@@ -81,6 +81,7 @@ DEFAULT_SETTINGS = {
     'artifact_language': '',
     'remote_controls_side': 'right',
     'seasonal_composer_theme': 'auto',
+    'queue_auto_archive_every': 5,
     'always_confirm_file_operations': True,
     'restore_position': True,
     'oracle_visible': True,

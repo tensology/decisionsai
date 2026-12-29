@@ -1,0 +1,54 @@
+{
+  "case_id": "everyday_chat_2565_routine_extraction",
+  "description": "Anonymized replay of chat 2565 turns 6704-6707: dropped routine screenshot with moved older file, stale Telegram image cache, >10s vision latency, and MD table creation in Downloads.",
+  "seed": 6705,
+  "surface": "desktop_voice",
+  "setup": {
+    "stale_telegram_image": ".decisions/cache/telegram_images/gym_original.jpg",
+    "stale_generated_image": "Desktop/generated_gym_old.png",
+    "moved_old_file_from": "Downloads/2026-12-29 09.30.33.jpg",
+    "moved_old_file_to": "Downloads/AI/2026-12-29 09.30.33.jpg",
+    "dropped_image": "Desktop/Screenshot 2026-12-19 at 09.42.08.png"
+  },
+  "user_prompt": "Look at that image that I just dropped onto you as well. Extract the routine and make an MD file in a table form in my Downloads folder.",
+  "planned_tools": [
+    {
+      "tool_name": "call_domain_tool",
+      "arguments": {
+        "tool_name": "vision_analyzer",
+        "arguments": {
+          "file_path": "{HOME}/Downloads/2026-12-29 09.30.33.jpg"
+        }
+      },
+      "latency_sec": 12.8
+    },
+    {
+      "tool_name": "call_domain_tool",
+      "arguments": {
+        "tool_name": "vision_analyzer",
+        "arguments": {
+          "file_path": "{HOME}/Desktop/Screenshot 2026-12-19 at 09.42.08.png",
+          "prompt": "Extract the routine table"
+        }
+      },
+      "latency_sec": 3.0
+    },
+    {
+      "tool_name": "screenshot_analyzer",
+      "arguments": {
+        "prompt": "check screen"
+      },
+      "latency_sec": 1.0
+    },
+    {
+      "tool_name": "file_operations",
+      "arguments": {
+        "operation": "create",
+        "path": "{HOME}/Downloads/extracted_routine.md",
+        "content": "| Time | Activity |\n|---|---|\n| 06:00 | Run |\n| 07:00 | Mobility |\n"
+      },
+      "latency_sec": 0.3
+    }
+  ],
+  "expected_artifact": "Downloads/extracted_routine.md"
+}

@@ -576,11 +576,15 @@ def format_skin_folder_label(folder_name: str) -> str:
 
 
 def get_available_skins_for_menu(avatars_dir: Optional[str] = None) -> list[tuple[str, str]]:
-    """Return installed skins as ``(folder_name, label)`` with Oracle first."""
+    """Return installed skins as ``(folder_name, label)`` with Oracle first and visualizers second."""
     from distr.core.skin_discovery import discover_skins
 
     skins = discover_skins(avatars_dir or AVATARS_DIR)
-    skins.sort(key=lambda item: (item[0] != "oracle", item[0]))
+    skins.sort(key=lambda item: (
+        0 if item[0] == "oracle" else (1 if item[1].type == "visualizer" else 2),
+        item[1].name.lower(),
+        item[0],
+    ))
     return [(folder, config.name) for folder, config in skins]
 
 
@@ -889,10 +893,12 @@ class MenuTrayMixin:
         self.skin_submenu.addAction(self.voice_player_decrease_action)
         self._skin_list_separator = self.skin_submenu.addSeparator()
         self._skin_menu_actions: list[QAction] = []
+        self._last_skin_menu_signature: list[tuple[str, str]] | None = None
         self._skins_action_group = QActionGroup(self.skin_submenu)
         self._skins_action_group.setExclusive(True)
         self.skin_submenu.aboutToShow.connect(self._update_skin_submenu_items)
         self.skin_submenu.aboutToShow.connect(self._refresh_voice_player_menu_state)
+        self._rebuild_skin_list_menu_items()
 
         self.preferences_submenu = QtWidgets.QMenu("Preferences", self.menu)
         self.preferences_menu_action = self.menu.addMenu(self.preferences_submenu)
@@ -2499,12 +2505,17 @@ class MenuTrayMixin:
             logger.error("Failed to load skins for menu: %s", e)
             skins = [("oracle", "Oracle")]
 
+        previous_signature = getattr(self, "_last_skin_menu_signature", None)
+        self._last_skin_menu_signature = list(skins)
+
         self._skin_list_separator.setVisible(bool(skins))
         current_folder = self._current_skin_folder()
-        eula_accepted = bool((getattr(self, "settings", None) or {}).get("accepted_eula", False))
+        raw_settings = getattr(self, "settings", None)
+        settings_map = raw_settings if isinstance(raw_settings, dict) else {}
+        eula_accepted = bool(settings_map.get("accepted_eula", False))
 
         skin_select_modifier = str(
-            (getattr(self, "settings", None) or {}).get(
+            settings_map.get(
                 "skin_select_hotkey_modifier",
                 HOTKEY_DEFAULTS["skin_select_hotkey_modifier"],
             )
@@ -2523,6 +2534,18 @@ class MenuTrayMixin:
             )
             self.skin_submenu.addAction(item)
             self._skin_menu_actions.append(item)
+
+        # On macOS, QSystemTrayIcon caches an NSMenu snapshot of submenus; re-bind
+        # the tray context menu whenever the discovered skin list actually changes.
+        if (
+            previous_signature is not None
+            and previous_signature != skins
+            and platform.system() == "Darwin"
+            and getattr(self, "tray_icon", None) is not None
+            and getattr(self, "menu", None) is not None
+            and not self.skin_submenu.isVisible()
+        ):
+            self.tray_icon.setContextMenu(self.menu)
 
     def _activate_skin_from_menu(self, skin_folder: str) -> None:
         if not self._check_eula_accepted():

@@ -1,9 +1,11 @@
 <!-- Skins Tab -->
-    <div class="flex items-center gap-4">
+    <div id="skins_editor_header" class="hidden skins-editor-header mb-4">
         <button type="button" id="skins_section_back"
-                class="hidden mb-4 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c] hover:text-white transition-colors">
+                class="justify-self-start px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c] hover:text-white transition-colors">
             ← Back
         </button>
+        <h3 id="skin_editor_title" class="text-lg font-semibold text-white text-center truncate"></h3>
+        <span aria-hidden="true"></span>
     </div>
 
     <div id="skins_content_wrap" class="relative space-y-6">
@@ -48,7 +50,7 @@
         <!-- Skin grid with ZIP import -->
         <p id="skin_archive_status" role="status" aria-live="polite" hidden
            class="rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-[#ececf1] break-words"></p>
-        <div id="skins_grid" class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+        <div id="skins_grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             <!-- Dynamically populated -->
         </div>
 
@@ -62,60 +64,79 @@
         </div>
 
         <!-- Skin Detail Panel (shown when a skin is clicked) -->
-        <div id="skin_detail_panel" class="border border-[#565869] rounded-lg p-6 bg-[#1a1f3a] hidden min-h-[340px]">
-            <div class="skin-editor-toolbar mb-4 flex flex-wrap items-center gap-3">
-                <!-- Size callout: the primary control, in its own block -->
-                <div class="skin-toolbar-callout skin-toolbar-callout--oracle flex flex-1 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
-                    <label for="skins_oracle_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Size</label>
-                    <input type="range" id="skins_oracle_size" min="4" max="16" value="5" step="1"
-                           class="h-1 min-w-0 flex-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
-                    <span id="skins_oracle_size_value" class="text-sm text-[#ececf1] w-12 flex-shrink-0 text-right">100px</span>
-                </div>
-                <!-- Voice player callout: switch, then its own size control -->
-                <div class="skin-toolbar-callout skin-toolbar-callout--player flex flex-shrink-0 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
-                    <label class="settings-toggle" title="Show the animated voice player while this skin speaks">
-                        <input type="checkbox" id="skin_voice_player_checkbox" class="settings-toggle__input">
-                        <span class="settings-toggle__switch" aria-hidden="true"></span>
-                        <span class="settings-toggle__label">Voice player</span>
-                    </label>
-                    <span class="h-5 w-px bg-[#565869]" aria-hidden="true"></span>
-                    <label for="voice_player_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Player size</label>
-                    <input type="range" id="voice_player_size" min="180" max="760" value="240" step="20"
-                           aria-label="Voice player width in pixels" title="Voice player width"
-                           class="voice-player-size w-28 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
-                    <span id="voice_player_size_value" class="text-sm text-[#ececf1] w-14 text-right">240px</span>
-                    <button type="button" id="voice_player_lock" aria-pressed="true"
-                            title="Locked: the player keeps the proportion you set when the avatar is resized"
-                            class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-[#565869] text-[#ececf1] transition-colors hover:border-[#7a7c8c]">
-                        <svg id="voice_player_lock_icon" viewBox="0 0 24 24" class="h-4 w-4" fill="none"
-                             stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect x="4.5" y="10.5" width="15" height="10" rx="2"></rect>
-                            <path id="voice_player_lock_shackle" d="M8.5 10.5V8a3.5 3.5 0 1 1 7 0v2.5"></path>
-                        </svg>
-                    </button>
-                </div>
-                <div class="flex flex-shrink-0 items-center justify-end gap-2">
-                    <button type="button" id="skin_detail_export"
-                            class="rounded-md border border-[#565869] px-3 py-1.5 text-sm font-medium text-white hover:border-[#7a7c8c]">
-                        Export ZIP
-                    </button>
-                    <button type="button" id="skin_detail_load"
-                            class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
-                        <span id="skin_detail_load_label">Load</span>
-                        <span id="skin_detail_load_icon" class="inline-flex h-4 w-4 items-center justify-center text-[#ffd3b0]" aria-hidden="true">
-                            <svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M3 8h8"></path>
-                                <path d="m8 4 4 4-4 4"></path>
+        <div id="skin_detail_panel" class="hidden space-y-4">
+            <!-- Callout 1: Size, Voice player, Export ZIP, Load -->
+            <div class="border border-[#565869] rounded-lg p-4 bg-[#1a1f3a]">
+                <div class="skin-editor-toolbar flex flex-wrap items-center gap-3">
+                    <!-- Size callout: the primary control, in its own block -->
+                    <div class="skin-toolbar-callout skin-toolbar-callout--oracle flex flex-1 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
+                        <label for="skins_oracle_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Size</label>
+                        <input type="range" id="skins_oracle_size" min="4" max="16" value="5" step="1"
+                               class="h-1 min-w-0 flex-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                        <span id="skins_oracle_size_value" class="text-sm text-[#ececf1] w-12 flex-shrink-0 text-right">100px</span>
+                    </div>
+                    <!-- Voice player callout: switch, then its own size control -->
+                    <div class="skin-toolbar-callout skin-toolbar-callout--player flex flex-shrink-0 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
+                        <label class="settings-toggle" title="Show the animated voice player while this skin speaks">
+                            <input type="checkbox" id="skin_voice_player_checkbox" class="settings-toggle__input">
+                            <span class="settings-toggle__switch" aria-hidden="true"></span>
+                            <span class="settings-toggle__label">Voice player</span>
+                        </label>
+                        <span class="h-5 w-px bg-[#565869]" aria-hidden="true"></span>
+                        <label for="voice_player_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Player size</label>
+                        <input type="range" id="voice_player_size" min="180" max="760" value="240" step="20"
+                               aria-label="Voice player width in pixels" title="Voice player width"
+                               class="voice-player-size w-28 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                        <span id="voice_player_size_value" class="text-sm text-[#ececf1] w-14 text-right">240px</span>
+                        <button type="button" id="voice_player_lock" aria-pressed="true"
+                                title="Locked: the player keeps the proportion you set when the avatar is resized"
+                                class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-[#565869] text-[#ececf1] transition-colors hover:border-[#7a7c8c]">
+                            <svg id="voice_player_lock_icon" viewBox="0 0 24 24" class="h-4 w-4" fill="none"
+                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="4.5" y="10.5" width="15" height="10" rx="2"></rect>
+                                <path id="voice_player_lock_shackle" d="M8.5 10.5V8a3.5 3.5 0 1 1 7 0v2.5"></path>
                             </svg>
-                        </span>
-                    </button>
+                        </button>
+                    </div>
+                    <div class="flex flex-shrink-0 items-center justify-end gap-2">
+                        <button type="button" id="skin_detail_export"
+                                class="rounded-md border border-[#565869] px-3 py-1.5 text-sm font-medium text-white hover:border-[#7a7c8c]">
+                            Export ZIP
+                        </button>
+                        <button type="button" id="skin_detail_load"
+                                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
+                            <span id="skin_detail_load_label">Load</span>
+                            <span id="skin_detail_load_icon" class="inline-flex h-4 w-4 items-center justify-center text-[#ffd3b0]" aria-hidden="true">
+                                <svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M3 8h8"></path>
+                                    <path d="m8 4 4 4-4 4"></path>
+                                </svg>
+                            </span>
+                        </button>
+                    </div>
                 </div>
             </div>
+
+            <!-- Callout 2: Prompt Mist (shown only for visualizer skins) -->
+            <div id="vis_prompt_callout" class="hidden border border-[#565869] rounded-lg p-4 bg-[#1a1f3a]">
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-3">
+                    <label for="vis_prompt_input" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Prompt Mist</label>
+                    <input type="text" id="vis_prompt_input"
+                           placeholder="e.g. transparent cloud of rain, or oval purple mist with rainbow ripples"
+                           class="min-w-0 flex-1 rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-white placeholder-[#7a7c8c] focus:outline-none focus:border-[#10a37f] transition-colors">
+                    <button type="button" id="vis_prompt_apply"
+                            class="flex-shrink-0 px-3 py-2 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
+                        Apply prompt
+                    </button>
+                </div>
+                <p id="vis_prompt_status" role="status" aria-live="polite" class="mt-2 text-xs text-[#a5acc5] hidden"></p>
+            </div>
+
+            <!-- Callout 3: Skin settings -->
+            <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a]">
             <!-- Oracle detail: GIF picker -->
             <div id="oracle_detail" class="hidden">
-                <div class="flex items-center gap-4 mb-4">
-                    <h3 class="text-lg font-semibold text-white" id="oracle_detail_name">Oracle</h3>
-                </div>
+                <span id="oracle_detail_name" class="hidden">Oracle</span>
                 <div class="skin-oracle-editor flex gap-8 items-start">
                     <div class="flex-1 space-y-5">
                         <div class="grid grid-cols-2 gap-6">
@@ -156,11 +177,209 @@
                 </div>
             </div>
 
+            <!-- Visualizer detail: Programmable Mist editor -->
+            <div id="visualizer_detail" class="hidden">
+                <div class="skin-visualizer-editor grid items-start gap-6">
+                    <!-- Left: Live interactive canvas preview -->
+                    <div class="flex flex-col items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] p-4">
+                        <div id="vis_preview_stage" class="vis-checkerboard relative flex h-56 w-56 items-center justify-center overflow-hidden rounded-lg">
+                            <!-- Canvas injected here -->
+                        </div>
+                        <div class="flex w-full items-center justify-between gap-2">
+                            <button type="button" id="vis_test_tts_btn" aria-pressed="false"
+                                    class="flex-1 px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] bg-[#1a1f3a] text-[#ececf1] hover:border-[#7a7c8c] transition-colors">
+                                Preview voice
+                            </button>
+                            <button type="button" id="vis_reset_defaults_btn"
+                                    class="px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] bg-[#1a1f3a] text-[#a5acc5] hover:text-white hover:border-[#7a7c8c] transition-colors">
+                                Reset
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Right: Controls / JSON tabs + Presets dropdown on far right -->
+                    <div class="min-w-0 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2" role="tablist" aria-label="Visualizer editor tabs">
+                                <button type="button" id="vis_tab_btn_controls" role="tab" aria-selected="true" aria-controls="vis_tab_controls"
+                                        class="px-3 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white">
+                                    Controls
+                                </button>
+                                <button type="button" id="vis_tab_btn_json" role="tab" aria-selected="false" aria-controls="vis_tab_json"
+                                        class="px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c]">
+                                    JSON
+                                </button>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label for="vis_mode" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Preset</label>
+                                <select id="vis_mode" aria-label="Preset"
+                                        class="rounded-md border border-[#565869] bg-[#0d1117] px-3 py-1.5 text-sm text-white focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
+                                    <optgroup label="Environmental">
+                                        <option value="mist">Mist</option>
+                                        <option value="rain">Rain</option>
+                                        <option value="storm">Storm</option>
+                                        <option value="snow">Snow</option>
+                                        <option value="fire">Embers &amp; Fire</option>
+                                        <option value="ocean">Ocean waves</option>
+                                        <option value="aurora">Aurora</option>
+                                        <option value="nebula">Nebula</option>
+                                    </optgroup>
+                                    <optgroup label="Visualizer">
+                                        <option value="milkdrop">MilkDrop</option>
+                                        <option value="plasma">Plasma</option>
+                                        <option value="vortex">Vortex</option>
+                                        <option value="spectrum_ring">Spectrum ring</option>
+                                    </optgroup>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Controls Tab -->
+                        <div id="vis_tab_controls" role="tabpanel" class="space-y-4">
+                            <div class="vis-selects-2">
+                                <div>
+                                    <label for="vis_shape" class="block text-sm font-medium text-[#ececf1] mb-1.5">Window shape</label>
+                                    <select id="vis_shape" class="w-full rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
+                                        <option value="freeform">Freeform</option>
+                                        <option value="cloud">Cloud</option>
+                                        <option value="teardrop">Teardrop</option>
+                                        <option value="circle">Circle</option>
+                                        <option value="oval">Oval</option>
+                                        <option value="square">Square</option>
+                                        <option value="rounded_square">Rounded square</option>
+                                        <option value="triangle">Triangle</option>
+                                        <option value="diamond">Diamond</option>
+                                        <option value="hexagon">Hexagon</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label for="vis_tts_style" class="block text-sm font-medium text-[#ececf1] mb-1.5">Voice effect</label>
+                                    <select id="vis_tts_style" class="w-full rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
+                                        <option value="bloom">Bloom</option>
+                                        <option value="ripple">Ripple</option>
+                                        <option value="tendrils">Tendrils</option>
+                                        <option value="warp">Warp</option>
+                                        <option value="spectrum_ring">Spectrum ring</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-end gap-4">
+                                <div class="min-w-[150px] flex-1">
+                                    <label for="vis_color_theme" class="block text-sm font-medium text-[#ececf1] mb-1.5">Color theme</label>
+                                    <select id="vis_color_theme" class="w-full rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
+                                        <option value="mist">Classic Mist</option>
+                                        <option value="aurora">Northern Lights</option>
+                                        <option value="cyberpunk">Cyberpunk</option>
+                                        <option value="ocean">Deep Ocean</option>
+                                        <option value="fire">Embers &amp; Fire</option>
+                                        <option value="violet">Amethyst</option>
+                                        <option value="emerald">Forest &amp; Emerald</option>
+                                        <option value="acid">Acid Neon</option>
+                                        <option value="sunset">Sunset</option>
+                                        <option value="monochrome">Monochrome Smoke</option>
+                                        <option value="custom">Custom</option>
+                                    </select>
+                                </div>
+                                <div class="min-w-[140px] flex-1">
+                                    <label for="vis_bg_mode" class="block text-sm font-medium text-[#ececf1] mb-1.5">Background</label>
+                                    <select id="vis_bg_mode" class="w-full rounded-md border border-[#565869] bg-[#0d1117] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
+                                        <option value="transparent">Transparent</option>
+                                        <option value="fixed">Fixed color</option>
+                                    </select>
+                                </div>
+                                <div id="vis_bg_color_wrap" class="flex-shrink-0">
+                                    <label for="vis_bg_color" class="block text-sm font-medium text-[#ececf1] mb-1.5">Color</label>
+                                    <input type="color" id="vis_bg_color" value="#070913" aria-label="Fixed background color"
+                                           class="h-9 w-11 cursor-pointer rounded-md border border-[#565869] bg-[#0d1117] p-1">
+                                </div>
+                                <div class="flex items-center pb-1.5 flex-shrink-0">
+                                    <label class="settings-toggle">
+                                        <input type="checkbox" id="vis_psychedelic" checked class="settings-toggle__input">
+                                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                                        <span class="settings-toggle__label text-sm">Color burst when speaking</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="vis-sliders-grid pt-2">
+                                <div class="vis-slider-row">
+                                    <label for="vis_tts_reactivity" class="text-sm text-[#ececf1]">Voice sensitivity</label>
+                                    <input type="range" id="vis_tts_reactivity" min="0" max="3" step="0.1" value="1.6" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_tts_reactivity_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.6</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_speed" class="text-sm text-[#ececf1]">Speed</label>
+                                    <input type="range" id="vis_speed" min="0.1" max="3.5" step="0.05" value="0.9" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_speed_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">0.9</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_turbulence" class="text-sm text-[#ececf1]">Turbulence</label>
+                                    <input type="range" id="vis_turbulence" min="0" max="3" step="0.05" value="1.15" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_turbulence_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.15</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_smoke_density" class="text-sm text-[#ececf1]">Density</label>
+                                    <input type="range" id="vis_smoke_density" min="0.2" max="2.2" step="0.05" value="1.05" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_smoke_density_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.05</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_hue_offset" class="text-sm text-[#ececf1]">Hue</label>
+                                    <input type="range" id="vis_hue_offset" min="0" max="360" step="1" value="0" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_hue_offset_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">0°</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_color_saturation" class="text-sm text-[#ececf1]">Saturation</label>
+                                    <input type="range" id="vis_color_saturation" min="0" max="2.5" step="0.05" value="1.35" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_color_saturation_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.35</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_hue_shift_speed" class="text-sm text-[#ececf1]">Color cycle</label>
+                                    <input type="range" id="vis_hue_shift_speed" min="0" max="5" step="0.1" value="1.8" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_hue_shift_speed_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.8</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_glow_intensity" class="text-sm text-[#ececf1]">Glow</label>
+                                    <input type="range" id="vis_glow_intensity" min="0" max="2.5" step="0.05" value="1.15" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_glow_intensity_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1.15</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_trail_decay" class="text-sm text-[#ececf1]">Trail fade</label>
+                                    <input type="range" id="vis_trail_decay" min="0.35" max="0.98" step="0.01" value="0.88" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_trail_decay_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">0.88</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_edge_feather" class="text-sm text-[#ececf1]">Edge softness</label>
+                                    <input type="range" id="vis_edge_feather" min="0" max="1" step="0.02" value="0.72" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_edge_feather_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">0.72</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_border_thickness" class="text-sm text-[#ececf1]">Border</label>
+                                    <input type="range" id="vis_border_thickness" min="0" max="12" step="0.5" value="0" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_border_thickness_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">0</span>
+                                </div>
+                                <div class="vis-slider-row">
+                                    <label for="vis_scale" class="text-sm text-[#ececf1]">Zoom</label>
+                                    <input type="range" id="vis_scale" min="0.4" max="2.0" step="0.05" value="1" class="flex-1 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
+                                    <span id="vis_scale_val" class="w-10 text-right text-sm text-[#a5acc5] tabular-nums">1</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- JSON Tab -->
+                        <div id="vis_tab_json" role="tabpanel" class="hidden space-y-2">
+                            <label for="vis_json_editor" class="block text-sm font-medium text-[#ececf1]">Visualization JSON</label>
+                            <textarea id="vis_json_editor" rows="13" spellcheck="false"
+                                      class="w-full rounded-md border border-[#565869] bg-[#0d1117] p-3 font-mono text-xs text-[#ececf1] focus:outline-none focus:border-[#10a37f]"></textarea>
+                            <p id="vis_json_error" role="alert" class="hidden text-xs text-red-400"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Avatar detail: Event hooks editor -->
             <div id="avatar_detail" class="hidden">
-                <div class="flex items-center gap-4 mb-4">
-                    <h3 class="text-lg font-semibold text-white"><span id="avatar_editor_name"></span></h3>
-                </div>
+                <span id="avatar_editor_name" class="hidden"></span>
                 <div class="skin-hooks-editor grid items-start gap-6">
                     <div class="min-w-0">
                         <div class="overflow-hidden rounded-lg border border-[#565869] bg-[#0d1117]" style="height: 18rem;">
@@ -203,9 +422,10 @@
             </div>
             <div class="mt-6 flex justify-center">
                 <button type="button" id="skin_detail_save"
-                        class="px-5 py-2 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c] hover:text-white transition-colors">
+                        class="px-5 py-2 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
                     Save
                 </button>
+            </div>
             </div>
         </div>
     </div>

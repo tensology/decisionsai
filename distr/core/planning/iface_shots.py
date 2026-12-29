@@ -479,11 +479,13 @@ def capture_plan(
     base = targets.get("backend_url") if is_backend else targets.get("frontend_url")
     if not base and is_backend:
         base = targets.get("frontend_url")
+    # Preserve the literal-route contract. Only substitutions need extra provenance.
+    resolution = {"concrete_route": path} if path != route else {}
     if base:
-        return {"action": "grab", "url": str(base).rstrip("/") + path, "concrete_route": path, "reason": ""}
+        return {"action": "grab", "url": str(base).rstrip("/") + path, "reason": "", **resolution}
     prod = str(targets.get("production_url") or "").rstrip("/")
     if prod:
-        return {"action": "grab", "url": prod + path, "concrete_route": path, "reason": ""}
+        return {"action": "grab", "url": prod + path, "reason": "", **resolution}
     if not targets.get("terminals_up"):
         return {"action": "skip", "url": "", "reason": targets.get("reason") or TERMINALS_DOWN}
     which = "backend" if is_backend else "frontend"

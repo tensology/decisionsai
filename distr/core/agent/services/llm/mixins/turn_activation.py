@@ -729,7 +729,7 @@ class TurnActivationMixin:
                         has_recent_image_context,
                         load_image_context,
                     )
-                    if has_recent_image_context():
+                    if has_recent_image_context(max_age_seconds=7200.0):
                         img_ctx = load_image_context()
                         have_parts = []
                         if img_ctx.get("last_uploaded_image"):

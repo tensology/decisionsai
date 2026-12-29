@@ -83,6 +83,8 @@ def _latest_user_instruction(user_text: str) -> str:
         pass
     if "\n\n[Clipboard content:\n" in text:
         text = text.split("\n\n[Clipboard content:\n", 1)[0]
+    if "\n\n[Active image context:" in text:
+        text = text.split("\n\n[Active image context:", 1)[0]
     try:
         from distr.core.agent.plan_step import PLAN_HEADER
 
@@ -100,6 +102,7 @@ def _latest_user_instruction(user_text: str) -> str:
 _READ_ACTION_PREFIXES = (
     "get", "list", "read", "search", "find", "query", "check", "inspect",
     "analyze", "analyse", "show", "status", "preview", "describe", "fetch",
+    "extract", "parse", "ocr", "transcribe", "verify", "validate",
     "download_status", "connection_health", "health", "auth_status", "connection", "whoami",
 )
 
@@ -119,10 +122,15 @@ _READ_ONLY_TOOLS = {
     "memory_read",
     "memory_search",
     "orchestrator_qualification",
+    "pdf_page_extractor",
     "laya_submission_status",
+    "request_tool",
     "screenshot_analyzer",
+    "search_files",
     "system_info",
     "terminal_overview",
+    "vision_analyzer",
+    "vision_probe",
     "web_fetch",
     "web_search",
 }
@@ -212,6 +220,17 @@ def is_mutating_tool_call(tool_name: str, arguments: dict[str, Any] | None = Non
     """Conservatively classify a tool call as read-only or side-effecting."""
     name = str(tool_name or "").strip().lower()
     args = arguments if isinstance(arguments, dict) else {}
+    if name == "call_domain_tool":
+        inner_name = str(args.get("tool_name") or "").strip().lower()
+        inner_args = args.get("arguments")
+        if inner_name:
+            return is_mutating_tool_call(inner_name, inner_args if isinstance(inner_args, dict) else {})
+    if name == "file_operations":
+        op = str(args.get("operation") or args.get("action") or "").strip().lower()
+        if op in {"read", "list", "find", "search", "stat", "exists"}:
+            return False
+        if op:
+            return True
     if name == "execute_code" and isinstance(args.get("code"), str):
         from distr.core.files.safety import FileOperationSafety, OperationType
 

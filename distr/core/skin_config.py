@@ -38,6 +38,34 @@ GLOW_STYLES: List[str] = ["breathing", "pulse", "fade", "flash"]
 
 PLAYBACK_MODES: List[str] = ["loop", "pingpong"]
 VISEME_NAMES: Tuple[str, ...] = ("closed", "small", "ah", "oh", "ee", "fv")
+VISUALIZER_MODES: Tuple[str, ...] = (
+    "mist",
+    "rain",
+    "storm",
+    "snow",
+    "fire",
+    "ocean",
+    "aurora",
+    "nebula",
+    "milkdrop",
+    "plasma",
+    "vortex",
+    "spectrum_ring",
+)
+VISUALIZER_SHAPES: Tuple[str, ...] = (
+    "freeform",
+    "cloud",
+    "teardrop",
+    "circle",
+    "oval",
+    "square",
+    "rounded_square",
+    "triangle",
+    "diamond",
+    "hexagon",
+)
+VISUALIZER_BG_MODES: Tuple[str, ...] = ("transparent", "fixed")
+VISUALIZER_TTS_STYLES: Tuple[str, ...] = ("bloom", "ripple", "tendrils", "warp", "spectrum_ring")
 MIN_SKIN_SIZE_SCALE = 4
 MAX_SKIN_SIZE_SCALE = 16
 DEFAULT_SKIN_SIZE_PX = 180
@@ -66,7 +94,19 @@ class EventResponse:
 class RenderingConfig:
     """Rendering metadata for a skin."""
 
-    shape: Literal["round", "square"]
+    shape: Literal[
+        "round",
+        "square",
+        "circle",
+        "oval",
+        "rounded_square",
+        "triangle",
+        "diamond",
+        "hexagon",
+        "cloud",
+        "teardrop",
+        "freeform",
+    ]
     border: bool
     shadow: bool
     glow_on_hold: bool
@@ -78,6 +118,40 @@ class RenderingConfig:
     default_size_px: int = DEFAULT_SKIN_SIZE_PX
     unfocused_opacity_enabled: bool = False  # Whether to reduce opacity when window loses focus
     unfocused_opacity: float = 0.5  # Opacity value (0.0-1.0) when window is not focused
+
+
+@dataclass
+class VisualizationConfig:
+    """Programmable procedural visualizer configuration for 'visualizer' skins."""
+
+    mode: str = "mist"
+    shape: str = "freeform"
+    aspect_ratio: float = 1.0
+    corner_radius: float = 0.18
+    background_mode: str = "transparent"
+    background_color: str = "#070913"
+    background_opacity: float = 0.85
+    border_thickness: float = 0.0
+    edge_feather: float = 0.72
+    idle_palette: Tuple[str, ...] = ("#94a3b8", "#cbd5e1", "#64748b", "#e2e8f0")
+    tts_palette: Tuple[str, ...] = ("#ff00cc", "#00f5ff", "#a855f7", "#ffe600", "#00ff88")
+    color_theme: str = "mist"
+    psychedelic_mode: bool = True
+    hue_offset: float = 0.0
+    hue_shift_speed: float = 1.8
+    color_saturation: float = 1.35
+    tts_style: str = "bloom"
+    tts_reactivity: float = 1.6
+    bass_weight: float = 1.3
+    mid_weight: float = 1.0
+    treble_weight: float = 1.1
+    smoke_density: float = 1.0
+    turbulence: float = 1.1
+    speed: float = 0.9
+    trail_decay: float = 0.88
+    glow_intensity: float = 1.1
+    rotation_speed: float = 0.25
+    scale: float = 1.0
 
 
 @dataclass
@@ -101,12 +175,13 @@ class LipSyncConfig:
 class SkinConfig:
     """Complete behavioral specification for a skin."""
 
-    type: Literal["oracle", "avatar"]
+    type: Literal["oracle", "avatar", "visualizer"]
     name: str
     rendering: RenderingConfig
     events: Dict[str, EventResponse]
     transitions: Dict[str, str] = field(default_factory=dict)
     lip_sync: Optional[LipSyncConfig] = None
+    visualization: Optional[VisualizationConfig] = None
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +321,55 @@ def parse(json_str: str) -> SkinConfig:
             skin_color=tuple(int(v) for v in skin_color_raw),
         )
 
+    # --- visualization (optional; required for type == "visualizer") ---
+    visualization: Optional[VisualizationConfig] = None
+    if "visualization" in data and data["visualization"] is not None:
+        vdata = data["visualization"]
+        if not isinstance(vdata, dict):
+            raise ValueError("'visualization' must be a JSON object")
+        defaults = VisualizationConfig()
+        idle_pal = vdata.get("idle_palette", list(defaults.idle_palette))
+        tts_pal = vdata.get("tts_palette", list(defaults.tts_palette))
+        if not isinstance(idle_pal, (list, tuple)) or not idle_pal:
+            raise ValueError("'visualization.idle_palette' must be a non-empty list of hex colors")
+        if not isinstance(tts_pal, (list, tuple)) or not tts_pal:
+            raise ValueError("'visualization.tts_palette' must be a non-empty list of hex colors")
+        try:
+            visualization = VisualizationConfig(
+                mode=str(vdata.get("mode", defaults.mode)),
+                shape=str(vdata.get("shape", defaults.shape)),
+                aspect_ratio=float(vdata.get("aspect_ratio", defaults.aspect_ratio)),
+                corner_radius=float(vdata.get("corner_radius", defaults.corner_radius)),
+                background_mode=str(vdata.get("background_mode", defaults.background_mode)),
+                background_color=str(vdata.get("background_color", defaults.background_color)),
+                background_opacity=float(vdata.get("background_opacity", defaults.background_opacity)),
+                border_thickness=float(vdata.get("border_thickness", defaults.border_thickness)),
+                edge_feather=float(vdata.get("edge_feather", defaults.edge_feather)),
+                idle_palette=tuple(str(c) for c in idle_pal),
+                tts_palette=tuple(str(c) for c in tts_pal),
+                color_theme=str(vdata.get("color_theme", defaults.color_theme)),
+                psychedelic_mode=bool(vdata.get("psychedelic_mode", defaults.psychedelic_mode)),
+                hue_offset=float(vdata.get("hue_offset", defaults.hue_offset)),
+                hue_shift_speed=float(vdata.get("hue_shift_speed", defaults.hue_shift_speed)),
+                color_saturation=float(vdata.get("color_saturation", defaults.color_saturation)),
+                tts_style=str(vdata.get("tts_style", defaults.tts_style)),
+                tts_reactivity=float(vdata.get("tts_reactivity", defaults.tts_reactivity)),
+                bass_weight=float(vdata.get("bass_weight", defaults.bass_weight)),
+                mid_weight=float(vdata.get("mid_weight", defaults.mid_weight)),
+                treble_weight=float(vdata.get("treble_weight", defaults.treble_weight)),
+                smoke_density=float(vdata.get("smoke_density", defaults.smoke_density)),
+                turbulence=float(vdata.get("turbulence", defaults.turbulence)),
+                speed=float(vdata.get("speed", defaults.speed)),
+                trail_decay=float(vdata.get("trail_decay", defaults.trail_decay)),
+                glow_intensity=float(vdata.get("glow_intensity", defaults.glow_intensity)),
+                rotation_speed=float(vdata.get("rotation_speed", defaults.rotation_speed)),
+                scale=float(vdata.get("scale", defaults.scale)),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid visualization field: {exc}") from exc
+    elif data["type"] == "visualizer":
+        visualization = VisualizationConfig()
+
     return SkinConfig(
         type=data["type"],
         name=data["name"],
@@ -253,6 +377,7 @@ def parse(json_str: str) -> SkinConfig:
         events=events,
         transitions=transitions,
         lip_sync=lip_sync,
+        visualization=visualization,
     )
 
 
@@ -318,6 +443,38 @@ def to_json(config: SkinConfig) -> str:
             "lip_color": list(ls.lip_color),
             "skin_color": list(ls.skin_color),
         }
+    if config.visualization is not None:
+        v = config.visualization
+        obj["visualization"] = {
+            "mode": v.mode,
+            "shape": v.shape,
+            "aspect_ratio": v.aspect_ratio,
+            "corner_radius": v.corner_radius,
+            "background_mode": v.background_mode,
+            "background_color": v.background_color,
+            "background_opacity": v.background_opacity,
+            "border_thickness": v.border_thickness,
+            "edge_feather": v.edge_feather,
+            "idle_palette": list(v.idle_palette),
+            "tts_palette": list(v.tts_palette),
+            "color_theme": v.color_theme,
+            "psychedelic_mode": v.psychedelic_mode,
+            "hue_offset": v.hue_offset,
+            "hue_shift_speed": v.hue_shift_speed,
+            "color_saturation": v.color_saturation,
+            "tts_style": v.tts_style,
+            "tts_reactivity": v.tts_reactivity,
+            "bass_weight": v.bass_weight,
+            "mid_weight": v.mid_weight,
+            "treble_weight": v.treble_weight,
+            "smoke_density": v.smoke_density,
+            "turbulence": v.turbulence,
+            "speed": v.speed,
+            "trail_decay": v.trail_decay,
+            "glow_intensity": v.glow_intensity,
+            "rotation_speed": v.rotation_speed,
+            "scale": v.scale,
+        }
     return json.dumps(obj, indent=2)
 
 
@@ -331,8 +488,8 @@ def validate(config: SkinConfig) -> List[str]:
     errors: List[str] = []
 
     # type
-    if config.type not in ("oracle", "avatar"):
-        errors.append(f"type must be 'oracle' or 'avatar', got '{config.type}'")
+    if config.type not in ("oracle", "avatar", "visualizer"):
+        errors.append(f"type must be 'oracle', 'avatar', or 'visualizer', got '{config.type}'")
 
     # name
     if not isinstance(config.name, str) or not config.name:
@@ -414,6 +571,11 @@ def validate(config: SkinConfig) -> List[str]:
             errors.append("avatar skin rendering.shadow must be false")
         if r.glow_on_hold is not False:
             errors.append("avatar skin rendering.glow_on_hold must be false")
+    elif config.type == "visualizer":
+        if config.visualization is None:
+            errors.append("visualizer skin must include a 'visualization' object")
+        else:
+            errors.extend(_validate_visualization(config.visualization))
 
     if config.lip_sync is not None:
         ls = config.lip_sync
@@ -448,4 +610,71 @@ def validate(config: SkinConfig) -> List[str]:
             ):
                 errors.append(f"lip_sync.{color_name} must be a 3-element tuple of ints 0-255")
 
+    return errors
+
+
+def _is_hex_color(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if len(s) not in (4, 7) or not s.startswith("#"):
+        return False
+    return all(ch in "0123456789abcdefABCDEF" for ch in s[1:])
+
+
+def _validate_visualization(v: VisualizationConfig) -> List[str]:
+    """Validate a VisualizationConfig object."""
+    errors: List[str] = []
+    if v.mode not in VISUALIZER_MODES:
+        errors.append(f"visualization.mode must be one of {list(VISUALIZER_MODES)}, got '{v.mode}'")
+    if v.shape not in VISUALIZER_SHAPES:
+        errors.append(f"visualization.shape must be one of {list(VISUALIZER_SHAPES)}, got '{v.shape}'")
+    if not (0.4 <= v.aspect_ratio <= 2.5):
+        errors.append("visualization.aspect_ratio must be between 0.4 and 2.5")
+    if not (0.0 <= v.corner_radius <= 0.5):
+        errors.append("visualization.corner_radius must be between 0.0 and 0.5")
+    if v.background_mode not in VISUALIZER_BG_MODES:
+        errors.append(f"visualization.background_mode must be one of {list(VISUALIZER_BG_MODES)}")
+    if not _is_hex_color(v.background_color):
+        errors.append("visualization.background_color must be a hex color like '#070913'")
+    if not (0.0 <= v.background_opacity <= 1.0):
+        errors.append("visualization.background_opacity must be between 0.0 and 1.0")
+    if not (0.0 <= v.border_thickness <= 12.0):
+        errors.append("visualization.border_thickness must be between 0.0 and 12.0")
+    if not (0.0 <= v.edge_feather <= 1.0):
+        errors.append("visualization.edge_feather must be between 0.0 and 1.0")
+    if not v.idle_palette or not all(_is_hex_color(c) for c in v.idle_palette):
+        errors.append("visualization.idle_palette must be a non-empty list of hex colors")
+    if not v.tts_palette or not all(_is_hex_color(c) for c in v.tts_palette):
+        errors.append("visualization.tts_palette must be a non-empty list of hex colors")
+    if not isinstance(v.psychedelic_mode, bool):
+        errors.append("visualization.psychedelic_mode must be a bool")
+    if not (0.0 <= v.hue_offset <= 360.0):
+        errors.append("visualization.hue_offset must be between 0.0 and 360.0")
+    if not (0.0 <= v.hue_shift_speed <= 5.0):
+        errors.append("visualization.hue_shift_speed must be between 0.0 and 5.0")
+    if not (0.0 <= v.color_saturation <= 2.5):
+        errors.append("visualization.color_saturation must be between 0.0 and 2.5")
+    if v.tts_style not in VISUALIZER_TTS_STYLES:
+        errors.append(f"visualization.tts_style must be one of {list(VISUALIZER_TTS_STYLES)}")
+    if not (0.0 <= v.tts_reactivity <= 3.0):
+        errors.append("visualization.tts_reactivity must be between 0.0 and 3.0")
+    for name in ("bass_weight", "mid_weight", "treble_weight"):
+        val = getattr(v, name)
+        if not (0.0 <= val <= 2.5):
+            errors.append(f"visualization.{name} must be between 0.0 and 2.5")
+    if not (0.1 <= v.smoke_density <= 2.5):
+        errors.append("visualization.smoke_density must be between 0.1 and 2.5")
+    if not (0.0 <= v.turbulence <= 3.0):
+        errors.append("visualization.turbulence must be between 0.0 and 3.0")
+    if not (0.05 <= v.speed <= 4.0):
+        errors.append("visualization.speed must be between 0.05 and 4.0")
+    if not (0.3 <= v.trail_decay <= 0.99):
+        errors.append("visualization.trail_decay must be between 0.3 and 0.99")
+    if not (0.0 <= v.glow_intensity <= 2.5):
+        errors.append("visualization.glow_intensity must be between 0.0 and 2.5")
+    if not (-3.0 <= v.rotation_speed <= 3.0):
+        errors.append("visualization.rotation_speed must be between -3.0 and 3.0")
+    if not (0.3 <= v.scale <= 2.5):
+        errors.append("visualization.scale must be between 0.3 and 2.5")
     return errors

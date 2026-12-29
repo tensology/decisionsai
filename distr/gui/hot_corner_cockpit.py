@@ -159,6 +159,28 @@ def vector_nav_icon(kind: str, color_hex: str = "#c8d0ea") -> QtGui.QIcon:
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
         painter.drawRoundedRect(QtCore.QRectF(4.0, 3.5, 2.8, 9.0), 1.0, 1.0)
         painter.drawRoundedRect(QtCore.QRectF(9.2, 3.5, 2.8, 9.0), 1.0, 1.0)
+    elif kind == "play":
+        painter.setBrush(QtGui.QColor(color_hex))
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.drawPolygon(QtGui.QPolygonF([
+            QtCore.QPointF(4.8, 3.2),
+            QtCore.QPointF(12.6, 8.0),
+            QtCore.QPointF(4.8, 12.8),
+        ]))
+    elif kind == "stop":
+        painter.setBrush(QtGui.QColor(color_hex))
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QtCore.QRectF(4.0, 4.0, 8.0, 8.0), 1.5, 1.5)
+    elif kind == "archive":
+        painter.drawRoundedRect(QtCore.QRectF(2.2, 3.0, 11.6, 3.0), 1.0, 1.0)
+        painter.drawRoundedRect(QtCore.QRectF(3.2, 6.0, 9.6, 7.0), 1.0, 1.0)
+        painter.drawLine(QtCore.QPointF(6.2, 9.0), QtCore.QPointF(9.8, 9.0))
+    elif kind == "trash":
+        painter.drawLine(QtCore.QPointF(3.0, 4.5), QtCore.QPointF(13.0, 4.5))
+        painter.drawLine(QtCore.QPointF(6.0, 2.8), QtCore.QPointF(10.0, 2.8))
+        painter.drawRoundedRect(QtCore.QRectF(4.2, 4.5, 7.6, 8.5), 1.0, 1.0)
+        painter.drawLine(QtCore.QPointF(6.8, 6.8), QtCore.QPointF(6.8, 10.8))
+        painter.drawLine(QtCore.QPointF(9.2, 6.8), QtCore.QPointF(9.2, 10.8))
     elif kind == "search":
         painter.drawEllipse(QtCore.QPointF(7.0, 7.0), 4.0, 4.0)
         painter.drawLine(QtCore.QPointF(10.2, 10.2), QtCore.QPointF(13.5, 13.5))

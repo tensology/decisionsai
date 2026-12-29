@@ -303,9 +303,9 @@ export function createSidebar({ context, actions, el }) {
                 )
                 .join('') || '<div class="sidebar-empty">No ticket boards connected.</div>');
         const ruleMode = ['automations', 'automation_rules'].includes(context.workspaceMode);
-        const newThreadActive = context.workspaceMode === 'chat' && !context.currentChat && !context.selectedBoardKey;
-        el('new-thread-button').classList.toggle('active', newThreadActive);
-        el('new-thread-button').setAttribute('aria-current', newThreadActive ? 'page' : 'false');
+        // New Thread is an action button, not a selected destination.
+        el('new-thread-button').classList.remove('active');
+        el('new-thread-button').setAttribute('aria-current', 'false');
         [
             ['sidebar-terminals-toggle', ['terminals_home', 'terminals'].includes(context.workspaceMode)],
             ['sidebar-reports-toggle', context.workspaceMode === 'reports']

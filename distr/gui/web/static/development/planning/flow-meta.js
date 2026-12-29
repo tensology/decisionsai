@@ -7,6 +7,7 @@
 export const SHAPES = ['page', 'rectangle', 'square', 'circle', 'oval', 'diamond'];
 export const FRAME_COLORS = ['slate', 'orange', 'blue', 'green', 'violet', 'amber'];
 export const MAX_FRAMES = 50;
+export const MAX_PORTALS = 40;
 export const NOTE_LIMIT = 2000;
 export const LINK_LABEL_LIMIT = 120;
 export const META_LIMIT_BYTES = 16 * 1024;
@@ -46,16 +47,41 @@ export function cleanFrames(frames) {
         };
         if (FRAME_COLORS.includes(raw.color) && raw.color !== 'slate') frame.color = raw.color;
         if (Number.isInteger(raw.order) && raw.order >= 0 && raw.order <= 9999) frame.order = raw.order;
+        if (raw.collapsed === true) frame.collapsed = true;
         out.push(frame);
     }
     return out;
 }
 
-// -> { nodes, frames, body, error }. body = the content without the sidecar line and its trailing blank lines.
+export function cleanPortals(portals) {
+    if (!Array.isArray(portals)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of portals) {
+        if (out.length >= MAX_PORTALS) break;
+        if (!raw || typeof raw !== 'object') continue;
+        const id = String(raw.id || '').trim();
+        const fromKey = String(raw.fromKey || '').trim();
+        const toKey = String(raw.toKey || '').trim();
+        if (!ID.test(id) || seen.has(id) || !ID.test(fromKey) || !ID.test(toKey) || fromKey === toKey) continue;
+        seen.add(id);
+        const portal = {
+            id,
+            name: String(raw.name || 'Link').trim().slice(0, 60) || 'Link',
+            fromKey,
+            toKey,
+        };
+        if (FRAME_COLORS.includes(raw.color) && raw.color !== 'slate') portal.color = raw.color;
+        out.push(portal);
+    }
+    return out;
+}
+
+// -> { nodes, frames, portals, body, error }. body = the content without the sidecar line and its trailing blank lines.
 // A malformed sidecar is ignored (defaults render) and reported in `error`; it is never thrown.
 export function readSidecar(content, format) {
     const text = String(content ?? '');
-    const empty = { nodes: {}, frames: [], body: text, error: '' };
+    const empty = { nodes: {}, frames: [], portals: [], body: text, error: '' };
     if (!PREFIX[format] || !text.includes(PREFIX[format])) return empty;
     const lines = text.split('\n');
     const hits = lines.map((line, i) => (isSidecar(line, format) ? i : -1)).filter((i) => i >= 0);
@@ -70,6 +96,7 @@ export function readSidecar(content, format) {
         return {
             nodes: cleanNodes(data.nodes || {}, format),
             frames: cleanFrames(data.frames),
+            portals: cleanPortals(data.portals),
             body: body ? `${body}\n` : '',
             error: '',
         };
@@ -143,15 +170,17 @@ function cleanNode(meta, format) {
     return node;
 }
 
-// Replace (or remove, when `nodes` and `frames` are empty) the sidecar line. Keys sorted; always the last non-empty line.
-export function writeSidecar(content, format, nodes, frames = []) {
+// Replace (or remove, when `nodes`, `frames`, and `portals` are empty) the sidecar line. Keys sorted; always the last non-empty line.
+export function writeSidecar(content, format, nodes, frames = [], portals = []) {
     if (!PREFIX[format]) throw new Error('Flow metadata is only supported for page outlines and Mermaid flows.');
     const lines = trimEnd(String(content ?? '').split('\n').filter((line) => !isSidecar(line, format)));
     const clean = cleanNodes(nodes, format);
     const cleanedFrames = cleanFrames(frames);
-    if (!Object.keys(clean).length && !cleanedFrames.length) return lines.length ? `${lines.join('\n')}\n` : '';
+    const cleanedPortals = cleanPortals(portals);
+    if (!Object.keys(clean).length && !cleanedFrames.length && !cleanedPortals.length) return lines.length ? `${lines.join('\n')}\n` : '';
     const payload = { v: 1, nodes: clean };
     if (cleanedFrames.length) payload.frames = cleanedFrames;
+    if (cleanedPortals.length) payload.portals = cleanedPortals;
     const json = stableJson(payload);
     if (new TextEncoder().encode(json).length > META_LIMIT_BYTES) throw new Error('Flow metadata is larger than 16 KB.');
     return `${lines.join('\n')}\n${PREFIX[format]} ${json}\n`;
@@ -205,7 +234,7 @@ export function updateNodeMeta(content, format, { key = null, screenLine = null,
     let id = key;
     if (!id && format === 'wire' && screenLine) ({ content: text, id } = ensureScreenId(text, screenLine));
     if (!id || !ID.test(id)) throw new Error('This node needs an id before it can hold metadata.');
-    const { nodes, frames } = readSidecar(text, format);
+    const { nodes, frames, portals } = readSidecar(text, format);
     const node = { ...(nodes[id] || {}) };
     for (const field of FIELDS) if (Object.hasOwn(patch, field)) { if (patch[field] == null || patch[field] === '') delete node[field]; else node[field] = patch[field]; }
     if (format === 'mermaid' && Object.hasOwn(patch, 'shape')) throw new Error('Node shapes for Mermaid flows are set in the diagram itself, not in flow metadata.');
@@ -215,13 +244,19 @@ export function updateNodeMeta(content, format, { key = null, screenLine = null,
     const next = {};
     for (const [k, v] of Object.entries({ ...nodes, [id]: node })) if (present.has(k)) next[k] = v;   // orphan keys pruned
     const pruned = Object.keys(nodes).filter((k) => !present.has(k));
-    return { content: writeSidecar(text, format, next, frames), id, pruned };
+    return { content: writeSidecar(text, format, next, frames, portals), id, pruned };
 }
 
 export function updateFramesMeta(content, format, frames = []) {
     const text = String(content ?? '');
-    const { nodes } = readSidecar(text, format);
-    return writeSidecar(text, format, nodes, frames);
+    const { nodes, portals } = readSidecar(text, format);
+    return writeSidecar(text, format, nodes, frames, portals);
+}
+
+export function updatePortalsMeta(content, format, portals = []) {
+    const text = String(content ?? '');
+    const { nodes, frames } = readSidecar(text, format);
+    return writeSidecar(text, format, nodes, frames, portals);
 }
 
 // N6 "rename id" (wire only): rewrite the screen's id= and the sidecar key together, plus any sidecar link
@@ -235,13 +270,18 @@ export function renameNodeId(content, format, from, to) {
     if (ids.includes(to)) throw new Error(`Another page already uses id ${to}.`);
     const re = new RegExp(`(^\\s*screen\\b.*?(?:^|\\s)id=)${from.replace(/[-]/g, '\\-')}(?=\\s|$)`);
     const lines = String(content ?? '').split('\n').map((line) => (/^\s*screen\b/.test(line) && re.test(line) ? line.replace(re, `$1${to}`) : line));
-    const { nodes, frames } = readSidecar(content, 'wire');
+    const { nodes, frames, portals } = readSidecar(content, 'wire');
     const next = {};
     for (const [key, meta] of Object.entries(nodes)) {
         const copy = { ...meta };
         if (copy.links && Object.hasOwn(copy.links, from)) { const links = {}; for (const [t, l] of Object.entries(copy.links)) links[t === from ? to : t] = l; copy.links = links; }
         next[key === from ? to : key] = copy;
     }
+    const nextPortals = portals.map((p) => ({
+        ...p,
+        fromKey: p.fromKey === from ? to : p.fromKey,
+        toKey: p.toKey === from ? to : p.toKey,
+    }));
     const text = lines.join('\n');
-    return { content: (Object.keys(nodes).length || frames.length) ? writeSidecar(text, 'wire', next, frames) : text, id: to };
+    return { content: (Object.keys(nodes).length || frames.length || nextPortals.length) ? writeSidecar(text, 'wire', next, frames, nextPortals) : text, id: to };
 }

@@ -42,16 +42,18 @@ def destination(url, job):
 
 def classify(job, *, status, final, login, error, shell, matched, control, role_ok, overlay, broken):
     if status in (401, 403) or login:
-        if job.expected == "denied" and status in (401, 403):
+        if job.expected == "denied" and status in (401, 403) and role_ok and final == job.final:
             return "denied"
         if job.expected == "login" and login and final == job.final and matched and control and status == 200:
-            return "login_transition"
+            return "login_transition" if not error and not shell and role_ok else "unverified_transition"
         if job.role != "guest":
             return "expired_session"
         if job.path != "/login":
             return "login_wall"
     if status != 200:
         return "http_error"
+    if job.path == "/login" and not login:
+        return "missing_login"
     if final != job.final:
         return "unexpected_destination"
     if error:
@@ -79,11 +81,11 @@ PROBE = r"""({landmark,control}) => {
  const heading = heads.map(h=>h.innerText.trim()).join('\n');
  const pattern = new RegExp(landmark,'im');
  const imgs = [...document.images].filter(visible).filter(i=>i.currentSrc||i.getAttribute('src'));
- const login = any('input[type=password]') && /sign in|log ?in/i.test(heading+' '+document.title+' '+txt.slice(0,300));
+ const login = any('input[type=password]') && /sign in|log ?in/i.test(heading+' '+document.title);
  return {login, heading_count:heads.length, matched:pattern.test(heading)||pattern.test(txt),
-   control:any(control), overlay:any('#cookie-title,[id*=cookie-banner],[aria-label="Cookie consent"]'),
-   shell:txt.length<12 || /^(loading|please wait)[.… ]*$/i.test(txt),
-   error:/^(?:404\b|page not found|internal server error|something went wrong|bad gateway|access denied|application error|orders could not be loaded)/im.test(heading+'\n'+txt.slice(0,300)),
+   control:any(control), terms:any('#terms-dialog-title'), overlay:any('#cookie-title,#terms-dialog-title,[id*=cookie-banner],[aria-label="Cookie consent"]'),
+   shell:txt.length<12 || /^(?:loading|please wait)[.… ]*$/im.test(heading) || /^(loading|please wait)[.… ]*$/i.test(txt),
+   error:/^(?:failed to load|unable to load|could not load|404\b|this page hit a problem|product details unavailable|product not found|page not found|internal server error|something went wrong|bad gateway|access denied|application error|orders could not be loaded)/im.test(heading+'\n'+txt.slice(0,3000)),
    broken:imgs.filter(x=>x.complete&&!x.naturalWidth).length,
    pending:imgs.filter(x=>!x.complete).length, images:imgs.length,
    fonts:document.fonts.status, font:getComputedStyle(document.body).fontFamily.slice(0,100),
@@ -108,16 +110,21 @@ MASK = r"""() => {
 }"""
 
 
-def capture(browser, job, directory, allowed_origins, fixture=None):
+def capture(browser, job, directory, allowed_origins, fixture=None, *, observe=None, follow=None):
     width, height = SIZES[job.viewport]
-    result = dict(job=asdict(job), status="blocked", size=[width, height], browser=browser.version,
+    result = dict(status="blocked", size=[width, height], browser=browser.version,
                   locale="en-ZA", timezone="UTC", clock=CLOCK, scale=1, context_closed=False)
     local = job.origin == "https://fixture.invalid"
+    if follow and (local or follow.origin != job.origin or follow.role != "guest" or
+                   follow.fixture != "public" or UNSAFE.search(follow.path)):
+        raise ValueError("unapproved follow target")
     if (job.origin not in allowed_origins or not re.fullmatch(r"https://[a-z0-9.-]+", job.origin)
             or not re.fullmatch(r"/[A-Za-z0-9_./~-]*", job.path) or ".." in job.path or "//" in job.path
+            or not re.fullmatch(r"/[A-Za-z0-9_./~-]*", job.final)
             or local != (fixture is not None) or not local and (
                 job.role != "guest" or UNSAFE.search(job.path) or job.fixture != "public")):
         return dict(result, reason="scope_or_role")
+    result["job"]=asdict(job)
     count = Counter()
     context = browser.new_context(viewport=dict(width=width, height=height), device_scale_factor=1,
         locale=result["locale"], timezone_id="UTC", service_workers="block", accept_downloads=False,
@@ -132,13 +139,16 @@ def capture(browser, job, directory, allowed_origins, fixture=None):
     def intercept(route):
         request = route.request
         url = urlsplit(request.url)
+        if local:
+            return fixture.respond(route)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             count["blocked_write"] += 1
-        elif local:
-            return fixture.respond(route)
+        elif (job.origin=="https://www.tensology.com" and url.scheme=="https" and
+              url.netloc=="decisions.tensology.com" and request.resource_type=="image"):
+            return route.continue_()
         elif url.scheme + "://" + url.netloc != job.origin:
             count["blocked_external"] += 1
-        elif request.resource_type == "document" and path_of(request.url) not in {job.path, job.final}:
+        elif request.resource_type == "document" and path_of(request.url) not in {job.path, job.final, follow.path if follow else None}:
             count["blocked_navigation"] += 1
         elif UNSAFE.search(url.path):
             count["blocked_action"] += 1
@@ -148,7 +158,7 @@ def capture(browser, job, directory, allowed_origins, fixture=None):
 
     try:
         context.route("**/*", intercept)
-        context.route_web_socket("**/*", lambda ws: ws.close())
+        context.route_web_socket("**/*", lambda ws: count.update(["isolated_socket"]))
         page = context.new_page()
         context.on("page", lambda p: p.close() if p != page else None)
         page.set_default_timeout(job.timeout)
@@ -170,34 +180,58 @@ def capture(browser, job, directory, allowed_origins, fixture=None):
         page.wait_for_timeout(min(700, remaining()))
         if job.consent == "dismiss":
             button = page.get_by_role("button",name="Reject non-essential",exact=True)
-            button.click(timeout=min(4000,remaining()))
+            page.wait_for_function("""() => document.querySelector('#cookie-title') ||
+                 /this page hit a problem|page not found/i.test(document.body.innerText)""",timeout=min(6500,remaining()))
+            if button.is_visible():
+                button.click(timeout=min(4000,remaining()))
+            terms = page.locator("#terms-dialog-title")
+            if not page.get_by_text("This page hit a problem",exact=True).is_visible():
+                terms.wait_for(state="visible",timeout=min(4000,remaining()))
+                page.get_by_role("button", name="Decline", exact=True).click(timeout=min(4000,remaining()))
+                terms.wait_for(state="hidden",timeout=min(4000,remaining()))
+                result["consent_action"]="nonessential rejected, terms declined"
         page.evaluate("() => document.querySelectorAll('img[loading=lazy]').forEach(i=>i.loading='eager')")
         last, stable = None, 0
         while True:
             page.wait_for_timeout(min(240, remaining()))
             probe = page.evaluate(PROBE, dict(landmark=job.landmark, control=job.control))
+            result.update(pending=probe["pending"],broken=probe["broken"],fonts=probe["fonts"])
             stable = stable+1 if probe["dimensions"] == last else 0
             last = probe["dimensions"]
             if stable >= 2 and probe["fonts"]=="loaded" and not probe["pending"] and (
                     not probe["shell"] or stable >= 6):
                 break
+        if not local and urlsplit(page.url).netloc != urlsplit(job.origin).netloc:
+            result["status"]="unexpected_host"
+            return result
         result.update(probe, final=destination(page.url,job), role_ok=fixture.role_ok() if fixture else True)
         status = classify(job, status=result["http"], final=result["final"], role_ok=result["role_ok"],
                           **{k:probe[k] for k in ("login","error","shell","matched","control","overlay","broken")})
+        if status in {"verified","login_transition","transition"} and probe["overlay"] != (job.consent == "overlay"):
+            status = "consent_mismatch"
         if status in {"verified","login_transition","denied","transition"} and probe["broken"]:
             status = "broken_image"
         result["status"] = status
         if status in {"expired_session","unverified_role","unexpected_destination","login_wall","http_error"}:
             return result
+        if observe is not None:
+            if status == "verified":
+                result["controls"] = observe(page)
+                if not follow and destination(page.url, job) != result["final"]:
+                    result.pop("controls")
+                    result["status"] = "unstable"
+            return result
         result["redactions"] = page.evaluate(MASK)
+        masked = page.evaluate(PROBE, dict(landmark=job.landmark, control=job.control))
         layout = page.evaluate(PROBE_JS, {"geometryOnly": True})
         if layout["ph"] > 24000 or layout["pw"] > 4000:
-            return dict(result, status="oversize")
+            result["status"]="oversize"
+            return result
         frames = {}
         for label, full in (("viewport",False), ("full",True)):
             frames[label] = page.screenshot(full_page=full, animations="disabled", timeout=remaining())
         after = page.evaluate(PROBE, dict(landmark=job.landmark, control=job.control))
-        if destination(page.url,job)!=result["final"] or any(probe[k]!=after[k] for k in ("login","overlay","broken","dimensions")):
+        if destination(page.url,job)!=result["final"] or any(masked[k]!=after[k] for k in ("login","overlay","broken","dimensions")):
             result["status"]="unstable"
             return result
         directory.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -208,6 +242,7 @@ def capture(browser, job, directory, allowed_origins, fixture=None):
         result["layout"]=layout
     except TimeoutError:
         result["status"]="timeout"
+        result["stage"]="assets" if result.get("pending") else "navigation_or_readiness"
     except Error:
         result["status"]="navigation_blocked" if count["blocked_navigation"] else "browser_error"
     finally:

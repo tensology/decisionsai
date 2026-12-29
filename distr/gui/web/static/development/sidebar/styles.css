@@ -3,21 +3,23 @@
 .sidebar-top-row { display: flex; align-items: center; min-height: 40px; }
 .sidebar-new-chat { display: flex; flex: 1; min-height: 34px; align-items: center; gap: 9px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--studio-text); text-align: left; font-size: 12px; }
 .sidebar-new-chat:hover { background: rgba(255,255,255,.06); }
-.sidebar-new-chat.active { background: rgba(255,255,255,.075); color: #fff; }
 .sidebar-new-chat span { font-size: 16px; font-weight: 400; }
-.sidebar-nav-group { display: grid; grid-template-columns: minmax(0, 1fr) 32px; align-items: center; border-radius: 8px; }
-.sidebar-nav-group-single { grid-template-columns: minmax(0, 1fr); }
+.sidebar-nav-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+.sidebar-nav-group { position: relative; display: flex; min-width: 0; align-items: stretch; border-radius: 8px; background: rgba(255,255,255,.03); }
+.sidebar-nav-group-single { display: flex; }
 .sidebar-nav-group:hover,
 .sidebar-nav-group:has(.sidebar-nav-row.active),
-.sidebar-nav-group:has(:focus-visible) { background-color: rgba(255,255,255,.075) !important; }
-.sidebar-nav-row { display: grid; width: 100%; min-height: 34px; grid-template-columns: 20px minmax(0, 1fr) auto 14px; align-items: center; gap: 7px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--studio-text); text-align: left; font-size: 12px; }
+.sidebar-nav-group:has(:focus-visible) { background-color: rgba(255,255,255,.09) !important; }
+.sidebar-nav-row { display: grid; width: 100%; min-width: 0; min-height: 48px; grid-template-columns: 18px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; gap: 2px 5px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--studio-text); text-align: left; font-size: 12px; cursor: pointer; }
 .sidebar-nav-row:hover, .sidebar-nav-row.active { background: transparent; }
-.sidebar-nav-group .sidebar-nav-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.sidebar-nav-group .sidebar-nav-row { grid-template-columns: 18px minmax(0, 1fr); }
 .sidebar-nav-group .sidebar-nav-row.active { background: transparent; }
-.sidebar-nav-add { display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--studio-dim); font-size: 16px; }
-.sidebar-nav-add:hover, .sidebar-nav-add:focus { background: transparent; color: var(--studio-text); outline: none; }
-.sidebar-nav-icon { color: var(--studio-muted); font-size: 15px; }
-.sidebar-nav-row small { color: var(--studio-dim); font-size: 12px; }
+.sidebar-nav-icon { grid-column: 1; grid-row: 1; color: var(--studio-muted); font-size: 14px; line-height: 1; }
+.sidebar-nav-row small { grid-column: 2; grid-row: 1; justify-self: end; color: var(--studio-dim); font-size: 11px; line-height: 1; }
+.sidebar-nav-label { grid-column: 1 / -1; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.sidebar-nav-group:has(.sidebar-nav-add) .sidebar-nav-row small { margin-right: 18px; }
+.sidebar-nav-add { position: absolute; top: 4px; right: 4px; display: grid; width: 20px; height: 20px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--studio-dim); font-size: 14px; cursor: pointer; }
+.sidebar-nav-add:hover, .sidebar-nav-add:focus { background: rgba(255,255,255,.1); color: var(--studio-text); outline: none; }
 .sidebar-nav-chevron { color: var(--studio-dim); font-size: 16px; transition: transform .15s ease; }
 .sidebar-nav-row[aria-expanded="true"] .sidebar-nav-chevron { transform: rotate(90deg); }
 .sidebar-bucket { margin: 0; border-bottom: 1px solid var(--studio-line-soft); }
@@ -83,9 +85,9 @@
 .sidebar-drop-overlay.is-invalid { border-color: #ff625a; background: rgba(62,18,29,.97); }
 .sidebar-drop-overlay.is-invalid span { color: #ffb2ad; }
 @media (max-width: 680px) {
-    .sidebar-nav-group { grid-template-columns: minmax(0, 1fr) 44px; }
-    .sidebar-nav-group-single { grid-template-columns: minmax(0, 1fr); }
-    .sidebar-nav-add { width: 44px; height: 44px; }
+    .sidebar-nav-grid { gap: 6px; }
+    .sidebar-nav-row { min-height: 48px; }
+    .sidebar-nav-add { width: 28px; height: 28px; top: 2px; right: 2px; }
     .sidebar-section-label .sidebar-section-toggle, .sidebar-show-more, .project-threads-more, #new-board-button { min-height: 44px; }
     #new-board-button { min-width: 44px; }
     .sidebar-section-label .sidebar-mark-read { min-height: 44px; flex-basis: 44px; }

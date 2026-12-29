@@ -33,6 +33,11 @@ class OracleBackgroundRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
 
 
+class VisualizerPromptRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=2000)
+    current_visualization: dict | None = None
+
+
 _SKIN_THUMB_CACHE: dict[tuple[str, int, int, int], bytes] = {}
 
 
@@ -143,6 +148,12 @@ def register_routes(router, templates):
             if preview_file and not (Path(AVATARS_DIR) / folder_name / preview_file).is_file():
                 preview_file = None
             media_version, preview_current = _skin_media_version(Path(AVATARS_DIR) / folder_name, idle_file, preview_file)
+            vis_dict = None
+            if config.visualization is not None:
+                from dataclasses import asdict
+                vis_dict = asdict(config.visualization)
+                vis_dict["idle_palette"] = list(vis_dict["idle_palette"])
+                vis_dict["tts_palette"] = list(vis_dict["tts_palette"])
             skins.append({
                 "folder_name": folder_name,
                 "name": config.name,
@@ -160,6 +171,7 @@ def register_routes(router, templates):
                 "image_offset_y": config.rendering.image_offset_y,
                 "chroma_key": list(config.rendering.chroma_key) if config.rendering.chroma_key else None,
                 "chroma_threshold": config.rendering.chroma_threshold,
+                "visualization": vis_dict,
             })
 
         settings = load_settings_from_db()
@@ -233,6 +245,11 @@ def register_routes(router, templates):
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
         update_oracle_skin(folder)
+        try:
+            from distr.core.signals import signal_manager
+            signal_manager.skin_config_updated.emit(folder)
+        except Exception:
+            logging.debug("Skin import menu refresh signal skipped", exc_info=True)
         return {"folder_name": folder, "name": name}
 
     @router.get("/skins/{name}/export")
@@ -368,6 +385,39 @@ def register_routes(router, templates):
 
         return JSONResponse({"success": True, "message": f"Skin '{name}' config updated"})
 
+    @router.post("/skins/{name}/prompt-config")
+    @route_handler("prompt visualizer skin config")
+    async def prompt_skin_config(name: str, data: VisualizerPromptRequest):
+        """Translate a natural-language prompt into a validated VisualizationConfig update."""
+        from dataclasses import asdict
+        from distr.core.paths import AVATARS_DIR
+        from distr.core.settings import load_settings_from_db
+        from distr.core.skin_discovery import get_skin_by_name
+        from distr.core.visualizer_prompt import apply_visualizer_prompt
+
+        result = get_skin_by_name(AVATARS_DIR, name)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"Skin '{name}' not found")
+        _folder, config = result
+        if config.type != "visualizer":
+            raise HTTPException(status_code=400, detail=f"Skin '{name}' is not a visualizer skin")
+
+        current_vis = data.current_visualization
+        if current_vis is None and config.visualization is not None:
+            current_vis = asdict(config.visualization)
+            current_vis["idle_palette"] = list(current_vis["idle_palette"])
+            current_vis["tts_palette"] = list(current_vis["tts_palette"])
+
+        settings = load_settings_from_db()
+        updated, summary, source = await run_in_threadpool(
+            apply_visualizer_prompt, data.prompt, current_vis, settings
+        )
+        return JSONResponse({
+            "visualization": updated,
+            "summary": summary,
+            "source": source,
+        })
+
     @router.get("/skins/voice-player/prefs")
     @route_handler("get voice player prefs")
     async def get_voice_player_prefs():
@@ -459,6 +509,11 @@ def register_routes(router, templates):
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        try:
+            from distr.core.signals import signal_manager
+            signal_manager.skin_config_updated.emit(slug)
+        except Exception:
+            logging.debug("Skin install menu refresh signal skipped", exc_info=True)
         return JSONResponse({"ok": True, "slug": slug, "path": str(installed_path)})
 
     @router.delete("/skins/hub/{slug}")
@@ -472,6 +527,11 @@ def register_routes(router, templates):
             removed = await run_in_threadpool(remove_avatar_pack, slug, avatars_dir=AVATARS_DIR)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        try:
+            from distr.core.signals import signal_manager
+            signal_manager.skin_config_updated.emit(slug)
+        except Exception:
+            logging.debug("Skin remove menu refresh signal skipped", exc_info=True)
         return JSONResponse({"ok": True, "slug": slug, "removed": removed})
 
     @router.get("/skins/{name}/preview/{filename}")

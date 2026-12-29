@@ -1023,3 +1023,432 @@ def workspace_scene_diff(
         "diff": diff,
         "agent_prompt": agent_prompt,
     }
+
+# Native Pencil 2.8 documents for captured states. Keep the older DOM interchange
+# format above intact for existing planning clients.
+def scene_hash(value):
+    from hashlib import sha256
+    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def outline_nodes(scene):
+    stack = list(reversed(scene["children"]))
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.get("children", [])))
+
+
+def compile_outline(layout, page_id):
+    """Absolute positioning within local frames preserves grid, stack and scroll geometry."""
+    from collections import Counter, defaultdict
+    if layout.get("truncated") or not layout["records"]:
+        raise ValueError("Incomplete layout")
+    width, height = layout["vw"], layout["ph"]
+    root = dict(type="frame", id="p"+scene_hash(page_id)[:16], name="Page", layout="none",
+                x=0, y=0, width=width, height=height, fill="#FFFFFF", clip=True, children=[])
+    children = defaultdict(list)
+    for r in layout["records"]:
+        children[r["p"]].append(r)
+    anchors, unsupported = {}, []
+    stroke = dict(align="inside", thickness=1, fill="#A3AEBA")
+    inputs = {"input","textarea","select"}
+
+    def light_text(record):
+        return record.get("lines") and min(record.get("fg2",[0,0,0])[:3]) >= 235
+
+    def visit(parent, key, ox, oy, grid=False, muted=False):
+        counts = Counter()
+        layers = []
+        for r in children[key]:
+            x,y,w,h = r["r"]
+            tag = r["t"]
+            if w <= 0 or h <= 0:
+                visit(parent,r["k"],ox,oy,grid,muted)
+                continue
+            kind = r.get("kind",tag)
+            if grid and tag not in inputs and w>70 and h>50:
+                kind = "card"
+            if r.get("gtc"):
+                kind = "grid"
+            if tag=="nav" and h>2*w:
+                kind = "category sidebar"
+            anchor = (kind,r.get("it",""))
+            counts[anchor] += 1
+            uid = "n"+scene_hash([parent["id"], anchor, counts[anchor]])[:18]
+            label = r.get("label","")
+            frame = dict(type="frame", id=uid, name=(kind.title()+" "+label).strip(),
+                         layout="none", x=x-ox, y=y-oy, width=w, height=h, children=[],
+                         clip=bool(r.get("ov") and "visible" not in r["ov"]))
+            anchors[uid] = dict(source=r["k"], tag=tag, kind=kind, order=len(anchors),
+                                relativeWidth=round(w/parent["width"],5),
+                                layout={k:r[k] for k in ("gtc","gtr","d","fd","rg","cg","jc","ai","pad",
+                                                          "mar","scroll","z","ps","fz","fw","lh") if k in r})
+            if r.get("unsupported"):
+                unsupported.append(dict(id=uid, reason=r["unsupported"]))
+            if kind in {"header","navigation","nav","card","form","table","button","category sidebar"}:
+                frame["reusable"] = True
+            dark = muted
+            if "bg" in r:
+                red,green,blue,alpha = r["bg"]
+                lum = .2126*red+.7152*green+.0722*blue
+                dark = lum < 145 and alpha > .45
+                frame["fill"] = "#405167" if dark else "#EFF3F7" if lum<248 else "#FFFFFF"
+                if alpha < 1:
+                    frame["fill"] += f"{round(255*alpha):02X}"
+            if r.get("bd") or kind in inputs or kind=="card":
+                frame["stroke"] = stroke
+            if r.get("rad"):
+                frame["cornerRadius"] = min(r["rad"],w/2,h/2)
+            if r.get("bi") and not r.get("media") and min(r.get("fg2",[0,0,0])[:3]) >= 235:
+                dark = True
+                frame["fill"] = "#405167"
+            if r.get("media") or r.get("bi") and not r.get("lines") and not dark:
+                frame["fill"] = "#D6DFE9" if min(w,h)>40 else "#92A1B3"
+                frame["name"] = "Media / "+kind
+                dark = False
+                if ((tag == "canvas" and w >= width and h >= 300 and any(
+                        y <= c["r"][1] < y+h and light_text(c) for c in layout["records"]))
+                        or r.get("bi") and any(light_text(c) or c["t"] == "h1" and
+                            any(light_text(g) for g in children[c["k"]]) for c in children[r["k"]])):
+                    frame["fill"] = "#405167"
+                    dark = True
+                if min(w,h)>60 and r.get("media"):
+                    for i,(dx,dy) in enumerate(((32,24),(12,8))):
+                        frame["children"].append(dict(type="rectangle",id=uid+"m"+str(i),
+                            name="Media placeholder",x=(w-dx)/2,y=(h-dy)/2,width=dx,height=dy,
+                            cornerRadius=3,fill="#98A9BC" if not i else "#D6DFE9"))
+            if kind in inputs:
+                frame.update(fill="#FFFFFF",name="Input / "+(label or r.get("it",kind)))
+                dark = False
+            lines = r.get("lines",[])
+            if tag in inputs and label and w>50 and h>=16:
+                lines = [(x+8,y+(h-16)/2,w-16,16,label)]
+            # Hero text often sits in a sibling of the image and scrim.
+            if lines and min(r.get("fg2",[0,0,0])[:3]) >= 235 and not r.get("bg") and tag not in inputs:
+                dark = True
+            for i,(tx,ty,tw,th,copy) in enumerate(lines):
+                if tw<2 or th<2:
+                    continue
+                element = dict(id=uid+"t"+str(i), name="Label" if copy else "Text line",
+                               x=tx-x,y=ty-y,width=tw,height=th)
+                if copy:
+                    size = min(r.get("fz",14),th*.88,tw/(len(copy)*.58))
+                    element.update(type="text",content=copy,fontFamily="Inter",fontSize=max(1,round(size,1)),
+                                   fontWeight="600" if r.get("fb") else "400",textGrowth="fixed-width-height",
+                                   fill="#FFFFFF" if dark else "#243449")
+                else:
+                    element["width"] = max(1,tw-min(4,tw*.07))
+                    band = max(1,round(th*.45))
+                    element.update(type="rectangle", y=ty-y+(th-band)/2, height=band,
+                                   cornerRadius=min(3,band/2),fill="#E4EBF2" if dark else
+                                   "#50647A" if r.get("fb") or th>=22 else "#9DADBF")
+                frame["children"].append(element)
+            visit(frame,r["k"],x,y,kind=="grid",dark)
+            layers.append((r.get("z",0),frame))
+        parent["children"].extend(f for _,f in sorted(layers,key=lambda pair:pair[0]))
+
+    visit(root,0,0,0)
+    if not anchors:
+        raise ValueError("No visible objects")
+    return dict(version="2.8",children=[root]), anchors, unsupported
+
+
+def merge_outline(base, working, incoming):
+    """Three-way merge by layer identity. Never resolve an ambiguous edit by position."""
+    conflicts = []
+    absent = object()
+
+    def merge(a,b,c,path):
+        if a == b:
+            return c
+        if a == c or b == c:
+            return b
+        if all(isinstance(v,dict) for v in (a,b,c)):
+            out = {}
+            for field in sorted(a.keys() | b.keys() | c.keys()):
+                value = merge(a.get(field,absent), b.get(field,absent), c.get(field,absent), path+[field])
+                if value is not absent:
+                    out[field] = value
+            return out
+        if path[-1:] == ["children"] and all(isinstance(v,list) for v in (a,b,c)):
+            old, local, new = [{n["id"]:n for n in v} for v in (a,b,c)]
+            order = merge(list(old),list(local),list(new),path+["order"])
+            result = []
+            for uid in dict.fromkeys(order+list(old)+list(local)+list(new)):
+                value = merge(old.get(uid,absent),local.get(uid,absent),new.get(uid,absent),path+[uid])
+                if value is not absent:
+                    result.append(value)
+            return result
+        conflicts.append("/".join(path))
+        return b
+
+    candidate = merge(base,working,incoming,[])
+    return (working if conflicts else candidate), conflicts
+
+
+def outline_svg(scene, viewport_height):
+    """Render only the editor's object tree. Escape text and restrict all SVG attributes."""
+    from html import escape
+    import math
+
+    def number(x):
+        v = float(x)
+        if not math.isfinite(v):
+            raise ValueError("Non-finite geometry")
+        return f"{v:g}"
+
+    def paint(x):
+        if not re.fullmatch(r"#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?",x):
+            raise ValueError("Unsupported paint")
+        return x
+
+    root = scene["children"][0]
+    width, height = number(root["width"]),number(viewport_height)
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+             f'viewBox="0 0 {width} {height}" data-scene="{scene_hash(scene)}">']
+
+    def draw(n):
+        x,y,w,h = [number(n[k]) for k in ("x","y","width","height")]
+        parts.append(f'<g transform="translate({x} {y})">')
+        fill = paint(n["fill"]) if "fill" in n else "none"
+        if n["type"] == "text":
+            size = number(n["fontSize"])
+            weight = number(n.get("fontWeight",400))
+            parts.append(f'<text y="{size}" font-family="Inter,Arial,sans-serif" font-size="{size}" '
+                         f'font-weight="{weight}" fill="{fill}">{escape(n["content"])}</text>')
+        elif n["type"] in {"frame","rectangle"}:
+            radius = number(n.get("cornerRadius",0))
+            rect = f'<rect width="{w}" height="{h}" rx="{radius}"'
+            if n.get("clip"):
+                clip_id = "c"+str(len(parts))
+                parts.append(f'<clipPath id="{clip_id}">{rect}/></clipPath><g clip-path="url(#{clip_id})">')
+            if fill!="none" or n.get("stroke"):
+                stroke = paint(n["stroke"]["fill"]) if n.get("stroke") else "none"
+                parts.append(f'{rect} fill="{fill}" stroke="{stroke}"/>')
+            for child in n.get("children",[]):
+                draw(child)
+            if n.get("clip"):
+                parts.append('</g>')
+        else:
+            raise ValueError("Unsupported working layer")
+        parts.append('</g>')
+
+    draw(root)
+    return "".join(parts)+"</svg>"
+
+
+def staged_outlines(project_id, folder=None):
+    """Only explicitly reviewed scene digests may replace map previews."""
+    if type(project_id) is not int or project_id < 1:
+        return {}
+    folder = folder or Path.home()/".decisions/evidence/pencil-phase4"/str(project_id)
+    if not (folder/"reviewed.json").is_file() or not (folder/"history.json").is_file():
+        return {}
+    history = _read_pen_json_list(folder/"history.json")
+    if not history or not re.fullmatch(r"[0-9a-f]{64}",str(history[-1])):
+        return {}
+    report = json.loads((folder/(history[-1]+".json")).read_text())
+    if report["project"]!=project_id or scene_hash(report)!=history[-1]:
+        return {}
+    approved = json.loads((folder/"reviewed.json").read_text())
+    matches = folder/(history[-1]+".matches.json")
+    withheld = set(_read_pen_json_list(matches)) if matches.is_file() else set()
+    result = {}
+    for item in report["scenes"]:
+        if item["viewport"]!="desktop" or item["role"]!="guest":
+            continue
+        uid, route = item["id"],item["route"]
+        if approved.get(route)!=uid:
+            continue
+        state = {"status":"missing"}
+        result[route] = state
+        scene = item["scene"]
+        if item["status"]!="candidate" or item["unsupported"] or not re.fullmatch("[0-9a-f]{64}",scene):
+            continue
+        if uid in withheld or approved.get(uid)!=scene:
+            continue
+        state.update(status="verified",scene=scene,preview=item["preview"])
+    for route in approved:
+        if route.startswith("/"):
+            result.setdefault(route,{"status":"missing"})
+    return result
+
+
+def _read_pen_json_list(path):
+    data = json.loads(path.read_text())
+    return data if isinstance(data,list) else []
+
+
+def outline_image(project_id, scene):
+    from hashlib import sha256
+    preview = next((r for r in staged_outlines(project_id).values() if r.get("scene")==scene), None)
+    if not preview or not scene:
+        raise LookupError("No reviewed outline")
+    path = Path.home()/".decisions/evidence/pencil-phase4"/str(project_id)/"objects"/(scene+".svg")
+    if not path.is_file() or sha256(path.read_bytes()).hexdigest()!=preview["preview"]:
+        raise LookupError("Preview missing or changed")
+    return path
+
+
+_SIDE_A_SHELL_TAGS = frozenset({"header", "nav", "footer"})
+
+
+def _annotate_double_sided_subtree(
+    node: dict[str, Any],
+    *,
+    owner: str,
+    change: str = "existing",
+) -> dict[str, Any]:
+    copy = dict(node)
+    copy["owner"] = owner
+    copy.setdefault("change", change)
+    copy.setdefault("layer_id", str(copy.get("id") or ""))
+    copy.setdefault("responsive", {})
+    if isinstance(copy.get("children"), list):
+        copy["children"] = [
+            _annotate_double_sided_subtree(ch, owner=owner, change=change)
+            for ch in copy["children"]
+            if isinstance(ch, dict)
+        ]
+    return copy
+
+
+def _is_shell_node(node: dict[str, Any]) -> bool:
+    prov = node.get("provenance") if isinstance(node.get("provenance"), dict) else {}
+    tag = str(prov.get("tag") or "").lower()
+    role = str(prov.get("role") or "").lower()
+    return tag in _SIDE_A_SHELL_TAGS or role in {"banner", "navigation", "contentinfo"}
+
+
+def compile_double_sided_scene(
+    element_map: dict[str, Any] | None,
+    *,
+    screen_id: str,
+    label: str = "",
+    route: str = "",
+    source_file: str = "",
+    template_name: str | None = "site-shell",
+    design_tokens: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compile a DOM element map into a Double-Sided Open Pencil scene (Side A template + Side B content).
+
+    When ``template_name`` is None or ``"none"``, Side A is empty and all nodes belong to Side B
+    (standalone page with no shared base template).
+    """
+    base = compile_dom_to_pen_scene(
+        element_map,
+        screen_id=screen_id,
+        label=label,
+        route=route,
+        source_file=source_file,
+    )
+    use_template = bool(template_name and str(template_name).strip().lower() != "none")
+    root = _root_frame_of(base) or {"children": []}
+    raw_children = root.get("children") if isinstance(root.get("children"), list) else []
+
+    side_a_children: list[dict[str, Any]] = []
+    side_b_children: list[dict[str, Any]] = []
+    for ch in raw_children:
+        if not isinstance(ch, dict):
+            continue
+        if use_template and _is_shell_node(ch):
+            side_a_children.append(_annotate_double_sided_subtree(ch, owner="template"))
+        else:
+            side_b_children.append(_annotate_double_sided_subtree(ch, owner="page"))
+
+    base["double_sided"] = {
+        "version": 1,
+        "side_a": {
+            "template": str(template_name).strip() if use_template else "none",
+            "locked": use_template,
+            "slots": ["main"] if use_template else [],
+            "children": side_a_children,
+            "node_count": sum(_count_nodes(c) for c in side_a_children),
+        },
+        "side_b": {
+            "slot": "main" if use_template else None,
+            "children": side_b_children,
+            "node_count": sum(_count_nodes(c) for c in side_b_children),
+        },
+    }
+    if isinstance(design_tokens, dict):
+        base["design_contract"] = design_tokens
+    return base
+
+
+def _flatten_by_layer_id(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+
+    def walk(items: list[dict[str, Any]]) -> None:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            lid = str(item.get("layer_id") or item.get("id") or "")
+            if lid:
+                out[lid] = item
+            if isinstance(item.get("children"), list):
+                walk(item["children"])
+
+    walk(nodes)
+    return out
+
+
+def diff_double_sided_scenes(
+    baseline: dict[str, Any],
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute a 4-state diff (existing/add/edit/remove) separated by Side A vs. Side B."""
+    def _diff_side(base_nodes: list[dict[str, Any]], cur_nodes: list[dict[str, Any]]) -> dict[str, Any]:
+        bmap = _flatten_by_layer_id(base_nodes)
+        cmap = _flatten_by_layer_id(cur_nodes)
+        preserved, added, edited, removed = [], [], [], []
+        for lid, cur in cmap.items():
+            if lid not in bmap or cur.get("change") == "add":
+                added.append({"layer_id": lid, "name": cur.get("name", ""), "change": "add"})
+                continue
+            if cur.get("change") == "remove":
+                removed.append({"layer_id": lid, "name": cur.get("name", ""), "change": "remove"})
+                continue
+            prev = bmap[lid]
+            deltas: dict[str, Any] = {}
+            for field in ("name", "characters", "x", "y", "width", "height", "fills", "cornerRadius", "erd", "state"):
+                if prev.get(field) != cur.get(field):
+                    deltas[field] = {"before": prev.get(field), "after": cur.get(field)}
+            if deltas or cur.get("change") == "edit":
+                edited.append({
+                    "layer_id": lid,
+                    "name": cur.get("name", ""),
+                    "change": "edit",
+                    "deltas": deltas,
+                    "source_hint": cur.get("provenance", {}).get("source_hint") if isinstance(cur.get("provenance"), dict) else None,
+                })
+            else:
+                preserved.append(lid)
+        for lid, prev in bmap.items():
+            if lid not in cmap:
+                removed.append({"layer_id": lid, "name": prev.get("name", ""), "change": "remove"})
+        return {
+            "existing_preserved": preserved,
+            "added": added,
+            "edited": edited,
+            "removed": removed,
+        }
+
+    b_ds = baseline.get("double_sided") if isinstance(baseline.get("double_sided"), dict) else {}
+    c_ds = current.get("double_sided") if isinstance(current.get("double_sided"), dict) else {}
+    side_a_diff = _diff_side(
+        (b_ds.get("side_a") or {}).get("children") or [],
+        (c_ds.get("side_a") or {}).get("children") or [],
+    )
+    side_b_diff = _diff_side(
+        (b_ds.get("side_b") or {}).get("children") or [],
+        (c_ds.get("side_b") or {}).get("children") or [],
+    )
+    side_a_changed = bool(side_a_diff["added"] or side_a_diff["edited"] or side_a_diff["removed"])
+    return {
+        "template": (c_ds.get("side_a") or {}).get("template", "none"),
+        "template_blast_radius": side_a_changed,
+        "side_a": side_a_diff,
+        "side_b": side_b_diff,
+    }

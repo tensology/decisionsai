@@ -267,10 +267,45 @@ export function extractNodeSubtree(source, node) {
 
 const LINT_CONTROLS = new Set(['button', 'link', 'input', 'select', 'textarea', 'checkbox', 'radio']);
 
-export function lintStencilPage(model, fracText = '') {
+export function validateMentions(specText = '', { layers = new Set(), pages = new Set(), erdTables = new Set() } = {}) {
+    const broken = [];
+    const text = String(specText || '');
+    const re = /@(layer|page|table):([A-Za-z0-9_.-]+)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        const [, kind, target] = m;
+        if (kind === 'layer' && layers.size && !layers.has(target.toLowerCase())) {
+            broken.push({ token: m[0], kind, target });
+        } else if (kind === 'page' && pages.size && !pages.has(target.toLowerCase())) {
+            broken.push({ token: m[0], kind, target });
+        } else if (kind === 'table' && erdTables.size) {
+            const tableName = target.split('.')[0].toLowerCase();
+            if (!erdTables.has(tableName)) broken.push({ token: m[0], kind, target });
+        }
+    }
+    return broken;
+}
+
+export function lintStencilPage(model, fracText = '', { pages = [], erdTables = [] } = {}) {
     if (!model?.layers?.size) return [];
     const findings = [];
     const fracLower = String(fracText || '').toLowerCase();
+    const layerNames = new Set();
+    const pageSet = new Set((pages || []).map(p => String(p || '').toLowerCase()));
+    const erdSet = new Set((erdTables || []).map(t => String(t || '').toLowerCase()));
+    let screenTitle = '';
+    let hasDataView = false;
+    let hasEmptyState = false;
+
+    for (const [, { node }] of model.layers) {
+        const lbl = (node.label || node.attrs?.label || '').trim();
+        if (lbl) layerNames.add(lbl.toLowerCase());
+        if (node.attrs?.id) layerNames.add(String(node.attrs.id).toLowerCase());
+        if (node.type === 'screen') screenTitle = lbl.toLowerCase();
+        if (node.type === 'table' || node.type === 'list') hasDataView = true;
+        if (node.attrs?.state === 'empty') hasEmptyState = true;
+    }
+
     for (const [line, { node }] of model.layers) {
         const type = node.type;
         const attrs = node.attrs || {};
@@ -289,6 +324,15 @@ export function lintStencilPage(model, fracText = '') {
         if (LINT_CONTROLS.has(type) && !label) {
             findings.push({ severity: 'warning', code: 'UNLABELED_CONTROL', line, message: `${type[0].toUpperCase() + type.slice(1)} at line ${line} has no visible label.` });
         }
+        if (type === 'heading' && screenTitle && label.toLowerCase() === screenTitle && !attrs.change) {
+            findings.push({ severity: 'info', code: 'DUPLICATE_TITLE', line, message: `Heading "${label}" repeats the page title.` });
+        }
+        if (attrs.spec) {
+            const broken = validateMentions(attrs.spec, { layers: layerNames, pages: pageSet, erdTables: erdSet });
+            for (const b of broken) {
+                findings.push({ severity: 'warning', code: 'BROKEN_MENTION', line, message: `Unresolved reference ${b.token} in agent note.` });
+            }
+        }
         if (type === 'grid') {
             const cols = Number(attrs.columns || 0);
             if (cols >= 3 && !attrs.at768) {
@@ -300,6 +344,9 @@ export function lintStencilPage(model, fracText = '') {
                 findings.push({ severity: 'warning', code: 'POS_NO_ANCHOR', line, message: `Positioned ${type} (pos=${attrs.pos}) has no top/bottom/left/right anchor.` });
             }
         }
+    }
+    if (hasDataView && !hasEmptyState) {
+        findings.push({ severity: 'info', code: 'MISSING_EMPTY_STATE', line: 1, message: 'Data table/list has no state="empty" companion layer.' });
     }
     return findings;
 }

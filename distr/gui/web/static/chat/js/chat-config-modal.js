@@ -954,6 +954,12 @@ window.addEventListener('decisionsai-event', async (event) => {
 
 function primaryAvatarMedia(skinName, oracleBackground, name = primaryAgentData?.name || 'A') {
     const skin = (sidebarSkins || []).find(item => item.folder_name === skinName);
+    if (skin?.type === 'visualizer') {
+        const orb = document.createElement('span');
+        orb.className = 'assistant-avatar-image oracle';
+        orb.style.cssText = 'display:inline-block;border-radius:50%;background:radial-gradient(circle at 35% 35%, #00f5ff 0%, #a855f7 48%, #ff00cc 78%, #070913 100%);';
+        return orb;
+    }
     const file = (skinName === 'oracle' && oracleBackground) || skin?.preview_image || skin?.idle_animation;
     if (!skin || !file) {
         const fallback = document.createElement('span');

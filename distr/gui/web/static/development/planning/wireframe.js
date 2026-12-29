@@ -11,7 +11,7 @@ const LIMIT = { source: 200000, nodes: 5000, depth: 32, expanded: 10000, label: 
 const containers = new Set('screen template slot content main nav sidebar header hero footer section stack row grid card form list item table menu tabs tab modal dialog alert toast draglist box'.split(' '));
 const leaves = 'field input textarea select dropdown option checkbox radio toggle slider date calendar button link column badge avatar image divider spacer chart progress text heading'.split(' ');
 const types = new Set([...containers, ...leaves]);
-const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep items show at768 change spec'.split(' ');
+const common = 'id label width height gap padding bind binding erd state template_lock requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep items show at768 change spec'.split(' ');
 const attributes = {
     screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
@@ -233,7 +233,7 @@ export function parseWireframe(source) {
     }
     function expand(node) {
         let children = [];
-        if (node.attrs.uses) {
+        if (node.attrs.uses && String(node.attrs.uses).toLowerCase() !== 'none') {
             const base = byName.get(node.attrs.uses);
             if (!base) { diagnostic(diagnostics, node, 'UNKNOWN_TEMPLATE', `Unknown template "${node.attrs.uses}".`); return node; }
             children = expand(base).children.map(child => copy(child, node.id));
@@ -1037,7 +1037,28 @@ function renderLayoutScreen(page, title, { standalone, interactive, baseCss, the
     return { svg, html, diagnostics, explanation: explainWireframeDiagnostics(diagnostics) };
 }
 
-export function renderWireframe(source, title = 'Wireframe', pageId, assets = [], { interactive = false, standalone = false, baseCss = '', stencilBase } = {}) {
+function designTokensCss(designTokens) {
+    if (!designTokens || typeof designTokens !== 'object') return '';
+    const c = designTokens.colors || {};
+    const r = designTokens.rounded || {};
+    const safeColor = v => (typeof v === 'string' && /^(?:#[0-9a-f]{3,8}|rgba?\([\d.,\s]+\))$/i.test(v.trim()) ? v.trim() : '');
+    const safePx = v => (typeof v === 'string' && /^\d+(?:\.\d+)?px$/.test(v.trim()) ? v.trim() : '');
+    const vars = [
+        safeColor(c.primary) && `--wf-primary:${safeColor(c.primary)}`,
+        safeColor(c.link) && `--wf-link:${safeColor(c.link)}`,
+        safeColor(c.surface) && `--wf-surface:${safeColor(c.surface)}`,
+        safeColor(c['surface-subtle']) && `--wf-surface-subtle:${safeColor(c['surface-subtle'])}`,
+        safeColor(c.text) && `--wf-text:${safeColor(c.text)}`,
+        safeColor(c['text-muted']) && `--wf-text-muted:${safeColor(c['text-muted'])}`,
+        safePx(r.sm) && `--wf-radius-sm:${safePx(r.sm)}`,
+        safePx(r.md) && `--wf-radius-md:${safePx(r.md)}`,
+    ].filter(Boolean);
+    return vars.length ? `:root{${vars.join(';')}}` : '';
+}
+
+export function renderWireframe(source, title = 'Wireframe', pageId, assets = [], { interactive = false, standalone = false, baseCss = '', stencilBase, designTokens } = {}) {
+    const tokenCss = designTokensCss(designTokens);
+    const mergedBaseCss = `${tokenCss}${baseCss}`;
     // Only the host supplies this manifest. DSL source can name an ID, never a URL.
     // Restrict even host-provided URLs to the exact project attachment endpoint.
     const assetURLs = Object.create(null);
@@ -1057,11 +1078,12 @@ export function renderWireframe(source, title = 'Wireframe', pageId, assets = []
     }
     const ast = parseWireframe(source), diagnostics = [...ast.diagnostics];
     const selected = pageId === undefined ? ast.screens[0] : ast.screens.find(screen => screen.attrs.id === pageId || screen.id === pageId || screen.label === pageId);
+    const standaloneNoTemplate = String(selected?.attrs.uses || '').toLowerCase() === 'none';
     const theme = ['backend', 'ajax'].includes(selected?.attrs.layer) ? '' : stencilTheme(stencilBase);
-    const page = theme ? withProjectShell(selected, stencilBase) : selected;
+    const page = (theme && !standaloneNoTemplate) ? withProjectShell(selected, stencilBase) : selected;
     if (!page && !diagnostics.some(d => d.severity === 'error')) diagnostic(diagnostics, null, 'UNKNOWN_PAGE', `Unknown page "${pageId}".`);
     if (page?.attrs.layout === 'v2' && !diagnostics.some(d => d.severity === 'error')) {
-        const drawn = renderLayoutScreen(page, title, { standalone, interactive, baseCss, theme });
+        const drawn = renderLayoutScreen(page, title, { standalone, interactive, baseCss: mergedBaseCss, theme });
         return { ...drawn, diagnostics: [...diagnostics, ...drawn.diagnostics], explanation: explainWireframeDiagnostics([...diagnostics, ...drawn.diagnostics]) };
     }
     let box;
@@ -1090,6 +1112,6 @@ export function renderWireframe(source, title = 'Wireframe', pageId, assets = []
     const basePolicy = standalone ? "'none'" : 'about:';
     const base = standalone ? '' : '<base href="about:srcdoc">';
     const htmlBody = box ? renderHTML(box, assetURLs, standalone) : `<div class="wf-invalid" role="alert"><strong>${esc(invalid.title)}</strong><p>${esc(invalid.tip)}</p><p class="wf-next">Next: fix the first error in the outline, or open Sitemap / All pages to browse the rest.</p></div>`;
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy};${theme ? ' font-src data:;' : ''} connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>${css}${flowCSS}${baseCss}.wf-invalid{padding:20px;max-width:36rem;color:${palette.ink}}.wf-invalid strong{display:block;font-size:16px;margin-bottom:8px}.wf-invalid p{margin:0 0 8px;color:${palette.muted}}.wf-next{font-weight:500;color:${palette.accent}!important}${theme}</style></head><body${theme ? ' class="stencil-themed"' : ''}><div class="sheet" style="padding:24px;--page-width:${width}px"><div class="canvas" style="width:${box?.width || 552}px;height:${box?.height || 64}px">${htmlBody}</div></div>${bridge}</body></html>`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy};${theme ? ' font-src data:;' : ''} connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>${css}${flowCSS}${mergedBaseCss}.wf-invalid{padding:20px;max-width:36rem;color:${palette.ink}}.wf-invalid strong{display:block;font-size:16px;margin-bottom:8px}.wf-invalid p{margin:0 0 8px;color:${palette.muted}}.wf-next{font-weight:500;color:${palette.accent}!important}${theme}</style></head><body${theme ? ' class="stencil-themed"' : ''}><div class="sheet" style="padding:24px;--page-width:${width}px"><div class="canvas" style="width:${box?.width || 552}px;height:${box?.height || 64}px">${htmlBody}</div></div>${bridge}</body></html>`;
     return { svg, html, diagnostics, explanation: explainWireframeDiagnostics(diagnostics) };
 }

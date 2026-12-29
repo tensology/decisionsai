@@ -1546,14 +1546,26 @@ class TelegramMessagesMixin:
                 image_paths.append(img_path)
                 try:
                     from distr.core.agent.tools.vision.image_generator import remember_image_context
-                    remember_image_context(uploaded_path=img_path)
+                    remember_image_context(uploaded_path=img_path, clear_generated=True)
                 except Exception:
                     pass
             if downloaded is not None:
                 if downloaded.path:
                     downloaded_files[downloaded.path] = downloaded
+                    try:
+                        from distr.core.agent.tools.vision.image_generator import is_image_file, remember_image_context
+                        if is_image_file(downloaded.path):
+                            remember_image_context(uploaded_path=downloaded.path, clear_generated=True)
+                    except Exception:
+                        pass
                 else:
                     missing_files.append(downloaded.name)
+        try:
+            from distr.core.initiative.arrival import record_user_activity
+
+            record_user_activity()
+        except Exception:
+            pass
             if item_input_type == "voice":
                 input_type = "voice"
             if item_source_message_id:

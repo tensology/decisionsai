@@ -24,6 +24,9 @@
     }
 
     function html(identity = snapshot) {
+        if (identity?.type === 'visualizer') {
+            return `<span class="assistant-avatar-image oracle" style="display:inline-block;border-radius:50%;background:radial-gradient(circle at 35% 35%, #00f5ff 0%, #a855f7 48%, #ff00cc 78%, #070913 100%);" aria-hidden="true" data-skin-name="${escapeAttribute(identity.name || 'Mist')}"></span>`;
+        }
         if (!identity?.src) return fallbackHtml();
         const kind = identity.type === 'oracle' ? 'oracle' : 'avatar';
         const style = avatarStyle(identity);

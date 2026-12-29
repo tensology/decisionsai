@@ -73,15 +73,17 @@ class OracleSkinMixin:
 
         # Apply geometry (padding, mask, container shape) for the skin type
         self._apply_skin_geometry()
+        self._sync_visualizer_widget()
 
         # Configure dispatcher with the loaded config
         self._event_dispatcher.set_skin_config(self._skin_config)
         self._configure_lip_sync()
 
-        # Load the idle animation
-        idle_resp = self._skin_config.events.get("idle")
-        if idle_resp:
-            self._play_animation(idle_resp)
+        # Load the idle animation (procedural visualizer skins render directly)
+        if self._skin_config.type != "visualizer":
+            idle_resp = self._skin_config.events.get("idle")
+            if idle_resp:
+                self._play_animation(idle_resp)
 
         self._schedule_hot_animation_preload()
 
@@ -159,10 +161,12 @@ class OracleSkinMixin:
     def _on_skin_config_updated(self, skin_folder: str):
         """Re-read the active skin's config after it was edited in settings.
 
-        Only the behaviour config is replaced: no renderer swap, no resize, so
-        flipping a switch in Settings > Skins takes effect on the next event
-        without the avatar flickering.
+        Always refreshes the tray/context menu skin list so added, renamed, or
+        removed skins appear immediately without restarting.
         """
+        refresh_menu = getattr(self, "_update_skin_submenu_items", None)
+        if callable(refresh_menu):
+            refresh_menu()
         if skin_folder and skin_folder != self._skin_folder:
             return
         result = get_skin_by_name(AVATARS_DIR, self._skin_folder)
@@ -175,6 +179,11 @@ class OracleSkinMixin:
         if getattr(self, "_event_dispatcher", None) is not None:
             self._event_dispatcher.set_skin_config(self._skin_config)
         self._configure_lip_sync()
+        if self._skin_config.type == "visualizer":
+            self._render_strategy = create_renderer(self._skin_config)
+            self._apply_skin_geometry()
+            self._sync_visualizer_widget()
+            self.update()
         logger.info("[ORACLE] Skin config reloaded for '%s'", self._skin_folder)
 
     def _on_direct_oracle_change(self, skin_name: str):
@@ -245,9 +254,10 @@ class OracleSkinMixin:
         self._stop_all_animation()
 
         hook = self._event_dispatcher.get_current_hook()
-        response = self._skin_config.events.get(hook) or self._skin_config.events.get("idle")
-        if response:
-            self._play_animation(response, self._lip_sync.effective_animation(hook, response.animation))
+        if self._skin_config.type != "visualizer":
+            response = self._skin_config.events.get(hook) or self._skin_config.events.get("idle")
+            if response:
+                self._play_animation(response, self._lip_sync.effective_animation(hook, response.animation))
         self._schedule_hot_animation_preload()
 
         # No idle ring — GlowEngine + hooks own visible glow; non-zero alpha here caused a gray rim.
@@ -255,11 +265,17 @@ class OracleSkinMixin:
 
         # Apply geometry (padding, mask, container shape) for the new skin type
         self._apply_skin_geometry()
+        self._sync_visualizer_widget()
+        if getattr(self, "_visualizer_widget", None) is not None and self._skin_config.type == "visualizer":
+            self._visualizer_widget.set_hook_state(hook)
 
         # Apply unfocused opacity for the new skin
         self._apply_unfocused_opacity()
 
         self.update()
+        refresh_menu = getattr(self, "_update_skin_submenu_items", None)
+        if callable(refresh_menu):
+            refresh_menu()
 
         logger.info("Switched to skin: %s (type=%s)", self._skin_config.name, self._skin_config.type)
 
@@ -331,20 +347,25 @@ class OracleSkinMixin:
                 logger.debug("Playing transition: %s", transition_file)
 
         # 2. Switch main animation (skip if same file already playing)
-        lip_sync = getattr(self, "_lip_sync", None)
-        if lip_sync is not None:
-            lip_sync.set_active_hook(new_hook)
-            effective_animation = lip_sync.effective_animation(new_hook, response.animation)
+        vis_widget = getattr(self, "_visualizer_widget", None)
+        if self._skin_config.type == "visualizer":
+            if vis_widget is not None:
+                vis_widget.set_hook_state(new_hook)
         else:
-            effective_animation = response.animation
-        anim_path = os.path.join(AVATARS_DIR, self._skin_folder, effective_animation)
-        current_anim = getattr(self, '_current_anim_path', None)
-        if anim_path != current_anim:
-            self._play_animation(response, animation_override=effective_animation)
-        elif lip_sync is not None and getattr(self, "_last_raw_skin_pixmap", None) is not None:
-            # Same base animation stays playing (e.g. idle.webm -> talking); refresh
-            # the displayed frame immediately so lip-sync engages or clears cleanly.
-            self._render_skin_pixmap(self._last_raw_skin_pixmap, advance_lip_sync=False)
+            lip_sync = getattr(self, "_lip_sync", None)
+            if lip_sync is not None:
+                lip_sync.set_active_hook(new_hook)
+                effective_animation = lip_sync.effective_animation(new_hook, response.animation)
+            else:
+                effective_animation = response.animation
+            anim_path = os.path.join(AVATARS_DIR, self._skin_folder, effective_animation)
+            current_anim = getattr(self, '_current_anim_path', None)
+            if anim_path != current_anim:
+                self._play_animation(response, animation_override=effective_animation)
+            elif lip_sync is not None and getattr(self, "_last_raw_skin_pixmap", None) is not None:
+                # Same base animation stays playing (e.g. idle.webm -> talking); refresh
+                # the displayed frame immediately so lip-sync engages or clears cleanly.
+                self._render_skin_pixmap(self._last_raw_skin_pixmap, advance_lip_sync=False)
 
         # 3. Apply glow via GlowEngine. When hands-free is on and this hook has
         # no glow of its own (thinking / tts_response), keep the continuous-mode
@@ -399,13 +420,19 @@ class OracleSkinMixin:
             lip_sync.bind_clip_frames(clip_path, frames)
 
     def push_tts_levels(self, levels, bands=None, hop_ms=20, play_at=None):
-        """Feed live 20 ms TTS loudness + 3-band spectrum into avatar lip-sync."""
+        """Feed live 20 ms TTS loudness + 3-band spectrum into avatar lip-sync and visualizer skins."""
         lip_sync = getattr(self, "_lip_sync", None)
         if lip_sync is not None:
             lip_sync.push_levels(levels, bands=bands, hop_ms=hop_ms, play_at=play_at)
+        vis_widget = getattr(self, "_visualizer_widget", None)
+        if vis_widget is not None and self._skin_config is not None and self._skin_config.type == "visualizer":
+            vis_widget.push_tts_levels(levels, bands=bands, hop_ms=hop_ms, play_at=play_at)
 
     def reset_lip_sync(self):
-        """Snap mouth cleanly back to closed when TTS playback stops."""
+        """Snap mouth cleanly back to closed and calm visualizer audio when TTS playback stops."""
+        vis_widget = getattr(self, "_visualizer_widget", None)
+        if vis_widget is not None:
+            vis_widget.reset_audio()
         lip_sync = getattr(self, "_lip_sync", None)
         if lip_sync is not None:
             lip_sync.reset()
@@ -507,12 +534,37 @@ class OracleSkinMixin:
             self._webm_view.hide()
         self._current_anim_path = None
 
+    def _sync_visualizer_widget(self):
+        """Show and configure the procedural VisualizerWidget when a visualizer skin is active."""
+        if self._skin_config is not None and self._skin_config.type == "visualizer":
+            if getattr(self, "_visualizer_widget", None) is None:
+                from distr.gui.oracle.visualizer_widget import VisualizerWidget
+                self._visualizer_widget = VisualizerWidget(self._skin_config.visualization, parent=self.round_container)
+            else:
+                self._visualizer_widget.set_config(self._skin_config.visualization)
+            self._stop_all_animation()
+            self.gif_label.clear()
+            self.gif_label.hide()
+            self._visualizer_widget.setGeometry(0, 0, self.round_container.width(), self.round_container.height())
+            self._visualizer_widget.show()
+            self._visualizer_widget.start()
+            if hasattr(self, "_loading_label") and getattr(self, "_startup_loading", False):
+                self._loading_label.raise_()
+        else:
+            vis_widget = getattr(self, "_visualizer_widget", None)
+            if vis_widget is not None:
+                vis_widget.stop()
+                vis_widget.hide()
+            self.gif_label.show()
+
     def _play_animation(self, response, animation_override=None):
         """Play the animation from an EventResponse.
 
         Passes chroma_key from the skin rendering config to the AnimationPlayer
         so WebM frames get background removal at extraction time.
         """
+        if self._skin_config is not None and self._skin_config.type == "visualizer":
+            return
         anim_name = animation_override or response.animation
         anim_path = os.path.join(AVATARS_DIR, self._skin_folder, anim_name)
         if not os.path.isfile(anim_path):
@@ -572,9 +624,10 @@ class OracleSkinMixin:
             return
 
         r = self._skin_config.rendering
-        has_border = r.border
-        has_shadow = r.shadow
-        is_round = r.shape == "round"
+        is_visualizer = self._skin_config.type == "visualizer"
+        has_border = False if is_visualizer else r.border
+        has_shadow = False if is_visualizer else r.shadow
+        is_round = (not is_visualizer) and r.shape == "round"
 
         if has_border or has_shadow:
             self.shadow_size = max(3, int(self.content_size * 0.033))
@@ -583,26 +636,41 @@ class OracleSkinMixin:
             self.shadow_size = 0
             self.stroke_width = 0
 
-        self.total_size = self.content_size + 2 * (self.shadow_size + self.stroke_width)
+        content_w = self.content_size
+        content_h = self.content_size
+        if is_visualizer and self._skin_config.visualization is not None:
+            vis = self._skin_config.visualization
+            ratio = float(vis.aspect_ratio or 1.0)
+            if vis.shape == "oval" and abs(ratio - 1.0) < 0.05:
+                ratio = 1.4
+            ratio = max(0.5, min(2.2, ratio))
+            content_w = max(80, int(round(self.content_size * ratio)))
 
-        logger.debug("_apply_skin_geometry: content_size=%d total_size=%d border=%s shadow=%s round=%s",
-                     self.content_size, self.total_size, has_border, has_shadow, is_round)
+        total_w = content_w + 2 * (self.shadow_size + self.stroke_width)
+        total_h = content_h + 2 * (self.shadow_size + self.stroke_width)
+        self.total_size = max(total_w, total_h)
+
+        logger.debug("_apply_skin_geometry: content=%dx%d total=%dx%d border=%s shadow=%s round=%s",
+                     content_w, content_h, total_w, total_h, has_border, has_shadow, is_round)
 
         # Resize window
-        self.setFixedSize(self.total_size, self.total_size)
+        self.setFixedSize(total_w, total_h)
 
         # Reposition container and label
         offset = self.shadow_size + self.stroke_width
-        self.round_container.setGeometry(offset, offset, self.content_size, self.content_size)
-        self.gif_label.setGeometry(0, 0, self.content_size, self.content_size)
+        self.round_container.setGeometry(offset, offset, content_w, content_h)
+        self.gif_label.setGeometry(0, 0, content_w, content_h)
+        vis_widget = getattr(self, "_visualizer_widget", None)
+        if vis_widget is not None:
+            vis_widget.setGeometry(0, 0, content_w, content_h)
         if hasattr(self, "_loading_label"):
-            self._loading_label.setGeometry(0, 0, self.content_size, self.content_size)
+            self._loading_label.setGeometry(0, 0, content_w, content_h)
             if getattr(self, "_startup_loading", False):
                 self._loading_label.raise_()
 
         # Resize WebMView if it exists
         if self._webm_view is not None:
-            self._webm_view.set_size(self.content_size, self.content_size)
+            self._webm_view.set_size(content_w, content_h)
 
         # Update round container shape (drives ellipse clip vs no clip)
         self.round_container.set_round(is_round)
@@ -613,9 +681,12 @@ class OracleSkinMixin:
         else:
             self.gif_label.setStyleSheet("")
 
-        # Apply mask
-        if self._render_strategy is not None:
-            mask = self._render_strategy.create_mask(self.total_size, self.total_size)
+        # Apply mask (visualizer skins use smooth antialiased QPainterPath clipping,
+        # not a 1-bit window mask, to avoid jagged macOS edges)
+        if is_visualizer:
+            self.clearMask()
+        elif self._render_strategy is not None:
+            mask = self._render_strategy.create_mask(total_w, total_h)
             self.setMask(mask)
 
     def _update_tray_icon_for_event(self, tray_icon_name: str):

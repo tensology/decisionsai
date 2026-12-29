@@ -635,3 +635,35 @@ def test_editing_approved_content_requires_approval_of_the_new_revision(plan_wor
     revised = planning_workspace.update_item(item["id"], status="approved", content="Changed requirements", expected_revision=approved["revision_count"])
     assert revised["status"] == "draft"
     assert planning_workspace.list_revisions(item["id"])[1]["status"] == "approved"
+
+def test_existing_inventory_open_is_read_only(scoped_outline_plan, plan_workspace_db, tmp_path, monkeypatch):
+    import json
+    from distr.core.planning import sitemap_overview, project_scan
+    client, path, scope, headers = scoped_outline_plan
+    pid = scope['project_id']
+    inv = dict(project=pid, name='Compact Plan', dry_runs=['current'],
+               templates=[dict(id='a', route='/shop/orders', routes=['/shop/orders','/orders'],
+                               access='customer', named_destinations=['/my-orders'])],
+               matrix=[dict(id='a',kind='screen',template_id='a'),dict(id='api',kind='api',route='/api')])
+    folder = tmp_path/'page-inventory-phase1'
+    folder.mkdir()
+    (folder/f'project-{pid}.json').write_text(json.dumps(inv))
+    monkeypatch.setattr(sitemap_overview,'ROOT',tmp_path)
+    def forbidden(*args, **kw):
+        pytest.fail('Read operation attempted to change project state')
+    for name in ['ensure_plan_scaffold','start_background_scan','ensure_workspace','materialize_project_scan']:
+        monkeypatch.setattr(planning_workspace, name, forbidden)
+    monkeypatch.setattr(project_scan, 'ensure_sitemap_cache', forbidden)
+    data = planning_workspace.open_project_plan(board_key=f"decisions:{scope['board_id']}",
+            board_provider='decisions',board_name='Phone plan',project_id=pid,defer_scan=True)
+    assert data['has_site_map']
+    response = client.get(path+'/site-map',headers=headers)
+    assert response.status_code == 200
+    result = response.json()
+    assert result['pages'][0]['aliases']==['/shop/orders','/orders','/my-orders']
+    assert result['technical'][0]['route']=='/api'
+    assert result['stale']==['States','Journeys','Outlines']
+    assert client.get(path+'/site-map/images/'+'a'*64,headers=headers).status_code==404
+    inv['name']='Different project'
+    (folder/f'project-{pid}.json').write_text(json.dumps(inv))
+    assert client.get(path+'/site-map',headers=headers).status_code==404

@@ -14,6 +14,10 @@ function liveShotSet(workspace) {
     };
     for (const [name, meta] of Object.entries(shots)) {
         if (!meta || !(meta.image || meta.thumb)) continue;
+        // Older captures can show a login redirect under the requested page's name.
+        const status = meta.health?.status_code;
+        if (workspace.has_site_map && (meta.current === false || !(status >= 200 && status < 300)
+            || meta.health?.redirected_to_login !== false)) continue;
         const shot = {
             image: meta.thumb || (meta.image ? `${meta.image}?thumb=1` : ''),
             full: meta.image || '',
@@ -33,6 +37,8 @@ function liveShotSet(workspace) {
 
 export function pageCaptureFor(workspace) {
     const live = liveShotSet(workspace);
-    if (!Object.keys(live.pages).length) return null;
+    if (workspace?.interface_outlines && Object.keys(workspace.interface_outlines).length)
+        live.outlines = workspace.interface_outlines;
+    if (!Object.keys(live.pages).length && !live.outlines) return null;
     return live;
 }

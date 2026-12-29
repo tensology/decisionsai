@@ -97,6 +97,14 @@ async function loadGeneralSettings() {
         }
         const seasonalSelect = document.getElementById('seasonal_composer_theme');
         if (seasonalSelect) seasonalSelect.value = settings.seasonal_composer_theme || 'auto';
+        const queueArchiveInput = document.getElementById('queue_auto_archive_every');
+        if (queueArchiveInput) {
+            queueArchiveInput.value = String(
+                settings.queue_auto_archive_every === undefined || settings.queue_auto_archive_every === null
+                    ? 5
+                    : settings.queue_auto_archive_every
+            );
+        }
 
         const uiLangSelect = document.getElementById('ui_language');
         if (uiLangSelect) {
@@ -238,6 +246,13 @@ async function saveGeneralSettings(opts) {
             default_project_editor: (document.getElementById('default_project_editor') || {}).value || 'codex',
             owner_display_name: ((document.getElementById('owner_display_name') || {}).value || '').trim(),
             seasonal_composer_theme: (document.getElementById('seasonal_composer_theme') || {}).value || 'auto',
+            queue_auto_archive_every: Math.max(
+                0,
+                Math.min(
+                    100,
+                    parseInt((document.getElementById('queue_auto_archive_every') || {}).value ?? '5', 10) || 0
+                )
+            ),
             listening_state: listeningState,
             voice_provider: voiceProvider,
             playback_speed: parseFloat(document.getElementById('playback_speed').value),
