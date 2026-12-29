@@ -48,6 +48,7 @@ class BackgroundChainRunner:
         """
         self.service = service
         self.messages = messages_snapshot  # Our own copy — we mutate this
+        self._attached_image = getattr(service, "_uploaded_image_path", None)
         self.tools_list = tools_list
         self.chat_id = chat_id
         self.event_queue = event_queue
@@ -130,6 +131,8 @@ class BackgroundChainRunner:
 
             # If LLM returned text but no more tool calls — we're done
             if not follow_up_tool_calls and full_content:
+                from distr.core.agent.tools.vision.turn_image import image_error_reply
+                full_content = image_error_reply(self.messages) or full_content
                 await self._announce_result(full_content)
                 return
 
@@ -342,7 +345,10 @@ class BackgroundChainRunner:
                         },
                     )
                 try:
-                    safe_func_args = self.service._normalize_tool_kwargs(tool, func_args)
+                    from distr.core.agent.tools.vision.turn_image import with_turn_image
+                    safe_func_args = self.service._normalize_tool_kwargs(
+                        tool, with_turn_image(self.service, tool, func_args, captured=getattr(self, "_attached_image", None))
+                    )
                     loop = asyncio.get_running_loop()
                     result = await loop.run_in_executor(
                         None, lambda t=tool, a=safe_func_args: t._run(**a)
@@ -412,7 +418,10 @@ class BackgroundChainRunner:
                             },
                         )
                     try:
-                        matched_args = self.service._normalize_tool_kwargs(matched, matched_args)
+                        from distr.core.agent.tools.vision.turn_image import with_turn_image
+                        matched_args = self.service._normalize_tool_kwargs(
+                            matched, with_turn_image(self.service, matched, matched_args, captured=getattr(self, "_attached_image", None))
+                        )
                         result = matched._run(**matched_args)
                     except Exception as e:
                         result = f"Error: {e}"

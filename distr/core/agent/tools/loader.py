@@ -231,7 +231,7 @@ def _get_tool_definitions(
                 confirmation_results_dict=confirmation_results_dict,
             ),
         ),
-        ("ImageGeneratorTool", {}),
+        ("ImageGeneratorTool", dict(llm_service=llm_service, event_queue=event_queue)),
         ("VideoGeneratorTool", {}),
         # Wake Up
         ("WakeUpTool", {}),

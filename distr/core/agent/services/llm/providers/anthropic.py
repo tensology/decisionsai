@@ -187,6 +187,8 @@ class AnthropicLLMService(BaseLLMService):
 
     async def _generate_response(self):
         """Generate LLM response using Anthropic streaming API with multi-step tool chaining."""
+        from distr.core.agent.tools.vision.turn_image import bind_image_tools
+        bind_image_tools(self)
         import time as _time
         from distr.core.project_cli_backends.progress_watch import ProgressStopped, ProgressWatch
 

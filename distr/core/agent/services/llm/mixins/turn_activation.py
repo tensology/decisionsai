@@ -55,6 +55,8 @@ class TurnActivationMixin:
 
         self._is_telegram_request = is_telegram
         self._uploaded_image_path = uploaded_image_path
+        from distr.core.agent.tools.vision.turn_image import bind_image_tools
+        bind_image_tools(self)
         self._telegram_input_type = telegram_input_type if telegram_input_type in ("text", "voice") else None
         self._external_surface = str(external_surface or '').strip().lower() or None
         self._external_request_id = str(external_request_id or '').strip() or None

@@ -13,6 +13,8 @@ from typing import Optional, Any
 from pathlib import Path
 
 from langchain.tools import BaseTool
+
+from distr.core.agent.tools.vision.turn_image import get_turn_attached_image, report_image_code_errors
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -137,6 +139,7 @@ class VisionAnalyzerTool(BaseTool):
         super().__init__(**kwargs)
         self.llm_service = llm_service
     
+    @report_image_code_errors("Image analysis")
     def _run(self, prompt: str = "", file_path: Optional[str] = None, **kwargs) -> str:
         """
         Analyze an image file.
@@ -177,9 +180,13 @@ class VisionAnalyzerTool(BaseTool):
                 prompt = "What do you see in this image? Provide a detailed description."
         
         # Determine which file to analyze
+        attached_image = get_turn_attached_image(self, kwargs)
         image_path = None
         
-        if file_path:
+        if attached_image:
+            image_path = attached_image
+            logger.info(f"VisionAnalyzer: Using current turn's attached image: {image_path}")
+        elif file_path:
             # Explicit path provided
             file_path = os.path.expanduser(str(file_path).strip())
             if not os.path.exists(file_path):

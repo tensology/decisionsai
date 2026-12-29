@@ -358,6 +358,8 @@ class OpenAICompatibleLLMService(
     async def _run_tool_with_timeout(self, tool, func_args: dict, func_name: str):
         """Run a blocking tool in the executor with a hard timeout."""
         loop = asyncio.get_running_loop()
+        from distr.core.agent.tools.vision.turn_image import with_turn_image
+        func_args = with_turn_image(self, tool, func_args)
         watch = getattr(self, "_run_progress_watch", None)
         if watch is not None:
             safe_func_args = self._normalize_tool_kwargs(tool, func_args)
@@ -410,6 +412,8 @@ class OpenAICompatibleLLMService(
         logger.info("%s: _generate_response() started (_speaker_enabled=%s)", self.SERVICE_NAME, self._speaker_enabled)
 
         self._propagate_telegram_flags()
+        from distr.core.agent.tools.vision.turn_image import bind_image_tools
+        bind_image_tools(self)
         _queue_job_id = None
         try:
             from distr.core.initiative.arrival import mark_turn_started
@@ -1639,6 +1643,8 @@ class OpenAICompatibleLLMService(
         stream = OpenAICompatibleLLMService._iter_stream_with_retry(
             self, messages, tools_list=tools_list, max_retries=3
         )
+        from distr.core.agent.tools.vision.turn_image import image_error_reply
+        image_failure_reply = image_error_reply(getattr(self, "_messages", None))
         suppress_direct_speech_completion = (
             OpenAICompatibleLLMService._last_tool_result_is_direct_speech_ack(self)
         )
@@ -1691,6 +1697,7 @@ class OpenAICompatibleLLMService(
                         and not tool_call_detected
                         and not suppress_direct_speech_completion
                         and not suppress_chat_stream
+                        and not image_failure_reply
                     ):
                         from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
                         display_chunk = clean_model_text_for_chat(c, strip_whitespace=False)
@@ -1729,6 +1736,10 @@ class OpenAICompatibleLLMService(
                     self.event_queue.put(('chat_stream_token', {'token': display}), block=False)
 
         tool_calls = self._sanitize_tool_calls(tool_calls)
+        if image_failure_reply and not tool_calls:
+            content = image_failure_reply
+            if self.event_queue and not suppress_chat_stream:
+                self.event_queue.put(('chat_stream_token', {'token': content}), block=False)
         return content, tool_calls
 
     async def _execute_chained_tools(self, tool_calls, follow_up_content):
@@ -2222,7 +2233,8 @@ class OpenAICompatibleLLMService(
         """
         import threading
 
-        content = OpenAICompatibleLLMService._ground_follow_up_content(self, content)
+        from distr.core.agent.tools.vision.turn_image import image_error_reply
+        content = image_error_reply(getattr(self, "_messages", None)) or OpenAICompatibleLLMService._ground_follow_up_content(self, content)
         if not content:
             return
 

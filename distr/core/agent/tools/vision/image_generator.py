@@ -16,6 +16,11 @@ from pathlib import Path
 from datetime import datetime
 
 from langchain.tools import BaseTool
+
+from distr.core.agent.tools.vision.turn_image import (
+    CODE_ERRORS, bound_image_service, code_error_message,
+    get_turn_attached_image, report_image_code_errors,
+)
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -239,10 +244,21 @@ class ImageGeneratorTool(BaseTool):
     # Class variable for storing the last generated image path (accessible cross-thread)
     _last_generated_image: Optional[str] = None
     
-    def __init__(self, llm_service=None, **kwargs):
+    _event_queue = None
+
+    def __init__(self, llm_service=None, event_queue=None, **kwargs):
         super().__init__(**kwargs)
         self._llm_service = llm_service
+        if event_queue is None and llm_service is not None:
+            event_queue = getattr(llm_service, "event_queue", None)
+        self._event_queue = event_queue
         self._last_error = None  # Store last error message for user-friendly reporting
+
+    def _record_code_error(self, exc):
+        if isinstance(exc, CODE_ERRORS):
+            message = code_error_message("Image generation", exc)
+            self._code_error = message
+            self._last_error = message
     
     def _resolve_image_provider_candidates(self) -> list[tuple[str, str]]:
         """Return prioritized (provider, model) candidates from configured settings.
@@ -362,6 +378,7 @@ class ImageGeneratorTool(BaseTool):
             return None
         except Exception as e:
             logger.error(f"Error generating image with OpenAI: {e}")
+            self._record_code_error(e)
             return None
     
     def _generate_with_ollama(self, prompt: str, model: str, reference_images: Optional[List[str]] = None, style: Optional[str] = None) -> Optional[str]:
@@ -421,6 +438,7 @@ class ImageGeneratorTool(BaseTool):
             return None
         except Exception as e:
             logger.error(f"Error generating image with Ollama: {e}")
+            self._record_code_error(e)
             return None
     
     def _generate_with_openrouter_images_endpoint(
@@ -475,6 +493,7 @@ class ImageGeneratorTool(BaseTool):
             return None
         except Exception as exc:
             logger.debug("OpenRouter /api/v1/images fallback failed for %s: %s", model, exc)
+            self._record_code_error(exc)
             return None
 
     def _generate_with_openrouter(self, prompt: str, model: str, reference_images: Optional[List[str]] = None, style: Optional[str] = None) -> Optional[str]:
@@ -656,6 +675,7 @@ class ImageGeneratorTool(BaseTool):
         except Exception as e:
             logger.error(f"OpenRouter image generation failed: Unexpected error - {type(e).__name__}: {str(e)}", exc_info=True)
             self._last_error = f"Unexpected error: {str(e)}"
+            self._record_code_error(e)
             return None
     
     def _generate_with_anthropic(self, prompt: str, reference_images: Optional[List[str]] = None, style: Optional[str] = None) -> Optional[str]:
@@ -685,6 +705,7 @@ class ImageGeneratorTool(BaseTool):
         except Exception as e:
             logger.error("Error generating image with Pixazo: %s", e)
             self._last_error = str(e)
+            self._record_code_error(e)
             return None
 
     def _generate_with_kie(self, prompt: str, model: str, style: Optional[str] = None) -> Optional[str]:
@@ -706,8 +727,10 @@ class ImageGeneratorTool(BaseTool):
         except Exception as e:
             logger.error("Error generating image with Kie.ai: %s", e)
             self._last_error = str(e)
+            self._record_code_error(e)
             return None
 
+    @report_image_code_errors("Image generation")
     def _run(self, prompt: str = "", output_path: Optional[str] = None, reference_images: Optional[str] = None, style: Optional[str] = None, **kwargs) -> str:
         """
         Generate an image based on the prompt.
@@ -725,20 +748,27 @@ class ImageGeneratorTool(BaseTool):
         # During interactive live agent turns (when event_queue is wired and not already
         # executing inside a background worker), enqueue heavy image generation so the
         # agent responds immediately and never stalls in 'thinking'.
-        if self._event_queue is not None and not kwargs.get("_sync_execution"):
+        attached_image = get_turn_attached_image(self, kwargs)
+        event_queue = getattr(self, "_event_queue", None)
+        service = getattr(self, "_llm_service", None) or bound_image_service(self)
+        if event_queue is None:
+            bound_service = bound_image_service(self)
+            if bound_service is not None:
+                event_queue = getattr(bound_service, "event_queue", None)
+        if event_queue is not None and not kwargs.get("_sync_execution"):
             import threading
             from distr.core.agent.job_queue import get_agent_job_queue
 
             last_user = str(kwargs.get("last_user_message") or "")
             is_tg = bool(
                 getattr(threading.current_thread(), "telegram_request", False)
-                or (self._llm_service and getattr(self._llm_service, "_is_telegram_request", False))
+                or (service and getattr(service, "_is_telegram_request", False))
             )
             deliver_tg = is_tg or ("telegram" in last_user.lower())
             chat_id = None
-            if self._llm_service and getattr(self._llm_service, "chat_manager", None):
+            if service and getattr(service, "chat_manager", None):
                 try:
-                    chat_id = self._llm_service.chat_manager.get_current_chat()
+                    chat_id = service.chat_manager.get_current_chat()
                 except Exception:
                     chat_id = None
 
@@ -753,6 +783,7 @@ class ImageGeneratorTool(BaseTool):
                     reference_images=reference_images,
                     style=style,
                     _sync_execution=True,
+                    _turn_image_snapshot=(attached_image,),
                 )
                 if res_text.startswith("Error:"):
                     return {"success": False, "error": res_text}
@@ -771,7 +802,7 @@ class ImageGeneratorTool(BaseTool):
                 kind="image",
                 chat_id=chat_id,
                 deliver_to_telegram=deliver_tg,
-                event_queue=self._event_queue,
+                event_queue=event_queue,
             )
             dest_note = " and will send it to Telegram automatically" if deliver_tg else ""
             return (
@@ -789,6 +820,7 @@ class ImageGeneratorTool(BaseTool):
         
         # Get reference images - ONLY if explicitly provided or user asks to use/edit/regenerate reference
         ref_images = []
+        self._code_error = None
         prompt_lower = prompt.lower()
         wants_reference = any(
             word in prompt_lower
@@ -819,7 +851,10 @@ class ImageGeneratorTool(BaseTool):
             )
         )
         
-        if reference_images:
+        if attached_image:
+            ref_images = [attached_image]
+            logger.info("ImageGenerator: Using current turn's attached image: %s", attached_image)
+        elif reference_images:
             # Parse comma-separated list - explicitly provided
             ref_images = [img.strip() for img in reference_images.split(',') if img.strip()]
             logger.info(f"Using {len(ref_images)} explicitly provided reference image(s)")
@@ -906,6 +941,9 @@ class ImageGeneratorTool(BaseTool):
             logger.error(f"ImageGenerator: Failed to generate image with {image_provider} (model: {image_model}). Check logs above for detailed error information.")
             
             # Use stored error message if available
+            if getattr(self, "_code_error", None):
+                self._last_error = self._code_error
+                self._code_error = None
             if hasattr(self, '_last_error') and self._last_error:
                 error_msg = f"Error: {self._last_error}"
                 # Clear the stored error

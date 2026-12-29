@@ -17,6 +17,8 @@ import re
 import shutil
 import tempfile
 import threading
+
+from distr.core.agent.tools.vision.turn_image import get_turn_attached_image, report_image_code_errors
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Any
@@ -1925,6 +1927,7 @@ class ScreenshotAnalyzerTool(BaseTool):
     # Main entry point
     # ------------------------------------------------------------------
 
+    @report_image_code_errors("Image analysis")
     def _run(self, prompt: str = "", region: Optional[str] = None, **kwargs) -> str:
         """
         Capture screenshot(s) and analyze them.
@@ -2145,7 +2148,11 @@ class ScreenshotAnalyzerTool(BaseTool):
         # ── Check for uploaded Telegram image ──
         screenshot_paths: list[str] = []
         has_uploaded_image = False
-        if is_telegram:
+        attached_image = get_turn_attached_image(self, kwargs)
+        if attached_image and not is_action_request:
+            screenshot_paths = [attached_image]
+            has_uploaded_image = True
+        elif is_telegram:
             uploaded = getattr(threading.current_thread(), 'telegram_uploaded_image', None)
             if uploaded and os.path.exists(uploaded):
                 screenshot_paths = [uploaded]
