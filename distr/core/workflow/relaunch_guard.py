@@ -64,6 +64,26 @@ def latest_thread_run(chat_id: int, workflow_id: int) -> dict[str, Any] | None:
         }
 
 
+def _is_auto_selected_route(route: dict[str, Any]) -> bool:
+    source = str(route.get("source") or "").strip().lower()
+    return bool(route.get("auto_detected")) or source in {"auto_step_role", "run_coordination_plan"} or source.startswith(
+        "workflow_policy_"
+    )
+
+
+def _manual_thread_route(run_data: dict[str, Any]) -> bool:
+    for key in ("thread_route", "model_route"):
+        route = run_data.get(key)
+        if isinstance(route, dict) and str(route.get("route_mode") or "").strip().lower() == "manual":
+            return True
+    route = run_data.get("execution_route")
+    return (
+        isinstance(route, dict)
+        and str(route.get("route_mode") or "").strip().lower() == "manual"
+        and str(route.get("source") or "").strip().lower() == "thread_model_route"
+    )
+
+
 def relaunch_decision(chat_id: int, workflow_id: int, message: str) -> dict[str, Any]:
     """Decide whether a thread message may start a new workflow run.
 
@@ -83,6 +103,12 @@ def relaunch_decision(chat_id: int, workflow_id: int, message: str) -> dict[str,
         if key in previous and previous[key] not in (None, "", {}, [])
     }
     if is_explicit_workflow_resume(message):
+        route = inherit.get("execution_route")
+        if isinstance(route, dict) and _is_auto_selected_route(route) and not _manual_thread_route(previous):
+            # A fresh run re-plans its routes from the current workflow and step
+            # settings. Carrying the stopped run's Auto-selected route forward
+            # would pin, for example, a free local model the settings no longer pick.
+            inherit.pop("execution_route", None)
         return {
             "allow": True,
             "notice": "",

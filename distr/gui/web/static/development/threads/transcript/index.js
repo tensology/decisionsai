@@ -873,7 +873,10 @@ export function createThreadsTranscript({ context, actions, el, token }) {
                 <div class="dev-approval-actions"><button type="button" class="dev-approval-approve" data-ticket-go-approve data-chat-id="${actions.escapeHtml(String(chat.id || ''))}">Accept and start</button></div>
             </div></article>`;
         }
-        if (status === 'failed' && ticketId) {
+        const cancelledRun = context.currentWorkflowRun;
+        const cancelledWorkflowRun = Boolean(cancelledRun && Number(cancelledRun.chat_id) === Number(chat.id)
+            && ['cancelled', 'canceled'].includes(String(cancelledRun.status || '').toLowerCase()));
+        if ((status === 'failed' || (cancelledWorkflowRun && !['initializing', 'queued', 'running', 'waiting'].includes(status))) && ticketId) {
             const ticketLane = String(
                 context.controlState?.controls?.ticket_lane
                 || context.controlState?.ticket_lane

@@ -172,6 +172,13 @@ def dispatch_work_item(
 
                 if ticket_id is not None:
                     from distr.core.work_intake.service import ticket_execution_precondition_error
+                    resumed_from = queue_metadata.get("resumed_from_run_id")
+                    if resumed_from and not queued and source_type not in {"automation", "initiative"}:
+                        # An explicit resume/retry in the thread after the last run
+                        # was cancelled starts a fresh run instead of being refused.
+                        from distr.core.work_intake.service import prepare_cancelled_ticket_retry
+                        if prepare_cancelled_ticket_retry(db, ticket_id, resumed_from):
+                            db.commit()
                     error = ticket_execution_precondition_error(db, ticket_id,
                         chat_id=chat_id if not queued and source_type not in {"automation", "initiative"} else None)
                     if isinstance(error, dict):

@@ -111,6 +111,87 @@ def _distinct_evaluator(
     return {}
 
 
+def _evaluator_free_local_opt_in(workflow_settings: dict[str, Any], config: dict[str, Any]) -> bool:
+    policy = {**workflow_settings, **_dict(config.get("model_policy"))}
+
+    def enabled(value: Any) -> bool:
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    return any(enabled(policy.get(key)) for key in ("prefer_free_local", "prefer_local", "free_only")) or (
+        str(policy.get("preference") or policy.get("model_policy_preference") or "").strip().lower()
+        in {"free", "local", "free_local"}
+    )
+
+
+def _usable_complexity_evaluator(route: dict[str, Any]) -> bool:
+    from distr.core.project_cli_backends.model_policy import _FREE_PROVIDERS, route_is_free_model
+
+    provider = str(route.get("model_provider") or route.get("provider") or "").strip().lower()
+    backend = str(route.get("backend") or "").strip().lower()
+    model = str(route.get("model") or "").strip().lower()
+    return (
+        _validator_capable(route)
+        and provider not in _FREE_PROVIDERS
+        and backend not in _FREE_PROVIDERS
+        and not route_is_free_model(route)
+        and not model.endswith("/free")
+    )
+
+
+def _complexity_evaluator_route(
+    settings: dict[str, Any],
+    complexity: str,
+    primary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Use Settings > LLMs > Development complexity routing for evaluation."""
+    from distr.core.kanban.ticket_policy import normalize_ticket_complexity, tier_auto_enabled
+
+    level = normalize_ticket_complexity(complexity)
+    configured = {
+        "backend": str(settings.get(f"project_cli_{level}_backend") or "").strip().lower(),
+        "model_provider": str(
+            settings.get(f"project_cli_{level}_model_provider")
+            or settings.get(f"project_cli_{level}_provider")
+            or ""
+        ).strip().lower(),
+        "model": str(settings.get(f"project_cli_{level}_model") or "").strip(),
+    }
+    if not tier_auto_enabled(level, settings) and _usable_complexity_evaluator(configured):
+        selected = configured
+    else:
+        fallback = {
+            "backend": str(settings.get(f"project_cli_{level}_fallback_backend") or "").strip().lower(),
+            "model_provider": str(settings.get(f"project_cli_{level}_fallback_model_provider") or "").strip().lower(),
+            "model": str(settings.get(f"project_cli_{level}_fallback_model") or "").strip(),
+        }
+        primary = primary or {}
+        if _usable_complexity_evaluator(fallback):
+            selected = fallback
+        elif (
+            str(primary.get("model_provider") or "").strip().lower() == "openrouter"
+            and _usable_complexity_evaluator(primary)
+        ):
+            selected = {
+                "backend": primary.get("backend") or "pi",
+                "model_provider": "openrouter",
+                "model": primary["model"],
+            }
+        else:
+            selected = {
+                "backend": "pi",
+                "model_provider": "openrouter",
+                "model": "deepseek/deepseek-v4.1-flash-1214",
+            }
+    return {
+        **selected,
+        "complexity": level,
+        "policy_source": "configured_complexity_route",
+        "rationale": f"Evaluation uses the configured Development route for {level} complexity.",
+    }
+
+
 def _review_mode(*, role: str, complexity: str, risk_level: str, config: dict[str, Any]) -> str:
     requested = str(config.get("review_mode") or "").strip().lower()
     if requested in {"deterministic", "independent", "dual"}:
@@ -396,7 +477,20 @@ def build_run_coordination_plan(
             else "deterministic"
         )
         evaluators: list[dict[str, Any]] = []
-        if requested_review_mode in {"independent", "dual"}:
+        use_complexity_evaluator = not _evaluator_free_local_opt_in(workflow_settings, config)
+        evaluator_complexity = str(run_data.get("ticket_complexity") or "").strip().lower()
+        if evaluator_complexity not in {"low", "medium", "high"}:
+            evaluator_complexity = complexity if complexity in {"low", "medium", "high"} else "medium"
+        if requested_review_mode in {"independent", "dual"} and use_complexity_evaluator:
+            count = 2 if requested_review_mode == "dual" and max_parallel_evaluators > 1 else 1
+            for evaluator_index in range(count):
+                evaluator = _complexity_evaluator_route(settings, evaluator_complexity, primary)
+                evaluator["source"] = (
+                    "coordination_second_evaluator" if evaluator_index else "coordination_independent_evaluator"
+                )
+                evaluator["independent_from_step"] = int(step.id)
+                evaluators.append(evaluator)
+        elif requested_review_mode in {"independent", "dual"}:
             candidate = apply_auto_step_role_policy(
                 dict(base_route),
                 workflow=workflow,
@@ -453,6 +547,8 @@ def build_run_coordination_plan(
             "status": "planned",
             "revision": 0,
         }
+        if use_complexity_evaluator:
+            assignment["evaluator_complexity"] = evaluator_complexity
         assignments[str(step.id)] = assignment
         role_routes[role] = primary
         prior_step_id = int(step.id)
@@ -576,6 +672,60 @@ def revise_plan_after_step(
         and requested_review_mode in {"independent", "dual"}
         and _route_identity(previous) == _route_identity(executed)
     ):
+        if target.get("evaluator_complexity"):
+            level = str(target["evaluator_complexity"])
+            existing = [_dict(item) for item in (target.get("evaluation_routes") or [])]
+            resolved = _complexity_evaluator_route(
+                settings or {}, level, existing[0] if existing else previous
+            )
+            # A replanning call without settings still retains the saved evaluation route.
+            if not settings and existing and _usable_complexity_evaluator(existing[0]):
+                resolved = {
+                    key: existing[0][key]
+                    for key in ("backend", "model_provider", "model", "complexity", "policy_source", "rationale")
+                    if key in existing[0]
+                }
+            changed = _route_identity(previous) != _route_identity(resolved)
+            if changed:
+                replacement = {
+                    **resolved,
+                    "source": "coordination_actual_route_replan",
+                    "step_role": target_role,
+                }
+                target.setdefault("planned_route", previous)
+                target["primary_route"] = replacement
+            refreshed = []
+            count = len(existing) or 1
+            for evaluator_index in range(count):
+                evaluator = dict(resolved)
+                evaluator["source"] = (
+                    "coordination_second_evaluator" if evaluator_index else "coordination_independent_evaluator"
+                )
+                evaluator["independent_from_step"] = int(next_step_id)
+                refreshed.append(evaluator)
+            target["evaluation_routes"] = refreshed
+            target["review_mode"] = "dual" if len(refreshed) > 1 else "independent"
+            target.pop("independence_blocked", None)
+            revision = None
+            if changed or existing != refreshed:
+                target["revision"] = int(target.get("revision") or 0) + 1
+                revision = {
+                    "from_step_id": completed_step_id,
+                    "target_step_id": next_step_id,
+                    "previous_route": previous,
+                    "new_route": dict(target["primary_route"]),
+                    "actual_completed_route": executed,
+                    "reason": resolved["rationale"],
+                    "replan_evidence_count": int(target.get("replan_evidence_count") or 0),
+                    "route_changed": changed,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                updated.setdefault("revisions", []).append(revision)
+                updated["updated_at"] = revision["created_at"]
+            assignments[str(next_step_id)] = target
+            updated["assignments"] = assignments
+            return updated, revision
+
         candidates: list[dict[str, Any]] = []
         for candidate in list(target.get("evaluation_routes") or []):
             route = _dict(candidate)

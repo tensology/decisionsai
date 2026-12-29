@@ -230,12 +230,20 @@ def claim_next_chunk(work_item: dict[str, Any], *, worker_id: str = "") -> dict[
         pass
     if work_item.get("state") == "blocked":
         return None
+    running_chunks = [c for c in chunks if str(c.get("status") or "") == "running"]
+    if any(not _chunk_paths(c) for c in running_chunks):
+        return None
+    occupied: list[set[str]] = [_chunk_paths(c) for c in running_chunks]
     for chunk in chunks:
         if str(chunk.get("status") or "pending") != "pending":
             continue
         deps = [str(dep) for dep in (chunk.get("depends_on") or []) if str(dep)]
         if any(str((by_id.get(dep) or {}).get("status") or "") not in PASSED_CHUNK_STATES for dep in deps):
             continue
+        if occupied:
+            paths = _chunk_paths(chunk)
+            if not paths or any(_paths_overlap(paths, other) for other in occupied):
+                continue
         chunk["status"] = "running"
         chunk["started_at"] = _now_iso()
         if worker_id:

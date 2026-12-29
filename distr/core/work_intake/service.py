@@ -481,6 +481,73 @@ def _turn_authorizes_retry(db, ticket, chat_id, turn_id, replacement_owner):
     ))
 
 
+def prepare_cancelled_ticket_retry(db, ticket_id: int, previous_run_id: int) -> bool:
+    """Let an explicit relaunch start a fresh run after the ticket's last run was cancelled.
+
+    Only the ticket's cancelled marker and its dispatch claim on that cancelled run
+    are cleared. The cancelled run, its worker sessions and its history stay as they are.
+    Returns True when the ticket was released for the fresh run.
+    """
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    ticket = db.get(KanbanTicket, int(ticket_id))
+    if ticket is None or ticket.merged_into_ticket_id:
+        return False
+    if str(ticket.workflow_status or "").lower() not in {"cancelled", "canceled"}:
+        return False
+    try:
+        previous_run_id = int(previous_run_id)
+    except (TypeError, ValueError):
+        return False
+    run = db.get(AutoWorkflowRun, previous_run_id)
+    if not run or str(run.status or "").lower() != "cancelled" or run.ticket_id != ticket.id:
+        return False
+    latest = (
+        db.query(AutoWorkflowRun.id)
+        .filter(AutoWorkflowRun.ticket_id == ticket.id)
+        .order_by(AutoWorkflowRun.id.desc())
+        .first()
+    )
+    if not latest or int(latest[0]) != previous_run_id:
+        return False
+    lane = db.get(KanbanLane, ticket.lane_id) if ticket.lane_id else None
+    board = db.get(KanbanBoard, lane.board_id) if lane else None
+    if closed_ticket_execution_error(ticket, lane, board, retrying_closed_run=True):
+        return False
+    if (
+        db.query(AutoWorkflowRun.id)
+        .filter(AutoWorkflowRun.ticket_id == ticket.id, AutoWorkflowRun.status.in_(["running", "waiting"]))
+        .first()
+    ):
+        return False
+    if (
+        db.query(ProjectExecutionSession.id)
+        .filter(ProjectExecutionSession.ticket_id == ticket.id, ProjectExecutionSession.completed_at.is_(None))
+        .first()
+    ):
+        return False
+    notes = _request_notes(ticket)
+    identity = notes.get("dispatch") or {}
+    owner = str(identity.get("owner") or "") if isinstance(identity, dict) else ""
+    if owner:
+        owns_cancelled_run = owner == f"workflow:{previous_run_id}"
+        session_match = re.fullmatch(r"session:(\d+)", owner)
+        if session_match:
+            worker = db.get(ProjectExecutionSession, int(session_match[1]))
+            owns_cancelled_run = bool(worker and worker.run_id == previous_run_id)
+        if not owns_cancelled_run:
+            return False
+        notes.pop("dispatch", None)
+        ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+    ticket.workflow_status = None
+    from sqlalchemy.orm.attributes import flag_modified
+    # Dispatch bookkeeping must not invalidate the approved ticket's freshness.
+    flag_modified(ticket, "modified_date")
+    db.flush()
+    return True
+
+
 def closed_ticket_execution_error(ticket, lane, board, *, retrying_closed_run=False) -> str | None:
     from distr.core.kanban.lane_history import is_complete_lane_name
     from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
