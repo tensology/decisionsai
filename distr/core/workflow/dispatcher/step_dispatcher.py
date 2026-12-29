@@ -166,7 +166,39 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                         "cancelled": getattr(run, "status", "") == "cancelled",
                         "message": "Run is terminal; step dispatch was suppressed.",
                     }
-                if step and run and run.current_step_id == step_id and step.status == "running":
+                isolated_dispatch = bool(isinstance(run_scope, dict) and run_scope.get("worktree_isolated"))
+                duplicate = bool(step and run and run.current_step_id == step_id and step.status == "running")
+                if isolated_dispatch:
+                    # Step definitions are shared by all runs of a workflow.
+                    # Only deduplicate against this run's own execution.
+                    from distr.core.db.kanban import KanbanTicketAuditEntry, ProjectExecutionSession
+
+                    duplicate = False
+                    if run.ticket_id is not None:
+                        latest = (
+                            db.query(KanbanTicketAuditEntry)
+                            .filter(
+                                KanbanTicketAuditEntry.run_id == int(run.id),
+                                KanbanTicketAuditEntry.step_id == int(step_id),
+                                KanbanTicketAuditEntry.execution_lane == "workflow",
+                            )
+                            .order_by(KanbanTicketAuditEntry.id.desc())
+                            .all()
+                        )
+                        for entry in latest:
+                            if entry.details == f"Step {step_id} entered running state.":
+                                duplicate = run.status == "running"
+                                break
+                            if entry.status in {"passed", "failed", "waiting", "cancelled", "skipped", "completed"}:
+                                break
+                    if not duplicate:
+                        duplicate = db.query(ProjectExecutionSession.id).filter(
+                            ProjectExecutionSession.run_id == int(run.id),
+                            ProjectExecutionSession.step_id == int(step_id),
+                            ProjectExecutionSession.status.in_(("initializing", "running")),
+                            ProjectExecutionSession.completed_at.is_(None),
+                        ).first() is not None
+                if duplicate:
                     _d().logger.warning(
                         "run_in_workflow deduped: run_id=%s step_id=%s already running",
                         run_id,

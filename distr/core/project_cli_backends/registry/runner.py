@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 import time
 from typing import Any, Callable, Optional
@@ -523,10 +524,28 @@ async def run_project_task(
     route_type = "ide_bridge" if ide_mode else "project_cli"
     route_backend = plugin_source_for(backend_id) if ide_mode else backend_id
     loop_extra = _reg()._loop_handoff_extra(workflow_id, run_id)
+    worktree_override = str((adapter_options or {}).get("worktree_path") or "").strip()
+    # Every CLI worker and reviewer belonging to an isolated run uses that run's worktree.
+    if not worktree_override and run_id is not None:
+        try:
+            from distr.core.db import get_session
+            from distr.core.db.workflow import AutoWorkflowRun
+
+            with get_session() as _wt_db:
+                _wt_run = _wt_db.get(AutoWorkflowRun, int(run_id))
+                _wt_data = json.loads(_wt_run.run_data or "{}") if _wt_run is not None else {}
+            if isinstance(_wt_data, dict) and _wt_data.get("worktree_isolated") and _wt_data.get("worktree_path"):
+                worktree_override = str(_wt_data["worktree_path"])
+        except (ValueError, TypeError):
+            worktree_override = ""
+    if worktree_override and not os.path.isdir(worktree_override):
+        return BackendTaskResult(False, backend_id, "worktree_missing",
+                                 error=f"Isolated worktree is missing: {worktree_override}. Refusing to run in the shared project folder.")
+    effective_folder = worktree_override or (project.folder_location or "")
     task = ProjectTask(
         project_id=int(project.id),
         project_name=project.name or "",
-        folder=project.folder_location or "",
+        folder=effective_folder,
         instruction=instruction,
         chat_id=chat_id,
         audit_id=audit_id,
@@ -615,6 +634,7 @@ async def run_project_task(
             **({"turn_id": turn_id} if turn_id is not None else {}),
             "project_name": task.project_name,
             "folder": task.folder,
+            **({"worktree_path": effective_folder} if (worktree_override and effective_folder == worktree_override) else {}),
             "ticket_id": ticket_id,
             "ticket_title": ticket_title,
             "workflow_id": workflow_id,

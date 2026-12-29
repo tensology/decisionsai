@@ -71,8 +71,8 @@ class ActionStepMixin:
             from distr.core.workflow_engine.test_loop import TestLoopService
             svc = TestLoopService()
             # Resolve project working directory if step has a linked project
-            cwd = None
-            linked_project_id = step_data.get("linked_project_id")
+            cwd = self._project_cwd_for_run(run_id)
+            linked_project_id = None if cwd else step_data.get("linked_project_id")
             if not linked_project_id and step_data.get("workflow_id"):
                 with _se().get_session() as db:
                     step_obj = db.query(AutoWorkflowStep).filter(

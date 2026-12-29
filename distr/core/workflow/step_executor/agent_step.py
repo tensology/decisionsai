@@ -328,7 +328,7 @@ class AgentStepMixin:
                                     db,
                                     int(ticket_id),
                                     project_name=(run_data.get("project_name") or ""),
-                                    project_folder=(run_data.get("project_folder") or ""),
+                                    project_folder=(run_data.get("worktree_path") or run_data.get("project_folder") or ""),
                                     project_id=run_data.get("project_id"),
                                     max_total_chars=4500,
                                 )

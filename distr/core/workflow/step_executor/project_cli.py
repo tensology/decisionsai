@@ -157,7 +157,9 @@ class ProjectCliStepMixin:
                         run_data = json.loads(run.run_data or "{}") or {}
                     except Exception:
                         run_data = {}
-                folder = str(run_data.get("project_folder") or "").strip()
+                folder = str(run_data.get("worktree_path") or "").strip()
+                if not (folder and Path(folder).expanduser().is_dir()):
+                    folder = str(run_data.get("project_folder") or "").strip()
                 if not folder and run_data.get("project_id"):
                     try:
                         from distr.core.db.projects import Project
@@ -257,6 +259,9 @@ class ProjectCliStepMixin:
                     project = db.query(Project).filter(Project.id == int(project_id)).first()
                     if project and project.folder_location:
                         project_folder = project.folder_location
+                wt_folder = str(run_data.get("worktree_path") or "").strip()
+                if wt_folder and Path(wt_folder).expanduser().is_dir():
+                    project_folder = str(Path(wt_folder).expanduser())
         except Exception as e:
             return {"output": f"Failed resolving project context: {e}", "passed": False}
 
@@ -770,13 +775,19 @@ class ProjectCliStepMixin:
                             )
                     except Exception:
                         logger.debug("Could not emit final step route", exc_info=True)
+                    _run_wt = str(run_data_local.get("worktree_path") or "").strip()
+                    effective_project_folder = (
+                        str(Path(_run_wt).expanduser())
+                        if (_run_wt and Path(_run_wt).expanduser().is_dir())
+                        else (project.folder_location or "")
+                    )
                     backend_for_skills = route.get("backend") or "pi"
-                    if wf and project.folder_location and ticket_id is not None:
+                    if wf and effective_project_folder and ticket_id is not None:
                         from distr.core.workflow.skill_provision import provision_workflow_skills
 
                         provision_workflow_skills(
                             workflow=wf,
-                            project_folder=project.folder_location,
+                            project_folder=effective_project_folder,
                             backend_id=backend_for_skills,
                             chain_type="pre_chain",
                             run_id=run_id,
@@ -796,7 +807,7 @@ class ProjectCliStepMixin:
                             for skill_id in extra_skills:
                                 push_skill_to_project(
                                     skill_id=skill_id,
-                                    project_folder=project.folder_location,
+                                    project_folder=effective_project_folder,
                                     backend_id=backend_for_skills,
                                 )
                     required_capabilities = [
@@ -931,7 +942,7 @@ class ProjectCliStepMixin:
                     else:
                         final_instruction = instruction
                     runtime_hint = _se()._project_python_runtime_hint(
-                        project.folder_location,
+                        effective_project_folder,
                         "\n".join(
                             str(value or "")
                             for value in (
@@ -1021,6 +1032,7 @@ class ProjectCliStepMixin:
                                     ),
                                     "provider_preflight_override": route.get("provider_preflight_override"),
                                     "route_selection_reason": _route_selection_reason_safe(route),
+                                    "worktree_path": _run_wt if (_run_wt and Path(_run_wt).expanduser().is_dir()) else None,
                                     "read_only_expected": read_only_contract,
                                     "allow_transient_test_writes": allow_transient_test_writes,
                                     "disable_tools": bool(config.get("disable_tools")),
@@ -1417,6 +1429,9 @@ class ProjectCliStepMixin:
                             project_folder = (project.folder_location or "").strip()
                     except Exception:
                         logger.debug("_build_workflow_execution_packet_context: project lookup failed", exc_info=True)
+                wt_folder_ctx = str(run_data.get("worktree_path") or "").strip()
+                if wt_folder_ctx and Path(wt_folder_ctx).expanduser().is_dir():
+                    project_folder = str(Path(wt_folder_ctx).expanduser())
 
             ctx = load_workspace_context(
                 project_id=project_id,

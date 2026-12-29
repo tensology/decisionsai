@@ -312,10 +312,43 @@ def start_workflow_run(
                 return {"error": f"Workflow is already running {len(active_workflow_runs)} ticket(s); async limit is {limit}"}
         elif run_settings["concurrency_scope"] == "workflow" and active_workflow_runs:
             return {"error": "This workflow is set to run one ticket at a time"}
+        from distr.core.workflow.run_worktree import (
+            is_git_repo as _wt_is_git_repo,
+            resolve_project_folder_for_run as _wt_resolve_project_folder,
+            should_isolate_run as _wt_should_isolate_run,
+        )
+        _will_isolate_worktree = _wt_should_isolate_run(
+            run_settings, normalized_metadata, ticket_id=ticket_id
+        )
+        _isolation_source_folder = ""
+        if _will_isolate_worktree:
+            _isolation_source_folder = _wt_resolve_project_folder(
+                db,
+                run_metadata=normalized_metadata,
+                ticket_id=ticket_id,
+                board_id=board_id,
+            )
+            if not (_isolation_source_folder and _wt_is_git_repo(_isolation_source_folder)):
+                _will_isolate_worktree = False
+        if _will_isolate_worktree:
+            normalized_metadata["worktree_isolated"] = True
+            normalized_metadata["worktree_source_folder"] = _isolation_source_folder
+
         if run_settings["concurrency_scope"] == "project" and requested_project_id:
             for existing_run in active_workflow_runs:
                 if _d()._run_project_id(existing_run) == requested_project_id:
-                    return {"error": "This workflow is already running a ticket for this project"}
+                    existing_isolated = False
+                    if run_settings["execution_mode"] == "parallel" and _will_isolate_worktree:
+                        try:
+                            existing_meta = json.loads(existing_run.run_data or "{}") or {}
+                        except (TypeError, ValueError):
+                            existing_meta = {}
+                        existing_isolated = bool(
+                            existing_meta.get("worktree_isolated")
+                            or existing_meta.get("worktree_path")
+                        )
+                    if not existing_isolated:
+                        return {"error": "This workflow is already running a ticket for this project"}
 
         # Validate all steps before starting
         sorted_steps = sorted(wf.steps, key=lambda s: s.position)
@@ -742,6 +775,68 @@ def start_workflow_run(
                         for step in sorted(wf_row.steps, key=lambda item: item.position)
                     ],
                 })()
+
+            from distr.core.workflow.run_worktree import (
+                cleanup_prior_ticket_worktrees as _wt_cleanup_prior,
+                create_run_worktree as _wt_create_run_worktree,
+                is_git_repo as _wt_is_git_repo,
+                resolve_project_folder_for_run as _wt_resolve_project_folder,
+            )
+            if ticket_id is not None:
+                try:
+                    with _d().get_session() as db:
+                        cleaned_wts = _wt_cleanup_prior(db, int(ticket_id), exclude_run_id=run_id)
+                        if cleaned_wts:
+                            db.commit()
+                            _d().logger.info(
+                                "start_workflow_run: cleaned %d prior worktree(s) on retry for ticket %s",
+                                len(cleaned_wts),
+                                ticket_id,
+                            )
+                except Exception:
+                    _d().logger.warning(
+                        "start_workflow_run: prior worktree cleanup failed for ticket %s",
+                        ticket_id,
+                        exc_info=True,
+                    )
+            if run_data.get("worktree_isolated") and not run_data.get("worktree_path"):
+                wt_source = str(run_data.get("worktree_source_folder") or "").strip()
+                if not wt_source:
+                    with _d().get_session() as db:
+                        wt_source = _wt_resolve_project_folder(
+                            db, run_metadata=run_data, ticket_id=ticket_id, board_id=board_id,
+                        )
+                if wt_source and _wt_is_git_repo(wt_source):
+                    wt_info = _wt_create_run_worktree(
+                        wt_source, run_id=run_id, ticket_id=ticket_id,
+                    )
+                    run_data["worktree_path"] = wt_info["worktree_path"]
+                    run_data["worktree_source_folder"] = wt_info["source_folder"]
+                    run_data["worktree_base_sha"] = wt_info["base_sha"]
+                    run_data["worktree_seeded"] = bool(wt_info["seeded"])
+                    run_data["worktree_status"] = "active"
+                    with _d().get_session() as db:
+                        wt_run_row = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
+                        if wt_run_row and wt_run_row.status != "cancelled":
+                            wt_run_row.run_data = json.dumps(run_data)
+                            if ticket_id:
+                                seeded_note = " (seeded uncommitted changes from main)" if wt_info["seeded"] else ""
+                                _d().append_ticket_audit_entry(
+                                    db,
+                                    ticket_id=int(ticket_id),
+                                    run_id=run_id,
+                                    step_id=first_step_id,
+                                    step_result_id=None,
+                                    execution_lane="workflow",
+                                    status="running",
+                                    final_verdict="cannot_determine",
+                                    summary=f"Isolated worktree created: {wt_info['worktree_path']}",
+                                    details=(
+                                        f"Detached worktree {wt_info['worktree_path']} created from "
+                                        f"{wt_info['source_folder']} at {wt_info['base_sha'][:12]}{seeded_note}."
+                                    ),
+                                )
+                            db.commit()
 
             if (board_id is not None or ticket_id is not None) and not run_data.get("developer_context"):
                 from distr.core.developer_context import build_developer_context

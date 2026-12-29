@@ -783,6 +783,18 @@ def _record_ticket_outcome(session_id: int) -> None:
                 ).first()
                 if newer_run is not None:
                     return
+                if getattr(row, "run_id", None):
+                    from distr.core.db.workflow import AutoWorkflowRun
+
+                    isolated_run = session.get(AutoWorkflowRun, int(row.run_id))
+                    isolated_data = _loads(isolated_run.run_data) if isolated_run is not None else {}
+                    if (isolated_run is not None and isolated_run.status in {"running", "waiting"}
+                            and isinstance(isolated_data, dict) and isolated_data.get("worktree_isolated")
+                            and isolated_data.get("worktree_status") == "active"):
+                        # Individual steps do not finish an isolated workflow.
+                        # The terminal run applies its diff and moves the ticket to QA.
+                        session.commit()
+                        return
                 try:
                     moved_to_qa = (
                         _run_changed_files(output) or _has_verified_unchanged_result(row, ticket, output)

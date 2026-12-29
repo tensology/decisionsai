@@ -172,6 +172,9 @@ class StepExecutorMixin(
                     run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
                     if run and run.run_data:
                         rd = json.loads(run.run_data or "{}") or {}
+                        wt = str(rd.get("worktree_path") or "").strip()
+                        if wt and Path(wt).expanduser().is_dir():
+                            return str(Path(wt).expanduser())
                         pid = rd.get("project_id")
                         if pid:
                             proj = db.query(Project).filter(Project.id == int(pid)).first()

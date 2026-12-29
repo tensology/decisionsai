@@ -755,10 +755,26 @@ class StepRouter:
             )
             if read_only_evidence:
                 validation_snapshot["read_only_violation"] = read_only_evidence
-                validation_snapshot["correction_hint"] = (
-                    "This step is read-only but changed workspace files. Revert only the files listed in the read-only evidence, "
-                    "then rerun the step without writing project artifacts."
-                )
+                in_isolated_worktree = False
+                try:
+                    if latest_execution and latest_execution.input_packet:
+                        in_isolated_worktree = bool(
+                            (json.loads(latest_execution.input_packet or "{}") or {}).get("worktree_path")
+                        )
+                except Exception:
+                    in_isolated_worktree = False
+                if in_isolated_worktree:
+                    validation_snapshot["correction_hint"] = (
+                        "This step is read-only and must not modify workspace files. Only remove or undo changes "
+                        "that you created yourself inside this run's isolated worktree; never revert files you did "
+                        "not create, then rerun the step without writing project artifacts."
+                    )
+                else:
+                    validation_snapshot["correction_hint"] = (
+                        "This step is read-only and observed workspace changes. Do not revert or undo files you did "
+                        "not create in your own worktree — another process may have modified the shared workspace. "
+                        "Rerun the step strictly read-only without writing project artifacts."
+                    )
             if inspection_budget_evidence:
                 validation_snapshot["inspection_budget_violation"] = inspection_budget_evidence
                 validation_snapshot["correction_hint"] = (
