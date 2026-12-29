@@ -360,6 +360,15 @@ def register_routes(router, templates):
                 detail=f"Skin folder '{name}' does not exist",
             )
 
+        # Preserve existing lip_sync if the client omitted the field (e.g. voice-player toggle or hooks save)
+        if "lip_sync" not in body and skin_json_path.is_file():
+            try:
+                existing_raw = json.loads(skin_json_path.read_text(encoding="utf-8"))
+                if isinstance(existing_raw, dict) and existing_raw.get("lip_sync") is not None:
+                    body = {**body, "lip_sync": existing_raw["lip_sync"]}
+            except Exception:
+                pass
+
         # Parse the incoming JSON to validate structure
         try:
             config = parse(json.dumps(body))

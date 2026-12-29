@@ -402,6 +402,39 @@ class TestUpdateSkinConfig:
         written = json.loads((skin_dir / "test-skin" / "skin.json").read_text())
         assert written["name"] == "UpdatedOracle"
 
+    def test_preserves_existing_lip_sync_when_omitted(self, skin_dir):
+        app = FastAPI()
+        router = APIRouter()
+        register_routes(router, None)
+        app.include_router(router)
+
+        existing = json.loads((skin_dir / "test-skin" / "skin.json").read_text())
+        existing["lip_sync"] = {
+            "enabled": True,
+            "anchor_x": 0.502,
+            "anchor_y": 0.352,
+            "width": 0.14,
+            "height": 0.098,
+            "base_animation": "idle.webm",
+            "hooks": ["talking", "tts_response"],
+            "track_face": True,
+        }
+        (skin_dir / "test-skin" / "skin.json").write_text(json.dumps(existing))
+
+        updated = json.loads(MINIMAL_SKIN_JSON)
+        updated["name"] = "RenamedSkin"
+        assert "lip_sync" not in updated
+
+        with patch("distr.core.paths.AVATARS_DIR", str(skin_dir)):
+            client = TestClient(app)
+            resp = client.put("/skins/test-skin/config", json=updated)
+
+        assert resp.status_code == 200
+        written = json.loads((skin_dir / "test-skin" / "skin.json").read_text())
+        assert written["name"] == "RenamedSkin"
+        assert written["lip_sync"]["enabled"] is True
+        assert written["lip_sync"]["anchor_x"] == 0.502
+
     def test_invalid_config_returns_400(self, skin_dir):
         app = FastAPI()
         router = APIRouter()

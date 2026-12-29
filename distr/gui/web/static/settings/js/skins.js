@@ -979,19 +979,21 @@ function renderAvatarHooksTable() {
     var webmFiles = _skinFiles.filter(function(filename) {
         return /\.webm$/i.test(filename);
     });
+    var lipSync = _editingSkinConfig.lip_sync || null;
+    var lipSyncHooks = (lipSync && lipSync.enabled && Array.isArray(lipSync.hooks)) ? lipSync.hooks : [];
     EVENT_HOOKS.forEach(function(hook) {
         var resp = events[hook] || {};
         var tr = document.createElement('tr');
         tr.className = 'border-b border-[#565869]/50 cursor-pointer hover:bg-[#565869]/20 transition-colors';
         tr.dataset.hook = hook;
         tr.addEventListener('click', function(e) {
-            if (e.target.tagName === 'SELECT') return;
+            if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
             _selectedHook = hook; highlightHookRow(hook);
             var a = events[hook] ? events[hook].animation : null;
             if (a) previewAnimation(a);
         });
 
-        var td1 = document.createElement('td'); td1.className = 'py-2 px-2 text-[#ececf1] text-xs font-mono'; td1.textContent = hook; tr.appendChild(td1);
+        var td1 = document.createElement('td'); td1.className = 'py-2 px-2 text-[#ececf1] text-xs font-mono truncate'; td1.textContent = hook; tr.appendChild(td1);
 
         var td2 = document.createElement('td'); td2.className = 'py-2 px-2';
         var as = document.createElement('select'); as.className = 'w-full bg-[#0d1117] border border-[#565869] rounded px-2 py-1 text-white text-xs';
@@ -1011,13 +1013,58 @@ function renderAvatarHooksTable() {
         td2.appendChild(as); tr.appendChild(td2);
 
         var td3 = document.createElement('td'); td3.className = 'py-2 px-2';
-        var ps = document.createElement('select'); ps.className = 'bg-[#0d1117] border border-[#565869] rounded px-2 py-1 text-white text-xs';
+        var ps = document.createElement('select'); ps.className = 'w-full bg-[#0d1117] border border-[#565869] rounded px-2 py-1 text-white text-xs';
         ps.dataset.hook = hook; ps.dataset.field = 'playback';
         PLAYBACK_MODES.forEach(function(m) { var o = document.createElement('option'); o.value = m; o.textContent = m; if (m === (resp.playback || 'pingpong')) o.selected = true; ps.appendChild(o); });
         td3.appendChild(ps); tr.appendChild(td3);
 
+        var td4 = document.createElement('td'); td4.className = 'py-2 px-2 text-center';
+        var lcb = document.createElement('input');
+        lcb.type = 'checkbox';
+        lcb.dataset.hook = hook;
+        lcb.dataset.field = 'lip_sync';
+        lcb.setAttribute('aria-label', 'Lip sync for ' + hook);
+        lcb.className = 'h-4 w-4 accent-[#f97316] rounded border border-[#565869] bg-[#0d1117] align-middle';
+        if (lipSync) {
+            lcb.checked = lipSyncHooks.indexOf(hook) >= 0;
+            lcb.classList.add('cursor-pointer');
+            lcb.title = 'Enable lip-sync mouth movement during ' + hook;
+            lcb.addEventListener('change', function() {
+                _syncEditingLipSyncFromTable();
+            });
+        } else {
+            lcb.checked = false;
+            lcb.disabled = true;
+            lcb.classList.add('opacity-40', 'cursor-not-allowed');
+            lcb.title = 'No lip-sync mouth rig configured for this skin';
+        }
+        td4.appendChild(lcb); tr.appendChild(td4);
+
         tbody.appendChild(tr);
     });
+}
+
+function _syncEditingLipSyncFromTable() {
+    if (!_editingSkinConfig || !_editingSkinConfig.lip_sync) return null;
+    var checkedHooks = [];
+    EVENT_HOOKS.forEach(function(hook) {
+        var cb = document.querySelector('[data-hook="' + hook + '"][data-field="lip_sync"]');
+        if (cb && !cb.disabled && cb.checked) {
+            checkedHooks.push(hook);
+        }
+    });
+    var next = JSON.parse(JSON.stringify(_editingSkinConfig.lip_sync));
+    if (checkedHooks.length > 0) {
+        next.enabled = true;
+        next.hooks = checkedHooks;
+    } else {
+        next.enabled = false;
+        if (!Array.isArray(next.hooks) || next.hooks.length === 0) {
+            next.hooks = ['talking', 'tts_response'];
+        }
+    }
+    _editingSkinConfig.lip_sync = next;
+    return next;
 }
 
 function highlightHookRow(hook) {
@@ -1243,6 +1290,9 @@ async function saveSkinVoicePlayer(enabled) {
     }
     if (_editingSkinConfig.model_3d) {
         payload.model_3d = _editingSkinConfig.model_3d;
+    }
+    if (_editingSkinConfig.lip_sync) {
+        payload.lip_sync = _editingSkinConfig.lip_sync;
     }
     try {
         var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
@@ -1752,6 +1802,9 @@ async function _persistAvatarConfig(showToast) {
     var payload = { type: _editingSkinConfig.type, name: _editingSkinConfig.name,
         rendering: _editingSkinConfig.rendering, events: events,
         transitions: _editingSkinConfig.transitions || {} };
+    if (_editingSkinConfig.lip_sync) {
+        payload.lip_sync = _syncEditingLipSyncFromTable() || _editingSkinConfig.lip_sync;
+    }
     try {
         var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
             method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
