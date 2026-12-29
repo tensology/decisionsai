@@ -315,6 +315,9 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
             get_image_path_from_context, convert_image_to_base64,
             check_vision_model_support, analyze_image_with_vision_llm,
         )
+        from distr.core.agent.services.llm.mixins.turn_activation import (
+            _with_attached_image_instruction,
+        )
 
         self._cancelled = False
         self._last_turn_failed = False
@@ -353,13 +356,13 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
             if vision_supported:
                 try:
                     base64_image, mime_type = convert_image_to_base64(image_path)
-                    self._messages.append({"role": "user", "content": user_text_for_model, "images": [base64_image]})
+                    self._messages.append({"role": "user", "content": _with_attached_image_instruction(user_text_for_model, image_path), "images": [base64_image]})
                 except Exception as e:
                     logger.error("Failed to include image: %s", e, exc_info=True)
-                    self._messages.append({"role": "user", "content": user_text_for_model})
+                    self._messages.append({"role": "user", "content": _with_attached_image_instruction(user_text_for_model, image_path)})
             else:
                 described = await self._describe_image_for_text_model(image_path, text, user_text_for_model)
-                self._messages.append({"role": "user", "content": described})
+                self._messages.append({"role": "user", "content": _with_attached_image_instruction(described, image_path)})
         elif image_path:
             self._messages.append({"role": "user", "content": user_text_for_model})
         else:

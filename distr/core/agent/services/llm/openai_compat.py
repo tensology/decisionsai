@@ -493,6 +493,9 @@ class OpenAICompatibleLLMService(
                 if msg.get('role') == 'user':
                     last_user_msg = msg.get('content', '')
                     break
+            from distr.core.agent.tool_retriever import message_text
+
+            last_user_msg = message_text(last_user_msg)
             from distr.core.initiative.approval_notice import approve_all_preview, is_bulk_approval
 
             _t3 = _time.time()

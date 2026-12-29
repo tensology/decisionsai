@@ -156,6 +156,27 @@ def _resolve_k() -> int:
 # ToolRetriever
 # ---------------------------------------------------------------------------
 
+
+def message_text(content) -> str:
+    """Return the text of a user message, including multimodal content parts."""
+    if isinstance(content, str):
+        return content
+    if content is None:
+        return ""
+    if isinstance(content, (list, tuple)):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                if part:
+                    parts.append(part)
+            elif isinstance(part, dict):
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    parts.append(text)
+        return "\n".join(parts)
+    return str(content)
+
+
 class ToolRetriever:
     """In-memory embedding index for semantic tool selection with persistent disk cache.
 
@@ -434,6 +455,7 @@ class ToolRetriever:
 
     def _retrieve_sbert(self, user_message: str, k: int) -> set:
         """Retrieve top-K tool names using sentence-transformer cosine sim (with LRU query cache)."""
+        user_message = message_text(user_message)
         cache_key = " ".join(str(user_message or "").strip().split())
         query_vec = None
         with self._query_cache_lock:
@@ -464,6 +486,7 @@ class ToolRetriever:
 
     def _retrieve_tfidf(self, user_message: str, k: int) -> set:
         """Retrieve top-K tool names using TF-IDF cosine sim."""
+        user_message = message_text(user_message)
         query_vec = self._vectorizer.transform([user_message])
         # TfidfVectorizer rows are already L2 normalized. Sparse matrix
         # multiplication is both cheaper and more robust than passing an empty
@@ -483,6 +506,7 @@ class ToolRetriever:
         is_voice: bool = False,
     ) -> list[str] | None:
         """Return Active_Tool_Set tool names, or None to fall back to all tools."""
+        user_message = message_text(user_message)
         # Kill switch
         if os.environ.get("DECISIONS_TOOL_RETRIEVAL_ENABLED", "true").lower() == "false":
             return None

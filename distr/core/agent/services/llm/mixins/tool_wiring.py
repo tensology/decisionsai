@@ -808,6 +808,9 @@ class ToolWiringMixin:
         from distr.core.agent.services.llm.oracle_context import strip_rag_block
 
         last_user_message = strip_rag_block(last_user_message)
+        from distr.core.agent.tool_retriever import message_text
+
+        last_user_message = message_text(last_user_message)
         if not last_user_message:
             return self._tools
         try:
@@ -935,6 +938,6 @@ class ToolWiringMixin:
                     retrieved_names.add(intent_tool.name)
             return reply_tools + [tool for tool in retrieved + sticky if tool.name not in reply_names]
         except Exception as e:
-            logger.debug("_get_filtered_tools fallback: %s", e)
+            logger.warning("_get_filtered_tools fallback: %s", e)
             return self._tools
 

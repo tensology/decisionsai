@@ -9,6 +9,43 @@ from distr.core.agent.services.llm.text_utils import clean_text_for_tts
 logger = logging.getLogger(__name__)
 
 
+def _attached_image_instruction(image_path: str) -> str:
+    return (
+        f"[Attached image: the image attached to this message is ALREADY saved on disk at {image_path}. "
+        f"If the user is asking to edit, re-render, fix, or tweak the attached image, call `image_generator` directly "
+        f"with this path and their exact instructions. "
+        f"If the user is asking to analyse or describe the attached image, call `vision_analyzer` directly with this path. "
+        f"Do NOT search the filesystem or use `execute_code` to find the image. "
+        f"Do NOT say you don't have the photo or cannot generate images.]"
+    )
+
+
+def _with_attached_image_instruction(content, image_path: str):
+    """Add the saved attachment path and tool instruction to this turn's user content."""
+    note = _attached_image_instruction(image_path)
+    if isinstance(content, str):
+        return f"{content}\n\n{note}" if content else note
+    if isinstance(content, list):
+        updated = []
+        inserted = False
+        for part in content:
+            if (
+                not inserted
+                and isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+            ):
+                text = part["text"]
+                updated.append({**part, "text": f"{text}\n\n{note}" if text else note})
+                inserted = True
+            else:
+                updated.append(part)
+        if not inserted:
+            updated.insert(0, {"type": "text", "text": note})
+        return updated
+    return content
+
+
 class TurnActivationMixin:
 
     def _activate_requested_chat_for_turn(self, requested_chat_id: int | None) -> None:
@@ -156,6 +193,7 @@ class TurnActivationMixin:
             user_message_content = await self._image_turn_content(
                 image_path, text, user_message_content, provider_name, is_telegram
             )
+            user_message_content = _with_attached_image_instruction(user_message_content, image_path)
         elif image_path:
             logger.warning("Image path provided but file doesn't exist: %s", image_path)
 

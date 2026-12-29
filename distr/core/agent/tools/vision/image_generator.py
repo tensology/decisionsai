@@ -650,6 +650,8 @@ class ImageGeneratorTool(BaseTool):
                 # Store error message for user-friendly reporting
                 if response.status_code == 400:
                     self._last_error = f"HTTP 400 Bad Request - The model ({model}) may not support image generation. Check that it has 'image' in output_modalities. Error: {error_message_for_user}"
+                elif response.status_code == 402:
+                    self._last_error = "OpenRouter balance below $1 for image output"
                 elif response.status_code == 401:
                     self._last_error = f"HTTP 401 Unauthorized - Invalid OpenRouter API key. Please check your API key in settings."
                 elif response.status_code == 413:
@@ -708,10 +710,51 @@ class ImageGeneratorTool(BaseTool):
             self._record_code_error(e)
             return None
 
-    def _generate_with_kie(self, prompt: str, model: str, style: Optional[str] = None) -> Optional[str]:
-        """Generate image using any configured Kie.ai image model."""
+    @staticmethod
+    def _kie_model_accepts_reference(model: str) -> bool:
+        """True when this Kie.ai model can take an input image."""
+        m = (model or "").strip().lower()
+        if not m or "text-to-image" in m:
+            return False
+        if any(token in m for token in ("edit", "image-to-image", "kontext")):
+            return True
+        return m in {
+            "nano-banana-pro",
+            "nano-banana-2",
+            "nano-banana-2-lite",
+            "nano-banana-2-1",
+            "nano-banana-3",
+        }
+
+    @staticmethod
+    def _kie_reference_field(model: str) -> str:
+        """Kie.ai edit models name the input-image list differently."""
+        m = (model or "").strip().lower()
+        if m in {
+            "nano-banana-pro",
+            "nano-banana-2",
+            "nano-banana-2-lite",
+            "nano-banana-2-1",
+            "nano-banana-3",
+        }:
+            return "image_input"
+        return "image_urls"
+
+    def _generate_with_kie(
+        self,
+        prompt: str,
+        model: str,
+        style: Optional[str] = None,
+        reference_images: Optional[List[str]] = None,
+    ) -> Optional[str]:
+        """Generate image using any configured Kie.ai image model.
+
+        When reference_images are given, upload them and call an edit model.
+        Never send an edit to a text-to-image Kie model.
+        """
         try:
             import requests
+            import time
             from distr.core.third_party_keys import kie_api_key
             from distr.gui.utils.get_kie_models import kie_generate_media_url
 
@@ -720,13 +763,81 @@ class ImageGeneratorTool(BaseTool):
                 self._last_error = "Kie.ai API key not configured. Add it in Settings -> Third Party Vendors."
                 return None
             enhanced = f"{prompt}, {style} style" if style else prompt
-            url = kie_generate_media_url(api_key, model, enhanced, kind="image", timeout_sec=240)
+            if reference_images:
+                if not self._kie_model_accepts_reference(model):
+                    self._last_error = f"Kie.ai edit failed: {model} does not accept a reference image"
+                    return None
+                from pathlib import Path as _Path
+                from distr.core.planning.gen_models import _kie_upload
+
+                urls = [_kie_upload(api_key, _Path(path)) for path in reference_images]
+                field = self._kie_reference_field(model)
+                payload = {
+                    "model": model,
+                    "input": {
+                        "prompt": enhanced,
+                        field: urls,
+                        "output_format": "png",
+                        "aspect_ratio": "1:1",
+                    },
+                }
+                headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+                logger.info("ImageGenerator: Kie.ai edit %s with %d reference image(s) in %s", model, len(urls), field)
+                create = requests.post(
+                    "https://api.kie.ai/api/v1/jobs/createTask",
+                    headers=headers,
+                    json=payload,
+                    timeout=30,
+                )
+                create.raise_for_status()
+                body = create.json()
+                if body.get("code") != 200:
+                    self._last_error = f"Kie.ai edit failed: {body.get('msg') or body.get('code')}"
+                    return None
+                task_id = str((body.get("data") or {}).get("taskId") or "").strip()
+                if not task_id:
+                    self._last_error = "Kie.ai edit failed: createTask returned no taskId"
+                    return None
+                deadline = time.monotonic() + 240
+                url = ""
+                while time.monotonic() < deadline:
+                    poll = requests.get(
+                        "https://api.kie.ai/api/v1/jobs/recordInfo",
+                        params={"taskId": task_id},
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=20,
+                    )
+                    poll.raise_for_status()
+                    pdata = poll.json()
+                    if pdata.get("code") != 200:
+                        self._last_error = f"Kie.ai edit failed: {pdata.get('msg') or pdata.get('code')}"
+                        return None
+                    info = pdata.get("data") or {}
+                    state = str(info.get("state") or "").strip().lower()
+                    if state == "success":
+                        raw_res = info.get("resultJson") or info.get("result") or "{}"
+                        parsed = json.loads(raw_res) if isinstance(raw_res, str) else (raw_res or {})
+                        found = parsed.get("resultUrls") or parsed.get("urls") or []
+                        if isinstance(found, list) and found:
+                            url = str(found[0])
+                        elif isinstance(parsed.get("url"), str):
+                            url = parsed["url"]
+                        break
+                    if state in {"fail", "failed", "error"}:
+                        self._last_error = f"Kie.ai edit failed: {info.get('failMsg') or info.get('failCode') or state}"
+                        return None
+                    time.sleep(3.0)
+                if not url:
+                    self._last_error = self._last_error or "Kie.ai edit failed: timed out or returned no image"
+                    return None
+            else:
+                url = kie_generate_media_url(api_key, model, enhanced, kind="image", timeout_sec=240)
             resp = requests.get(url, timeout=120)
             resp.raise_for_status()
             return base64.b64encode(resp.content).decode("utf-8")
         except Exception as e:
             logger.error("Error generating image with Kie.ai: %s", e)
-            self._last_error = str(e)
+            self._last_error = f"Kie.ai edit failed: {e}" if reference_images else str(e)
             self._record_code_error(e)
             return None
 
@@ -910,12 +1021,32 @@ class ImageGeneratorTool(BaseTool):
 
         image_b64 = None
         provider_key = provider_slug(image_provider)
+        edit_request = bool(valid_ref_images)
+        failures: List[str] = []
+        attempted_edit = False
         for cand_provider, cand_model in candidates:
             cand_key = provider_slug(cand_provider)
-            if cand_key == "pixazo" and valid_ref_images:
+            if edit_request:
+                # An edit may only use a provider that actually receives the reference image.
+                if cand_key == "kie" and not self._kie_model_accepts_reference(cand_model):
+                    logger.info(
+                        "ImageGenerator: Routing edit from Kie.ai %s to google/nano-banana-edit",
+                        cand_model,
+                    )
+                    cand_model = "google/nano-banana-edit"
+                elif cand_key != "openrouter" and cand_key != "kie":
+                    logger.info(
+                        "ImageGenerator: Skipping %s/%s for edit; it does not accept a reference image",
+                        cand_provider,
+                        cand_model,
+                    )
+                    continue
+                attempted_edit = True
+            elif cand_key == "pixazo" and valid_ref_images:
                 # Pixazo text-to-image does not support reference images; try other candidates first
                 continue
             image_provider, image_model, provider_key = cand_provider, cand_model, cand_key
+            self._last_error = None
             if cand_key == "openai":
                 image_b64 = self._generate_with_openai(prompt, cand_model, valid_ref_images, style)
             elif cand_key == "ollama":
@@ -925,11 +1056,21 @@ class ImageGeneratorTool(BaseTool):
             elif cand_key == "pixazo":
                 image_b64 = self._generate_with_pixazo(prompt, cand_model, style)
             elif cand_key == "kie":
-                image_b64 = self._generate_with_kie(prompt, cand_model, style)
+                image_b64 = self._generate_with_kie(
+                    prompt,
+                    cand_model,
+                    style,
+                    reference_images=valid_ref_images if edit_request else None,
+                )
             elif cand_key == "anthropic":
                 continue
             if image_b64:
+                logger.info("ImageGenerator: Image produced by %s/%s", cand_provider, cand_model)
                 break
+            reason = (getattr(self, "_last_error", None) or "").strip()
+            if not reason:
+                reason = f"{cand_provider}/{cand_model} failed"
+            failures.append(reason)
             logger.warning(
                 "ImageGenerator: Candidate %s/%s failed; trying next configured provider if available",
                 cand_provider,
@@ -939,6 +1080,18 @@ class ImageGeneratorTool(BaseTool):
         if not image_b64:
             # Log detailed error for debugging
             logger.error(f"ImageGenerator: Failed to generate image with {image_provider} (model: {image_model}). Check logs above for detailed error information.")
+
+            if edit_request and failures:
+                self._code_error = None
+                self._last_error = None
+                if len(failures) == 1:
+                    return f"Error: {failures[0]}"
+                return "Error: Could not edit the image. " + "; ".join(failures)
+            if edit_request and not attempted_edit:
+                return (
+                    "Error: Could not edit the image. No edit-capable image provider is available, "
+                    "and text-to-image was not used."
+                )
             
             # Use stored error message if available
             if getattr(self, "_code_error", None):

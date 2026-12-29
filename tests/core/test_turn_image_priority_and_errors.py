@@ -314,3 +314,425 @@ def test_vision_code_exception_and_later_success(images, vision, monkeypatch):
     messages.append({"role": "tool", "name": "vision_analyzer", "content": "A house with a roof."})
     assert image_error_reply(messages) is None
     assert image_error_reply(messages[:2] + [{"role": "user", "content": "Next"}]) is None
+
+
+
+# --- Attached-image instruction and multimodal tool selection -----------------
+
+from distr.core.agent.services.llm.mixins.turn_activation import TurnActivationMixin
+from distr.core.agent.services.llm.mixins.tool_wiring import ToolWiringMixin
+from distr.core.agent import tool_retriever as tr
+
+
+class _TurnService:
+    pass
+
+
+for _name in (
+    "_image_turn_content",
+    "_format_vision_message",
+    "_describe_image_for_text_model",
+    "_activate_requested_chat_for_turn",
+):
+    setattr(_TurnService, _name, getattr(TurnActivationMixin, _name))
+
+
+def _turn_service(model="deepseek/deepseek-v4.1-flash-1214", provider="OpenRouter"):
+    service = _TurnService()
+    service.chat_manager = None
+    service._messages = [{"role": "system", "content": "sys"}]
+    service._model_name = model
+    service._get_provider_name = lambda: provider
+    service._arm_desktop_tts = lambda: None
+    service._ensure_user_message_persisted = lambda *a, **k: None
+    service._maybe_inject_rag_context = lambda content: content
+    service._ground_state_question = lambda text, content: content
+    service._apply_plan_step = lambda text, content: content
+    service._ground_surface_conversation = lambda text, content: content
+
+    async def _generate():
+        return None
+
+    service._generate_response = _generate
+    return service
+
+
+def _run_turn(service, text, *, uploaded_image_path=None, is_telegram=False):
+    async def _go():
+        await TurnActivationMixin.process_chat_input(
+            service,
+            text,
+            is_telegram=is_telegram,
+            uploaded_image_path=uploaded_image_path,
+            skip_user_persist=True,
+        )
+        task = getattr(service, "_generation_task", None)
+        if task is not None:
+            await task
+
+    asyncio.run(_go())
+    return service._messages[-1]["content"]
+
+
+def _content_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return str(content)
+
+
+@pytest.mark.parametrize("is_telegram", [False, True])
+def test_attached_image_turn_tells_model_the_saved_path(images, is_telegram):
+    content = _run_turn(
+        _turn_service(),
+        "Replace the roof with green shade cloth.",
+        uploaded_image_path=images["telegram"],
+        is_telegram=is_telegram,
+    )
+    assert isinstance(content, list), content
+    assert any(isinstance(part, dict) and part.get("type") == "image_url" for part in content)
+    text = _content_text(content)
+    assert "Replace the roof with green shade cloth." in text
+    assert images["telegram"] in text
+    assert "image_generator" in text
+    assert "vision_analyzer" in text
+    assert "execute_code" in text
+    lowered = text.lower()
+    assert "do not search" in lowered or "never search" in lowered
+
+
+def test_attached_image_instruction_on_text_description(images, monkeypatch):
+    monkeypatch.setattr(
+        "distr.core.agent.services.llm.image_utils.check_vision_model_support",
+        lambda model, provider: False,
+    )
+
+    async def describe(image_path, text):
+        return "An outdoor gym under a translucent roof."
+
+    monkeypatch.setattr(
+        "distr.core.agent.services.llm.image_utils.analyze_image_with_vision_llm",
+        describe,
+    )
+    monkeypatch.setattr(
+        "distr.core.agent.services.llm.image_utils.resolve_vision_model",
+        lambda settings=None: ("openrouter", "vision-model"),
+    )
+    content = _run_turn(
+        _turn_service(model="plain-text-model", provider="openrouter"),
+        "What is on the roof?",
+        uploaded_image_path=images["telegram"],
+    )
+    assert isinstance(content, str), content
+    assert images["telegram"] in content
+    assert "image_generator" in content
+    assert "vision_analyzer" in content
+    assert "execute_code" in content
+
+
+def test_turn_without_attachment_does_not_add_attached_image_instruction(images):
+    content = _run_turn(_turn_service(), "Replace the roof with green shade cloth.")
+    text = _content_text(content)
+    assert "[Attached image:" not in text
+
+
+def _tfidf_retriever():
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    retriever = tr.ToolRetriever()
+    docs = [
+        "edit an image replace the roof with green shade cloth image generator",
+        "send an email message",
+        "calendar event schedule",
+        "execute code python script",
+    ]
+    retriever._names = ["image_generator", "send_email", "calendar", "execute_code"]
+    retriever._vectorizer = TfidfVectorizer()
+    retriever._tfidf_matrix = retriever._vectorizer.fit_transform(docs)
+    retriever._backend = "tfidf"
+    retriever._index_ready.set()
+    return retriever
+
+
+_MULTIMODAL = [
+    {"type": "text", "text": "Replace the roof with green shade cloth."},
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+]
+
+
+def test_retriever_accepts_multimodal_message_content():
+    retriever = _tfidf_retriever()
+    plain = retriever.retrieve("Replace the roof with green shade cloth.", "deepseek/deepseek-v4.1-flash-1214")
+    multi = retriever.retrieve(_MULTIMODAL, "deepseek/deepseek-v4.1-flash-1214")
+    assert plain is not None and multi is not None
+    assert multi == plain
+    assert retriever._retrieve_tfidf(_MULTIMODAL, 3) == retriever._retrieve_tfidf(
+        "Replace the roof with green shade cloth.", 3
+    )
+
+
+def test_filtered_tools_accept_multimodal_message_content(monkeypatch):
+    retriever = _tfidf_retriever()
+    monkeypatch.setattr(tr, "get_tool_retriever", lambda: retriever)
+    tools = [SimpleNamespace(name=name) for name in retriever._names + ["request_tool", "call_domain_tool"]]
+    service = SimpleNamespace(
+        _tools=tools,
+        _tools_dict={tool.name: tool for tool in tools},
+        _model_name="deepseek/deepseek-v4.1-flash-1214",
+        _messages=[],
+        _speaker_enabled=False,
+    )
+    plain = ToolWiringMixin._get_filtered_tools(service, "Replace the roof with green shade cloth.")
+    multi = ToolWiringMixin._get_filtered_tools(service, _MULTIMODAL)
+    assert [tool.name for tool in multi] == [tool.name for tool in plain]
+    assert len(multi) < len(tools)
+
+
+def test_filtered_tools_fallback_is_logged_as_warning(monkeypatch, caplog):
+    def boom():
+        raise RuntimeError("retriever exploded")
+
+    monkeypatch.setattr(tr, "get_tool_retriever", boom)
+    tools = [SimpleNamespace(name="execute_code")]
+    service = SimpleNamespace(
+        _tools=tools,
+        _tools_dict={"execute_code": tools[0]},
+        _model_name="deepseek/deepseek-v4.1-flash-1214",
+        _messages=[],
+    )
+    import logging
+
+    with caplog.at_level(logging.DEBUG, logger="distr.core.agent.services.llm.mixins.tool_wiring"):
+        result = ToolWiringMixin._get_filtered_tools(service, "hello")
+    assert result is tools
+    assert any(
+        record.levelno == logging.WARNING and "_get_filtered_tools fallback" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_openai_compat_extracts_text_before_tool_selection():
+    import inspect
+
+    source = inspect.getsource(OpenAICompatibleLLMService._generate_response)
+    assign = source.find("last_user_msg = msg.get")
+    use = source.find("tools_list = self._tools_list_for_message(last_user_msg)")
+    assert assign != -1 and use != -1 and assign < use
+    between = source[assign:use]
+    assert "message_text" in between
+
+
+# --- Ollama provider attached-image instruction ---
+
+from distr.core.agent.services.llm.providers.ollama import OllamaLLMService
+
+
+def _ollama_service(model):
+    service = SimpleNamespace()
+    service._messages = []
+    service._model_name = model
+    service._generation_task = None
+    service._activate_requested_chat_for_turn = lambda chat_id: None
+    service._ensure_user_message_persisted = lambda *a, **k: None
+
+    async def _generate():
+        return None
+
+    service._generate_response = _generate
+    service._describe_image_for_text_model = TurnActivationMixin._describe_image_for_text_model.__get__(service)
+    return service
+
+
+def _run_ollama_turn(service, text, *, uploaded_image_path=None, is_telegram=False):
+    async def _go():
+        await OllamaLLMService.process_chat_input(
+            service,
+            text,
+            is_telegram=is_telegram,
+            uploaded_image_path=uploaded_image_path,
+            skip_user_persist=True,
+        )
+        if service._generation_task is not None:
+            await service._generation_task
+
+    asyncio.run(_go())
+    return service._messages[-1]
+
+
+@pytest.mark.parametrize("is_telegram", [False, True])
+def test_ollama_vision_turn_tells_model_the_saved_path(images, is_telegram):
+    message = _run_ollama_turn(
+        _ollama_service("gemma3:12b"),
+        "Replace the roof with green shade cloth.",
+        uploaded_image_path=images["telegram"],
+        is_telegram=is_telegram,
+    )
+    assert message.get("images"), message
+    text = message["content"]
+    assert "Replace the roof with green shade cloth." in text
+    assert images["telegram"] in text
+    assert "image_generator" in text
+    assert "vision_analyzer" in text
+    assert "execute_code" in text
+
+
+def test_ollama_described_image_turn_tells_model_the_saved_path(images, monkeypatch):
+    async def describe(image_path, text):
+        return "An outdoor gym under a translucent roof."
+
+    monkeypatch.setattr(
+        "distr.core.agent.services.llm.image_utils.analyze_image_with_vision_llm",
+        describe,
+    )
+    monkeypatch.setattr(
+        "distr.core.agent.services.llm.image_utils.resolve_vision_model",
+        lambda settings=None: ("ollama", "gemma3:12b"),
+    )
+    message = _run_ollama_turn(
+        _ollama_service("llama3.2:3b"),
+        "What is on the roof?",
+        uploaded_image_path=images["telegram"],
+    )
+    text = message["content"]
+    assert "Image description from" in text
+    assert images["telegram"] in text
+    assert "image_generator" in text
+    assert "vision_analyzer" in text
+
+
+def test_ollama_turn_without_attachment_has_no_attached_image_instruction(images):
+    message = _run_ollama_turn(_ollama_service("gemma3:12b"), "Replace the roof with green shade cloth.")
+    assert "[Attached image:" not in message["content"]
+    assert "images" not in message
+
+
+# --- Image edit fallback chain ----------------------------------------------
+
+def _png_b64():
+    from PIL import Image
+    output = io.BytesIO()
+    Image.new("RGB", (16, 16), "blue").save(output, format="PNG")
+    return base64.b64encode(output.getvalue()).decode()
+
+
+def _edit_tool(candidates):
+    tool = ig.ImageGeneratorTool()
+    object.__setattr__(tool, "_event_queue", None)
+    object.__setattr__(tool, "_resolve_image_provider_candidates", lambda: list(candidates))
+    return tool
+
+
+def test_edit_never_calls_a_text_only_model(images, tmp_path):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "flux-2/pro-text-to-image"),
+        ("pixazo", "flux-schnell"),
+        ("openai", "dall-e-3"),
+        ("ollama", "flux"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model, list(refs or [])))
+        tool._last_error = "OpenRouter balance below $1 for image output"
+        return None
+
+    def kie(prompt, model, style=None, reference_images=None):
+        calls.append(("kie", model, list(reference_images or [])))
+        return _png_b64()
+
+    def text_only(name):
+        def _call(*args, **kwargs):
+            calls.append((name, args[1] if len(args) > 1 else "", []))
+            return _png_b64()
+        return _call
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+    object.__setattr__(tool, "_generate_with_kie", kie)
+    object.__setattr__(tool, "_generate_with_pixazo", text_only("pixazo"))
+    object.__setattr__(tool, "_generate_with_openai", text_only("openai"))
+    object.__setattr__(tool, "_generate_with_ollama", text_only("ollama"))
+
+    out = tmp_path / "edited.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("✅ Image generated successfully")
+    assert calls[0] == ("openrouter", "google/gemini-nano-banana-3", [images["telegram"]])
+    kie_calls = [c for c in calls if c[0] == "kie"]
+    assert kie_calls == [("kie", "google/nano-banana-edit", [images["telegram"]])]
+    assert not any(c[0] in {"pixazo", "openai", "ollama"} for c in calls)
+    assert not any("text-to-image" in c[1] for c in calls)
+    assert out.exists()
+
+
+def test_edit_with_all_edit_providers_failing_saves_nothing(images, tmp_path):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "flux-2/pro-text-to-image"),
+        ("pixazo", "flux-schnell"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model))
+        tool._last_error = "OpenRouter balance below $1 for image output"
+        return None
+
+    def kie(prompt, model, style=None, reference_images=None):
+        calls.append(("kie", model, list(reference_images or [])))
+        tool._last_error = "Kie.ai edit failed: upstream rejected the image"
+        return None
+
+    def pixazo(*args, **kwargs):
+        calls.append(("pixazo", "flux-schnell"))
+        return _png_b64()
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+    object.__setattr__(tool, "_generate_with_kie", kie)
+    object.__setattr__(tool, "_generate_with_pixazo", pixazo)
+
+    out = tmp_path / "should-not-exist.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert "OpenRouter balance below $1 for image output" in result
+    assert "Kie.ai edit failed: upstream rejected the image" in result
+    assert not out.exists()
+    assert ("pixazo", "flux-schnell") not in calls
+    assert ("kie", "google/nano-banana-edit", [images["telegram"]]) in calls
+    assert not any(c[0] == "kie" and "text-to-image" in c[1] for c in calls)
+
+
+def test_openrouter_402_surfaces_in_the_user_facing_message(images, tmp_path, monkeypatch):
+    class Resp:
+        status_code = 402
+        text = "payment required"
+
+        def json(self):
+            return {"error": {"message": "This request requires at least $1.00 in balance for image or video output.", "code": 402}}
+
+    monkeypatch.setattr("distr.core.settings.load_settings_from_db", lambda *a, **k: {"openrouter_key": "or-key"})
+    monkeypatch.setattr("requests.post", lambda *a, **k: Resp())
+
+    tool = _edit_tool([("openrouter", "google/gemini-nano-banana-3")])
+    out = tmp_path / "no-402.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert "OpenRouter balance below $1 for image output" in result
+    assert not out.exists()
