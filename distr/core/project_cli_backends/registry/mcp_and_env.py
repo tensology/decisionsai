@@ -85,6 +85,10 @@ def _enriched_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "/usr/local/bin",
         "/usr/local/sbin",
     ]
+    if os.name == "nt":
+        # Official Antigravity CLI (agy) install location on Windows.
+        local_app_data = env.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+        preferred.append(os.path.join(local_app_data, "agy", "bin"))
     for directory in preferred:
         if directory not in seen and os.path.isdir(directory):
             parts.append(directory)

@@ -1161,10 +1161,13 @@ def register_routes(router, templates):
 
     # harnesssrc 2026-10-22: one source for every harness dropdown (installed only, binary detection).
     @router.get("/harnesses/installed")
-    async def get_installed_harnesses(all: bool = False):
+    async def get_installed_harnesses(all: bool = False, include_antigravity: bool = False):
         from distr.core.project_cli_backends.installed import detect_harnesses
 
-        rows = await asyncio.to_thread(detect_harnesses)
+        if include_antigravity:
+            rows = await asyncio.to_thread(detect_harnesses, include_antigravity=True)
+        else:
+            rows = await asyncio.to_thread(detect_harnesses)
         return JSONResponse({
             "harnesses": [r for r in rows if r["installed"]] if not all else rows,
             "source": "binary_detection",

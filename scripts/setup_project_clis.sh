@@ -10,7 +10,7 @@ usage() {
 Set up project coding CLIs independently of DecisionsAI startup.
 
 Usage:
-  scripts/setup_project_clis.sh [all|cursor|codex|claude|pi|cline|rtk|hermes-agent]
+  scripts/setup_project_clis.sh [all|cursor|codex|claude|pi|cline|rtk|hermes-agent|antigravity]
 
 Tools:
   cursor        Install Cursor Agent CLI (cursor-agent)
@@ -20,6 +20,7 @@ Tools:
   cline         Install Cline CLI (npm global, ~/.cline)
   rtk           Install RTK token proxy and wire hooks for installed CLIs
   hermes-agent  Install Nous Hermes Agent (hermes CLI, ~/.hermes) — not DecisionsAI Orchestrator
+  antigravity   Install Google Antigravity CLI (agy, ~/.local/bin)
   all           Install project CLIs + RTK (does not install hermes-agent unless added later)
 
 Environment:
@@ -188,6 +189,29 @@ install_hermes_agent() {
     fi
 }
 
+install_antigravity() {
+    if have agy || [ -x "$HOME/.local/bin/agy" ]; then
+        if have agy; then
+            agy_version="$(agy --version 2>/dev/null | head -1 || echo unknown)"
+        else
+            agy_version="$("$HOME/.local/bin/agy" --version 2>/dev/null | head -1 || echo unknown)"
+        fi
+        log "Antigravity CLI already installed: $agy_version"
+        return 0
+    fi
+
+    log "Installing Google Antigravity CLI with the official install script."
+    curl -fsSL https://antigravity.google/cli/install.sh | bash || log "Antigravity CLI install failed; continuing."
+    hash -r 2>/dev/null || true
+
+    if have agy || [ -x "$HOME/.local/bin/agy" ]; then
+        log "Antigravity CLI installed. If it is not signed in yet, run: agy login"
+    else
+        log "agy is still not installed. Install later with: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    fi
+    return 0
+}
+
 install_rtk() {
     if have rtk; then
         log "RTK already installed: $(rtk --version 2>/dev/null | head -1 || echo unknown)"
@@ -278,6 +302,7 @@ case "$target" in
         install_codex
         install_claude
         install_pi
+        install_antigravity
         install_rtk
         init_rtk_agent_hooks
         setup_plugins
@@ -313,6 +338,9 @@ case "$target" in
     rtk)
         install_rtk
         init_rtk_agent_hooks
+        ;;
+    antigravity)
+        install_antigravity
         ;;
     hermes-agent)
         install_hermes_agent

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -42,11 +43,13 @@ VERIFIED_MODEL_SOURCES = {
     "anthropic-api",
     "codex-app-server",
     "cursor-api",
+    "antigravity-cli",
     "cursor-cli",
     "opencode-cli",
     "pi-models",
 }
 PARTIAL_MODEL_SOURCES = {
+    "antigravity-defaults",
     "claude-code-aliases",
     "cline-config",
     "codex-unverified",
@@ -392,6 +395,85 @@ def backend_truth_contract(status: Any, model_result: dict[str, Any] | None = No
     }
 
 
+ANTIGRAVITY_FALLBACK_MODELS = (
+    ("gemini-4-neon-high", "Gemini Neon (High)"),
+    ("gemini-4-neon-xhigh", "Gemini Neon (XHigh)"),
+    ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
+    ("gemini-4-neon-low", "Gemini Neon (Low)"),
+    ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini Carbon (High)"),
+    ("gemini-4-carbon-low", "Gemini Carbon (Low)"),
+    ("gemini-helium-high", "Gemini Helium (High)"),
+    ("gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+    ("gemini-helium-medium", "Gemini Helium (Medium)"),
+    ("gemini-helium-low", "Gemini Helium (Low)"),
+    ("gemini-4-hydrogen-high", "Gemini Hydrogen (High)"),
+    ("gemini-4-hydrogen-xhigh", "Gemini Hydrogen (XHigh)"),
+    ("gemini-4-hydrogen-medium", "Gemini Hydrogen (Medium)"),
+    ("gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"),
+    ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+    ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+    ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+    ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+    ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
+    ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+    ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+)
+
+
+def _antigravity_model_entry(model_id: str, name: str) -> dict:
+    low = model_id.lower()
+    provider = "google" if low.startswith("gemini") else ("anthropic" if low.startswith("claude") else "antigravity")
+    suffix = low.rsplit("-", 1)[-1]
+    tier = "high" if suffix in {"high", "xhigh"} else ("low" if suffix == "low" else "standard")
+    return model_entry(model_id, provider, name or model_id, free=False, tier=tier, scope="scoped")
+
+
+def antigravity_cli_models() -> tuple[list[dict], str, str]:
+    """Read the current model catalog from the signed-in Antigravity CLI."""
+    auto = {"id": "auto", "name": "Auto", "provider": "antigravity", "backend_id": "antigravity"}
+    fallback = [dict(auto)] + [_antigravity_model_entry(mid, name) for mid, name in ANTIGRAVITY_FALLBACK_MODELS]
+    from distr.core.antigravity_cli_setup import find_antigravity_cli
+
+    path = find_antigravity_cli()
+    if not path:
+        return fallback, "antigravity-defaults", "Antigravity CLI (agy) not found; showing Antigravity defaults."
+    try:
+        result = subprocess.run(
+            [path, "models"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=25,
+            stdin=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        return fallback, "antigravity-defaults", f"Could not list Antigravity models: {exc}."
+    if result.returncode != 0:
+        return fallback, "antigravity-defaults", "Could not list Antigravity models; showing defaults. Check agy login."
+
+    models: list[dict] = []
+    for raw in (result.stdout or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if "\t" in line:
+            mid, name = line.split("\t", 1)
+        elif not any(ch.isspace() for ch in line) and "-" in line:
+            mid, name = line, ""
+        else:
+            continue
+        mid, name = mid.strip(), name.strip()
+        if mid == "auto" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", mid):
+            continue
+        models.append(_antigravity_model_entry(mid, name))
+    if not models:
+        return fallback, "antigravity-defaults", "Antigravity CLI returned no models; showing defaults."
+    return dedupe_model_entries([dict(auto)] + models), "antigravity-cli", ""
+
+
 def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dict[str, Any]:
     backend_id = normalize_backend_id(backend_id)
     settings = settings or {}
@@ -424,15 +506,7 @@ def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dic
     elif backend_id == "opencode":
         models, source, message = opencode_models(settings)
     elif backend_id == "antigravity":
-        models, source, message = (
-            [
-                {"id": "auto", "name": "Auto", "provider": "antigravity", "backend_id": backend_id},
-                {"id": "gemini-4-neon", "name": "Gemini 4 Neon", "provider": "google", "backend_id": backend_id},
-                {"id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "provider": "google", "backend_id": backend_id},
-            ],
-            "antigravity-config",
-            "Default model comes from agy CLI configuration; override per task with --model.",
-        )
+        models, source, message = antigravity_cli_models()
     elif backend_id == "warp":
         models, source, message = (
             [{"id": "auto", "name": "Auto", "provider": "warp", "backend_id": backend_id}],

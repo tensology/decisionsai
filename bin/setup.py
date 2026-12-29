@@ -707,6 +707,15 @@ def setup(skip_model_pull=False, install_optional=False):
     except Exception as e:
         print(f"  Warning: OpenPencil CLI setup skipped: {e}")
 
+    # Google Antigravity CLI (agy), best-effort; never fails setup
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+        from distr.core.antigravity_cli_setup import ensure_antigravity_cli
+
+        ensure_antigravity_cli()
+    except Exception as e:
+        print(f"  Warning: Antigravity CLI (agy) setup skipped: {e}")
+
     print("All models have been downloaded and set up successfully.")
 
 

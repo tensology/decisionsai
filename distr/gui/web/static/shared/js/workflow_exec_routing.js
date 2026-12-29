@@ -39,6 +39,7 @@
             { id: "kilocode", label: "Kilo" },
             { id: "cursor", label: "Cursor CLI" },
             { id: "cline", label: "Cline" },
+            { id: "antigravity", label: "Antigravity CLI" },
             { id: "hermes_agent", label: "External agent (optional)" },
             { id: "pi", label: "Pi" }
         ];
@@ -114,7 +115,9 @@
             if (model.scope === "scoped") flags.push("scoped");
             if (model.free) flags.push("free");
             if (model.tier) flags.push(model.tier);
-            opt.textContent = workflowExecDisplayModelLabel(model) + (flags.length ? " - " + flags.join(", ") : "");
+            // Antigravity encodes the reasoning effort in each model's display name.
+            var label = model.backend_id === "antigravity" && model.name ? model.name : workflowExecDisplayModelLabel(model);
+            opt.textContent = label + (flags.length ? " - " + flags.join(", ") : "");
             if (model.supports_chat === false) opt.disabled = true;
             if (model.id === selectedId) opt.selected = true;
             parent.appendChild(opt);
@@ -134,7 +137,9 @@
                 autoOpt.dataset.provider = "";
                 select.appendChild(autoOpt);
             }
-            var groups = cliModelGroupsFromList(models);
+            var groups = cliModelGroupsFromList(includeAuto ? models.filter(function (m) {
+                return !(m && m.id === "auto" && m.backend_id === "antigravity");
+            }) : models);
             Object.keys(groups).sort().forEach(function (prov) {
                 var og = document.createElement("optgroup");
                 og.label = prov.charAt(0).toUpperCase() + prov.slice(1);
@@ -223,8 +228,8 @@
         var workflowExecInstalledRequest = null;
         function workflowExecLoadInstalled() {
             if (!workflowExecInstalledRequest) {
-                workflowExecInstalledRequest = import("/static/shared/harnesses.js?v=20261022-harnesssrc")
-                    .then(function (mod) { return mod.loadInstalledHarnesses(); })
+                workflowExecInstalledRequest = import("/static/shared/harnesses.js?v=20261229-antigravity")
+                    .then(function (mod) { return mod.loadInstalledHarnesses({ includeAntigravity: true }); })
                     .then(function (rows) {
                         WORKFLOW_EXEC_INSTALLED_IDS = {};
                         (rows || []).forEach(function (row) { WORKFLOW_EXEC_INSTALLED_IDS[row.id] = true; });
@@ -485,7 +490,7 @@
         function workflowExecModelsSourceIsVerified(source) {
             var s = String(source || "").toLowerCase();
             return s === "cursor-api" || s === "codex-cli" || s === "anthropic-api" || s === "pi-models"
-                || s === "opencode-cli" || s === "opencode-fallback" || s === "opencode-missing";
+                || s === "antigravity-cli" || s === "opencode-cli" || s === "opencode-fallback" || s === "opencode-missing";
         }
 
         function setWorkflowExecRouteModelHint(root, level, message) {
@@ -620,7 +625,7 @@
                     models.forEach(function (model) {
                         var value = workflowExecRouteModelValue(model);
                         if (!value || value === "auto") return;
-                        append(value, workflowExecDisplayModelLabel(model));
+                        append(value, model.backend_id === "antigravity" && model.name ? model.name : workflowExecDisplayModelLabel(model));
                         var added = select.options[select.options.length - 1];
                         if (added && added.value === value && !added.dataset.provider) {
                             added.dataset.provider = String(model.provider || model.model_provider || "").trim();

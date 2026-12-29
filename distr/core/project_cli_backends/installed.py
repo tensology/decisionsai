@@ -55,12 +55,17 @@ def resolve_harness_binary(harness_id: str) -> str | None:
     return None
 
 
-def detect_harnesses() -> list[dict[str, Any]]:
+def detect_harnesses(include_antigravity: bool = False) -> list[dict[str, Any]]:
     """Every known harness with its detection result (installed or not)."""
     rows = []
     for harness_id, (name, binaries) in HARNESSES.items():
         path = resolve_harness_binary(harness_id)
         rows.append({"id": harness_id, "name": name, "installed": bool(path), "path": path or "", "binaries": list(binaries)})
+    if include_antigravity:
+        from distr.core.antigravity_cli_setup import find_antigravity_cli
+
+        path = find_antigravity_cli()
+        rows.append({"id": "antigravity", "name": "Antigravity", "installed": bool(path), "path": path or "", "binaries": ["agy"]})
     return rows
 
 

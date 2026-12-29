@@ -18,21 +18,29 @@ export function harnessLabel(id) {
     return LABELS[key] || (key ? key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '');
 }
 
-export function loadInstalledHarnesses({ refresh = false } = {}) {
-    if (!request || refresh) {
-        request = fetch('/api/harnesses/installed')
-            .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-            .then((data) => (data.harnesses || []).map((h) => ({ id: normalize(h.id), name: h.name || harnessLabel(h.id), path: h.path || '' })))
-            .catch(() =>
-                // Pre-restart fallback: the older status endpoint, installed rows only.
-                fetch('/api/projects/cli-backends')
-                    .then((r) => (r.ok ? r.json() : { backends: [] }))
-                    .then((data) => (data.backends || [])
-                        .filter((b) => b.installed === true)
-                        .map((b) => ({ id: normalize(b.id), name: harnessLabel(b.id) || b.name, path: b.path || '' })))
-                    .catch(() => [])
-            );
+let complexityRequest = null;
+
+function fetchInstalledHarnesses(url) {
+    return fetch(url)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((data) => (data.harnesses || []).map((h) => ({ id: normalize(h.id), name: h.name || harnessLabel(h.id), path: h.path || '' })))
+        .catch(() =>
+            // Pre-restart fallback: the older status endpoint, installed rows only.
+            fetch('/api/projects/cli-backends')
+                .then((r) => (r.ok ? r.json() : { backends: [] }))
+                .then((data) => (data.backends || [])
+                    .filter((b) => b.installed === true)
+                    .map((b) => ({ id: normalize(b.id), name: harnessLabel(b.id) || b.name, path: b.path || '' })))
+                .catch(() => [])
+    );
+}
+
+export function loadInstalledHarnesses({ refresh = false, includeAntigravity = false } = {}) {
+    if (includeAntigravity) {
+        if (!complexityRequest || refresh) complexityRequest = fetchInstalledHarnesses('/api/harnesses/installed?include_antigravity=true');
+        return complexityRequest;
     }
+    if (!request || refresh) request = fetchInstalledHarnesses('/api/harnesses/installed');
     return request;
 }
 

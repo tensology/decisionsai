@@ -548,6 +548,12 @@ def apply_profile(profile, keys, existing, configure, terminal):
             if not shutil.which("ollama"):
                 print("Install Ollama from https://ollama.com/download.")
             print(f"Local chat uses your Ollama server. If needed, run: ollama pull {profile.chat_model}")
+        try:
+            from distr.core.antigravity_cli_setup import ensure_antigravity_cli
+
+            ensure_antigravity_cli()
+        except Exception as exc:
+            print(f"  Warning: Antigravity CLI (agy) setup skipped: {exc}")
     MARKER.parent.mkdir(parents=True, exist_ok=True)
     pending = MARKER.with_suffix(".pending")
     pending.write_text(
