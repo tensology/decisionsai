@@ -975,7 +975,7 @@ class MenuTrayMixin:
 
         self.menu.addSeparator()
 
-        self.exit_action = QAction(qt_t("common.close", "Quit"), self.menu)
+        self.exit_action = QAction(qt_t("ui.exit_app", "Exit DecisionsAI"), self.menu)
         # QAction.triggered emits (checked: bool); do not pass it to exit_app(confirm=...)
         self.exit_action.triggered.connect(lambda: self.exit_app())
         self.menu.addAction(self.exit_action)
