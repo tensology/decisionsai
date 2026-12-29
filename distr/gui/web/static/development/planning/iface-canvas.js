@@ -365,6 +365,19 @@ export function createIfaceCanvas(opts) {
         }
         return { derived, joined };
     }
+    // Flow arrows are labelled by type. Site-wide menu links (chrome, or "nav" links from the flow map) stay hidden
+    // until the show-all toggle is on, so the default view is readable.
+    const FLOW_LABELS = { navigation: 'navigation', form: 'form submit', redirect: 'redirect', auth: 'auth gate' };
+    function flowType(e) {
+        if (e.kind === 'parent' || e.kind === 'sequence' || e.derived) return '';
+        const label = String(e.label || '');
+        if (e.kind === 'auth' || /\bauth/i.test(label)) return 'auth';
+        if (e.kind === 'redirect' || /^redirect\b/i.test(label)) return 'redirect';
+        if (/^form\b/i.test(label)) return 'form';
+        return 'navigation';
+    }
+    const isGuidanceLink = (e) => [e.from, e.to].some((k) => model.byKey.get(k)?.lane === 'guidance');
+    const isMenuLink = (e) => e.kind !== 'parent' && (Boolean(e.chrome) || /^nav\b/i.test(String(e.label || '')));
     function drawEdges() {
         const { derived, joined } = layout.strip ? sequenceEdges() : { derived: [], joined: new Set() };
         const hidden = layout.hiddenKeys || new Set();
@@ -373,7 +386,7 @@ export function createIfaceCanvas(opts) {
         lines.setAttribute('height', String(layout.height + 80));
         edgeMidpoints.clear();
         const allEdges = [...model.edges, ...derived];
-        lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>` +
+        lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker>${['navigation', 'form', 'redirect', 'auth'].map((t) => `<marker id="iface-arrow-${t}" class="iface-arrow-${t}" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L10,5.5 L1,10 L3.2,5.5 z"/></marker>`).join('')}</defs>` +
             allEdges.map((e, idx) => {
                 const a = model.byKey.get(e.from), b = model.byKey.get(e.to);
                 if (!a || !b || hidden.has(a.key) || hidden.has(b.key)) return '';
@@ -410,7 +423,8 @@ export function createIfaceCanvas(opts) {
                     d = generateCurvePath(x1, y1, x2, y2, horizontal);
                 }
                 const isSelected = selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to;
-                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" ${e.derived ? '' : `data-edge-index="${idx}" `}${joined.has(e) ? 'data-seq="true" ' : ''}data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}" data-mid-x="${mid[0]}" data-mid-y="${mid[1]}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="url(#iface-arrow)"/>${e.label ? `<text x="${mid[0]}" y="${mid[1] - 6}">${esc(e.label)}</text>` : ''}</g>`;
+                const flow = flowType(e);
+                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" ${flow ? `data-flow="${flow}" ` : ''}${isMenuLink(e) || isGuidanceLink(e) ? 'data-menu="yes" ' : ''}${e.derived ? '' : `data-edge-index="${idx}" `}${joined.has(e) ? 'data-seq="true" ' : ''}data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}" data-mid-x="${mid[0]}" data-mid-y="${mid[1]}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="${flow ? `url(#iface-arrow-${flow})` : 'url(#iface-arrow)'}"/>${flow ? `<text class="iface-edge-type" x="${mid[0]}" y="${mid[1] - 6}">${FLOW_LABELS[flow]}</text>` : e.label ? `<text x="${mid[0]}" y="${mid[1] - 6}">${esc(e.label)}</text>` : ''}</g>`;
             }).join('');
         labelsPlaced = false;
         const els = [...lines.querySelectorAll('.iface-edge')];
@@ -420,12 +434,23 @@ export function createIfaceCanvas(opts) {
         return els;
     }
     let labelsPlaced = false;
+    let labelZoom = null;
     let edges = drawEdges();
     const canFilterLinks = edges.some((edge) => edge.dataset.kind !== 'sequence');
     function setAllLinks(show) {
         lines.classList.toggle('selected-links-only', canFilterLinks && !show);
     }
     setAllLinks(opts.showAllLinks !== false);
+    // Hovering a page highlights its in and out arrows and dims the rest, like selecting it.
+    let hoverKey = null;
+    function markHover(key) {
+        if (key === hoverKey) return;
+        hoverKey = key;
+        lines.classList.toggle('has-hover-page', Boolean(key));
+        edges.forEach((edge) => edge.classList.toggle('hover-related', Boolean(key) && (edge.dataset.from === key || edge.dataset.to === key)));
+    }
+    nodesEl.addEventListener('pointerover', (e) => { if (!selectedKey && !selectedEdge) markHover(e.target.closest('[data-node]')?.dataset.node || null); });
+    nodesEl.addEventListener('pointerleave', () => markHover(null));
 
     // Keep reciprocal and dense-hub captions distinct without changing navigation paths.
     function placeEdgeLabels() {
@@ -437,10 +462,12 @@ export function createIfaceCanvas(opts) {
             const length = path.getTotalLength();
             const start = path.getPointAtLength(0), end = path.getPointAtLength(length);
             const normal = { x: -(end.y - start.y) / (length || 1), y: (end.x - start.x) / (length || 1) };
+            text.removeAttribute('visibility');
             const original = text.getBBox();
             const dx = original.x - Number(text.getAttribute('x')), dy = original.y - Number(text.getAttribute('y'));
             let placed = false;
-            for (const offset of [0, 16, -16, 32, -32, 48, -48, 64, -64, 80, -80]) {
+            const spread = 1 / Math.min(1, Math.max(0.2, view?.zoom || 1));
+            for (const offset of [0, 16, -16, 32, -32, 48, -48, 64, -64, 80, -80, 120, -120, 160, -160, 200, -200, 260, -260].map((o) => o * spread)) {
                 for (const fraction of [.5, .4, .6, .3, .7, .2, .8]) {
                     const point = path.getPointAtLength(length * fraction);
                     const x = point.x + normal.x * offset, y = point.y + normal.y * offset - 6;
@@ -528,6 +555,8 @@ export function createIfaceCanvas(opts) {
         viewport.style.backgroundPosition = `${view.x % grid}px ${view.y % grid}px`;
         viewport.classList.toggle('iface-grid-quiet', view.zoom < 0.4);
         viewport.dataset.lod = view.zoom < 0.35 ? 'far' : (view.zoom >= 0.95 ? 'close' : 'work');
+        lines.style.setProperty('--iface-zoom', String(view.zoom));
+        if (typeof placeEdgeLabels === 'function' && labelZoom !== view.zoom) { labelZoom = view.zoom; labelsPlaced = false; placeEdgeLabels(); }
         $('.erd-zoom').textContent = `${Math.round(view.zoom * 100)}%`;
         drawMinimap();
         updateStripArrows();

@@ -5159,3 +5159,58 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     .plan-fidelity figure div {max-height:28dvh}
     .plan-fidelity .overlaid figure div {max-height:54dvh}
 }
+
+/* Sitemap flow arrows: shown by default, labelled by type. Site-wide menu links and URL-hierarchy lines wait for show-all. */
+.iface-lines.selected-links-only .iface-edge[data-flow]:not([data-menu="yes"]) { visibility: visible; pointer-events: auto; }
+.iface-lines .iface-edge[data-menu="yes"] { visibility: hidden; pointer-events: none; }
+.iface-lines:not(.selected-links-only) .iface-edge[data-menu="yes"] { visibility: visible; pointer-events: auto; }
+.iface-lines .iface-edge[data-flow] .erd-line { stroke-width: 1.6; }
+.iface-lines .iface-edge[data-flow="navigation"] .erd-line { stroke: #9fb0c3; }
+.iface-lines .iface-edge[data-flow="form"] .erd-line { stroke: #7fb3a6; }
+.iface-lines .iface-edge[data-flow="redirect"] .erd-line { stroke: #c4a77d; stroke-dasharray: 7 4; }
+.iface-lines .iface-edge[data-flow="auth"] .erd-line { stroke: #c39aa8; }
+.iface-lines marker[class^="iface-arrow-"] path { stroke: none; fill-opacity: 1; }
+.iface-lines marker.iface-arrow-navigation path { fill: #9fb0c3; }
+.iface-lines marker.iface-arrow-form path { fill: #7fb3a6; }
+.iface-lines marker.iface-arrow-redirect path { fill: #c4a77d; }
+.iface-lines marker.iface-arrow-auth path { fill: #c39aa8; }
+.iface-lines .iface-edge text.iface-edge-type { font-size: 10px; letter-spacing: .02em; fill: #b8c3d1; stroke: #0d1117; stroke-width: 3.5px; paint-order: stroke; }
+.iface-lines .iface-edge[data-flow="form"] text.iface-edge-type { fill: #a9d0c5; }
+.iface-lines .iface-edge[data-flow="redirect"] text.iface-edge-type { fill: #dcc39c; }
+.iface-lines .iface-edge[data-flow="auth"] text.iface-edge-type { fill: #dcbbc6; }
+/* A selected or hovered page: its in and out arrows stand out, the rest dim but stay visible. */
+.iface-lines.selected-links-only.has-selected-page .iface-edge[data-flow]:not(.related):not([data-menu="yes"]),
+.iface-lines.has-hover-page:not(.has-selected-page) .iface-edge[data-flow]:not(.hover-related):not([data-menu="yes"]) { visibility: visible; opacity: .16; }
+.iface-lines.has-selected-page .iface-edge.related[data-flow] .erd-line,
+.iface-lines.has-hover-page .iface-edge.hover-related[data-flow] .erd-line { stroke: var(--studio-accent); stroke-width: 2.2; }
+.iface-lines.has-selected-page .iface-edge.related text.iface-edge-type,
+.iface-lines.has-hover-page .iface-edge.hover-related text.iface-edge-type { fill: #fdba74; }
+.iface-lines.has-hover-page:not(.has-selected-page) .iface-edge.hover-related[data-menu="yes"] { visibility: visible; opacity: 1; }
+/* Zoomed far out (Fit on a tall map), keep flow labels and arrowheads at a readable on-screen size. */
+.iface-lines .iface-edge text.iface-edge-type { font-size: calc(10px / min(1, var(--iface-zoom, 1))); stroke-width: calc(3.5px / min(1, var(--iface-zoom, 1))); }
+.iface-lines .iface-edge[data-flow] .erd-line { stroke-width: calc(1.6px / min(1, max(0.35, var(--iface-zoom, 1)))); }
+
+/* Generative board sequence layout: shots left to right, notes stacked underneath, one colour per shot. */
+.gen-board { --gen-seq-0: #f0a35e; --gen-seq-1: #6cc3b2; --gen-seq-2: #8fa8e8; --gen-seq-3: #d79ac0; --gen-seq-4: #c9c27a; --gen-seq-5: #9fc27a; }
+.gen-node[data-seq="0"] { --gen-seq: var(--gen-seq-0); }
+.gen-node[data-seq="1"] { --gen-seq: var(--gen-seq-1); }
+.gen-node[data-seq="2"] { --gen-seq: var(--gen-seq-2); }
+.gen-node[data-seq="3"] { --gen-seq: var(--gen-seq-3); }
+.gen-node[data-seq="4"] { --gen-seq: var(--gen-seq-4); }
+.gen-node[data-seq="5"] { --gen-seq: var(--gen-seq-5); }
+.gen-wire[data-seq="0"] { --gen-seq: var(--gen-seq-0); }
+.gen-wire[data-seq="1"] { --gen-seq: var(--gen-seq-1); }
+.gen-wire[data-seq="2"] { --gen-seq: var(--gen-seq-2); }
+.gen-wire[data-seq="3"] { --gen-seq: var(--gen-seq-3); }
+.gen-wire[data-seq="4"] { --gen-seq: var(--gen-seq-4); }
+.gen-wire[data-seq="5"] { --gen-seq: var(--gen-seq-5); }
+.gen-node[data-seq] { border-color: color-mix(in srgb, var(--gen-seq) 45%, var(--studio-line)); }
+.gen-node[data-seq] .gen-node-kind { background: color-mix(in srgb, var(--gen-seq) 22%, transparent); color: var(--gen-seq); }
+.gen-node[data-seq] .gen-port { border-color: var(--gen-seq); }
+.gen-node[data-seq] .gen-port-out { background: var(--gen-seq); }
+.gen-node[data-seq][data-kind="video"] { box-shadow: 0 6px 18px #0005, inset 0 2px 0 var(--gen-seq); }
+.gen-node[data-seq]:not([data-kind="video"]) { background: color-mix(in srgb, var(--studio-raised) 88%, var(--gen-seq)); }
+.gen-wire-note .gen-wire-line { stroke: var(--gen-seq); stroke-width: 1.8; opacity: .9; }
+.gen-wire-note.selected .gen-wire-line { stroke-width: 2.6; opacity: 1; }
+.gen-wire-seq .gen-wire-line { stroke: color-mix(in srgb, var(--studio-text) 70%, transparent); stroke-width: 2.2; }
+.gen-wires marker#gen-arrow-seq path { fill: color-mix(in srgb, var(--studio-text) 80%, transparent); stroke: none; }

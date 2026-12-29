@@ -154,7 +154,9 @@ export function cleanGraph(raw) {
         nodes.push(node);
     }
     const wires = [];
-    for (const w of Array.isArray(raw?.wires) ? raw.wires : []) {
+    // Older boards saved their connections as `edges`; read both, and keep writing `wires`.
+    const saved = [...(Array.isArray(raw?.wires) ? raw.wires : []), ...(Array.isArray(raw?.edges) ? raw.edges : [])];
+    for (const w of saved) {
         if (!w || !seen.has(w.from) || !seen.has(w.to) || w.from === w.to || wires.length >= 400) continue;
         const from = nodes.find((n) => n.id === w.from), to = nodes.find((n) => n.id === w.to);
         if (!NODE_KINDS[from.kind].output || !NODE_KINDS[to.kind].input) continue;
@@ -235,7 +237,7 @@ export function createGenerativeBoard(host) {
     el.innerHTML = `<div class="gen-body">
             <div class="gen-viewport" tabindex="0" role="application" aria-label="Generative board: drag a node by its title to move it; drag from an output dot to an input dot to wire them; right-click to add a node">
                 <div class="gen-stage" style="width:${STAGE_W}px;height:${STAGE_H}px">
-                    <svg class="gen-wires" width="${STAGE_W}" height="${STAGE_H}" aria-hidden="true"><defs><marker id="gen-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs><g data-wires></g><path class="gen-wire-draft" data-draft d="" hidden/></svg>
+                    <svg class="gen-wires" width="${STAGE_W}" height="${STAGE_H}" aria-hidden="true"><defs><marker id="gen-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="gen-arrow-seq" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L11,6 L1,11 L3.5,6 z"/></marker></defs><g data-wires></g><path class="gen-wire-draft" data-draft d="" hidden/></svg>
                     <div class="gen-nodes" role="list" aria-label="Nodes"></div>
                 </div>
             </div>
@@ -306,10 +308,44 @@ export function createGenerativeBoard(host) {
         return `${out}
             <small class="gen-node-meta">${esc(model?.name || n.model || 'No model chosen')}${n.kind === 'audio' && n.output?.duration_s ? ` · ${n.output.duration_s}s` : ''}${shots ? ` · ${shots} shot input${shots === 1 ? '' : 's'}` : ''}</small>`;
     }
+    // Sequence layout (display only, nothing is saved): video shots in one left-to-right row, and under each shot its
+    // prompt and reference cards stacked as notes. Only used when every wire runs from a note into a shot.
+    const SHOT_GAP = 130, NOTE_GAP = 8, TOP = 12, LEFT = 96, UNDER = 36;
+    let seq = null;
+    function sequenceLayout() {
+        // A shot is a video node that is not wired forward into another video. A video wired into a shot is one of its versions.
+        const videos = graph.nodes.filter((n) => n.kind === 'video');
+        const videoIds = new Set(videos.map((n) => n.id));
+        const versionIds = new Set(graph.wires.filter((w) => videoIds.has(w.from) && videoIds.has(w.to)).map((w) => w.from));
+        const shots = videos.filter((n) => !versionIds.has(n.id));
+        const ids = new Set(shots.map((n) => n.id));
+        if (shots.length < 2 || !graph.wires.length || !graph.wires.every((w) => ids.has(w.to) && !ids.has(w.from))) return null;
+        const height = (id) => nodesEl.querySelector('[data-node="' + id + '"]')?.offsetHeight || NODE_H;
+        const pos = new Map(), colour = new Map(), notesOf = new Map();
+        shots.forEach((shot, i) => {
+            const x = LEFT + i * (NODE_W + SHOT_GAP);
+            pos.set(shot.id, [x, TOP]);
+            colour.set(shot.id, i % 6);
+            const versionNo = (n) => { const m = String(n.title || '').match(/\bv(\d+)\b/i); return m ? Number(m[1]) : 9999; };
+            const notes = graph.wires.filter((w) => w.to === shot.id).map((w) => byId(w.from)).filter(Boolean)
+                .sort((a, b) => (a.kind === 'prompt' ? 0 : a.kind === 'video' ? 2 : 1) - (b.kind === 'prompt' ? 0 : b.kind === 'video' ? 2 : 1)
+                    || (a.kind === 'video' && b.kind === 'video' ? versionNo(a) - versionNo(b) : 0));
+            notesOf.set(shot.id, notes);
+            let y = TOP + height(shot.id) + UNDER;
+            for (const note of notes) {
+                pos.set(note.id, [x, y]);
+                colour.set(note.id, i % 6);
+                y += height(note.id) + NOTE_GAP;
+            }
+        });
+        return { shots, pos, colour, notesOf };
+    }
+    const posOf = (n) => seq?.pos.get(n.id) || [n.x, n.y];
     function renderNodes() {
+        seq = sequenceLayout();
         nodesEl.innerHTML = graph.nodes.map((n) => {
             const k = NODE_KINDS[n.kind];
-            return `<div class="gen-node${n.id === selected ? ' selected' : ''}" role="listitem" tabindex="0" data-node="${n.id}" data-kind="${n.kind}" style="transform:translate(${n.x}px,${n.y}px);width:${NODE_W}px;min-height:${NODE_H}px" aria-label="${esc(`${k.label} node: ${nodeTitle(n)}`)}">
+            return `<div class="gen-node${n.id === selected ? ' selected' : ''}" role="listitem" tabindex="0" data-node="${n.id}" data-kind="${n.kind}"${seq?.colour.has(n.id) ? ` data-seq="${seq.colour.get(n.id)}"` : ''} style="transform:translate(${posOf(n)[0]}px,${posOf(n)[1]}px);width:${NODE_W}px;min-height:${NODE_H}px" aria-label="${esc(`${k.label} node: ${nodeTitle(n)}`)}">
                 <header class="gen-node-head" data-drag><span class="gen-node-kind">${esc(k.label)}</span><strong>${esc(nodeTitle(n))}</strong></header>
                 <div class="gen-node-body">${nodeBody(n)}</div>
                 ${k.input ? `<button type="button" class="gen-port gen-port-in" data-port="in" aria-label="Input of ${esc(nodeTitle(n))}" title="Input"></button>` : ''}
@@ -319,15 +355,77 @@ export function createGenerativeBoard(host) {
         nodesEl.querySelectorAll('[data-gen-img]').forEach((img) => paintImage(img, img.dataset.genImg));
         nodesEl.querySelectorAll('[data-gen-video]').forEach((video) => paintVideo(video, video.dataset.genVideo));
         nodesEl.querySelectorAll('[data-gen-audio]').forEach((audioEl) => paintAudio(audioEl, audioEl.dataset.genAudio));
+        if (seq) {
+            seq = sequenceLayout();
+            nodesEl.querySelectorAll('.gen-node').forEach((card) => { const [x, y] = seq.pos.get(card.dataset.node) || [0, 0]; card.style.transform = `translate(${x}px,${y}px)`; });
+        }
         renderWires();
     }
-    const portPos = (n, side) => [n.x + (side === 'out' ? NODE_W : 0), n.y + 22];
+    const portPos = (n, side) => [posOf(n)[0] + (side === 'out' ? NODE_W : 0), posOf(n)[1] + 22];
     const curve = ([x1, y1], [x2, y2]) => { const dx = Math.max(40, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`; };
+    // A wire whose straight run would pass behind another node drops into the gap under that row and runs along it,
+    // rising back to the input in the gap before the target, so every connection stays visible and clear of the nodes.
+    // Wires that share a gap are spread across it by length, longest lowest.
+    function wirePath(a, b, i) {
+        const p1 = portPos(a, 'out'), p2 = portPos(b, 'in');
+        const left = Math.min(p1[0], p2[0]), right = Math.max(p1[0], p2[0]);
+        const box = (n) => ({ top: n.y, bottom: n.y + (nodesEl.querySelector('[data-node="' + n.id + '"]')?.offsetHeight || NODE_H) });
+        const between = graph.nodes.filter((n) => n.id !== a.id && n.id !== b.id && n.x < right && n.x + NODE_W > left);
+        const over = between.filter((n) => box(n).top < Math.max(p1[1], p2[1]) + 8 && box(n).bottom > Math.min(p1[1], p2[1]) - 8);
+        if (!over.length) return curve(p1, p2);
+        const row = [a, b, ...between].filter((n) => box(n).top < Math.max(a.y, b.y) + NODE_H && box(n).bottom > Math.min(a.y, b.y));
+        const floor = Math.max(...row.map((n) => box(n).bottom));
+        const next = Math.min(floor + 48, ...graph.nodes.filter((n) => n.y >= floor - 1 && n.x < right && n.x + NODE_W > left).map((n) => n.y));
+        const span = (w) => Math.abs(byId(w.to).x - byId(w.from).x);
+        const group = graph.wires.filter((w, j) => j !== i && byId(w.from) && byId(w.to) && Math.abs(byId(w.from).y - a.y) < NODE_H && Math.abs(byId(w.to).y - b.y) < NODE_H);
+        const longer = group.filter((w) => span(w) > right - left).length;
+        const yb = floor + (next - floor) * (longer + 1) / (group.length + 1);
+        const s = p2[0] >= p1[0] ? 1 : -1, r = 16, k = Math.min(90, (yb - Math.min(p1[1], p2[1])) * 0.55);
+        const ax = p1[0] + 2 * r * s, bx = p2[0] - 2 * r * s;
+        return 'M' + p1[0] + ',' + p1[1] + ' C' + (p1[0] + r * s) + ',' + p1[1] + ' ' + (p1[0] + r * s) + ',' + (p1[1] + k) + ' ' + ax + ',' + yb
+            + ' C' + (ax + 40 * s) + ',' + yb + ' ' + (bx - 40 * s) + ',' + yb + ' ' + bx + ',' + yb
+            + ' C' + (p2[0] - r * s) + ',' + (p2[1] + k) + ' ' + (p2[0] - r * s) + ',' + p2[1] + ' ' + p2[0] + ',' + p2[1];
+    }
+    const heightOf = (n) => nodesEl.querySelector('[data-node="' + n.id + '"]')?.offsetHeight || NODE_H;
+    // Note -> shot: a smooth curve from the top-left of the note, out to the left of the column, and up into the bottom of the shot.
+    function notePath(note, shot, k) {
+        const [nx, ny] = posOf(note), [sx, sy] = posOf(shot);
+        const x1 = nx, y1 = ny + 22;
+        const y2 = sy + heightOf(shot);
+        const notes = seq.notesOf.get(shot.id) || [];
+        const count = Math.max(1, notes.length);
+        const x2 = sx + NODE_W * (k + 1) / (count + 1);
+        // One lane per shot, just left of the column, so the notes read as one bundle into the shot.
+        const lane = Math.max(10, nx - 28);
+        const firstTop = notes.length ? posOf(notes[0])[1] : y2 + UNDER;
+        const gap = y2 + Math.max(10, (firstTop - y2) * 0.5);
+        const rise = Math.min(y1, gap);
+        return `M${x1},${y1} C${lane},${y1} ${lane},${(y1 + rise) / 2} ${lane},${rise}`
+            + ` C${lane},${y2 + 4} ${x2},${y2 + 26} ${x2},${y2}`;
+    }
     function renderWires() {
+        if (seq) {
+            const notes = graph.wires.map((w, i) => {
+                const a = byId(w.from), b = byId(w.to);
+                if (!a || !b) return '';
+                const list = seq.notesOf.get(b.id) || [];
+                const d = notePath(a, b, Math.max(0, list.indexOf(a)));
+                return `<g class="gen-wire gen-wire-note${selectedWire === i ? ' selected' : ''}" data-wire="${i}" data-seq="${seq.colour.get(b.id)}"><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}"/></g>`;
+            }).join('');
+            const chain = seq.shots.slice(1).map((shot, i) => {
+                const prev = seq.shots[i];
+                const [px, py] = posOf(prev), [x, y] = posOf(shot);
+                const y1 = py + 36, y2 = y + 36;
+                const d = `M${px + NODE_W + 10},${y1} C${px + NODE_W + 50},${y1} ${x - 50},${y2} ${x - 12},${y2}`;
+                return `<g class="gen-wire gen-wire-seq" data-seq="${seq.colour.get(shot.id)}"><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow-seq)"/></g>`;
+            }).join('');
+            wiresEl.innerHTML = notes + chain;
+            return;
+        }
         wiresEl.innerHTML = graph.wires.map((w, i) => {
             const a = byId(w.from), b = byId(w.to);
             if (!a || !b) return '';
-            const d = curve(portPos(a, 'out'), portPos(b, 'in'));
+            const d = wirePath(a, b, i);
             return `<g class="gen-wire${selectedWire === i ? ' selected' : ''}" data-wire="${i}"><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow)"/></g>`;
         }).join('');
     }
@@ -611,7 +709,8 @@ export function createGenerativeBoard(host) {
         if (card && e.target.closest('[data-drag]')) {
             const n = byId(card.dataset.node);
             const [px, py] = stagePoint(e);
-            gesture = { type: 'move', id: n.id, dx: px - n.x, dy: py - n.y, moved: false };
+            const [nx, ny] = posOf(n);
+            gesture = { type: 'move', id: n.id, dx: px - nx, dy: py - ny, moved: false };
             viewport.setPointerCapture?.(e.pointerId);
             card.classList.add('dragging');
             return;
@@ -626,11 +725,14 @@ export function createGenerativeBoard(host) {
         const [px, py] = stagePoint(e);
         if (gesture.type === 'move') {
             const n = byId(gesture.id);
-            n.x = Math.max(0, Math.min(STAGE_W - NODE_W, Math.round(px - gesture.dx)));
-            n.y = Math.max(0, Math.min(STAGE_H - NODE_H, Math.round(py - gesture.dy)));
+            const x = Math.max(0, Math.min(STAGE_W - NODE_W, Math.round(px - gesture.dx)));
+            const y = Math.max(0, Math.min(STAGE_H - NODE_H, Math.round(py - gesture.dy)));
+            // Sequence positions are display only: a drag moves the card on screen and never rewrites the saved x, y.
+            if (seq?.pos.has(n.id)) { seq.pos.set(n.id, [x, y]); gesture.displayOnly = true; }
+            else { n.x = x; n.y = y; }
             gesture.moved = true;
             const card = nodesEl.querySelector(`[data-node="${n.id}"]`);
-            if (card) card.style.transform = `translate(${n.x}px,${n.y}px)`;
+            if (card) card.style.transform = `translate(${x}px,${y}px)`;
             renderWires();
         } else {
             const a = byId(gesture.from);
@@ -645,7 +747,7 @@ export function createGenerativeBoard(host) {
         draft.hidden = true;
         if (g.type === 'move') {
             nodesEl.querySelector(`[data-node="${g.id}"]`)?.classList.remove('dragging');
-            if (g.moved && !cancelled) persist();
+            if (g.moved && !cancelled && !g.displayOnly) persist();
             else if (!g.moved) select(g.id);
             return;
         }
