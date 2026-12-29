@@ -960,6 +960,13 @@ function primaryAvatarMedia(skinName, oracleBackground, name = primaryAgentData?
         orb.style.cssText = 'display:inline-block;border-radius:50%;background:radial-gradient(circle at 35% 35%, #00f5ff 0%, #a855f7 48%, #ff00cc 78%, #070913 100%);';
         return orb;
     }
+    if (skin?.type === '3d') {
+        const badge = document.createElement('span');
+        badge.className = 'assistant-avatar-image oracle';
+        badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:linear-gradient(135deg,#334155,#0f172a);color:#f8fafc;font-size:10px;font-weight:700;';
+        badge.textContent = '3D';
+        return badge;
+    }
     const file = (skinName === 'oracle' && oracleBackground) || skin?.preview_image || skin?.idle_animation;
     if (!skin || !file) {
         const fallback = document.createElement('span');

@@ -435,15 +435,20 @@
         function loop(ts) {
             if (disposed) return;
             if (!canvas.isConnected) {
+                lastTs = ts;
                 rafId = requestAnimationFrame(loop);
                 return;
             }
-            var dt = Math.max(0.008, Math.min(0.08, (ts - lastTs) / 1000));
-            lastTs = ts;
-            if (dt >= 0.025 || opts.compact !== true) {
-                phase += dt * cfg.speed * (1 + ttsBlend * 0.9);
-                renderFrame(dt);
+            var elapsed = (ts - lastTs) / 1000;
+            // Throttle compact grid cards to ~30 FPS without starving 60/120 Hz displays
+            if (opts.compact === true && elapsed < 0.032) {
+                rafId = requestAnimationFrame(loop);
+                return;
             }
+            lastTs = ts;
+            var dt = Math.max(0.008, Math.min(0.08, elapsed));
+            phase += dt * Math.max(0.25, cfg.speed) * (1 + ttsBlend * 0.9);
+            renderFrame(dt);
             rafId = requestAnimationFrame(loop);
         }
 

@@ -38,10 +38,24 @@ def test_mist_builtin_skin_validates_and_roundtrips():
 def test_mist_is_second_in_discovery_order():
     assert BUILTIN_SKIN_IDS[0] == "oracle"
     assert BUILTIN_SKIN_IDS[1] == "mist"
+    assert BUILTIN_SKIN_IDS[2] == "3d-character"
     discovered = discover_skins(AVATARS_DIR)
     folders = [folder for folder, _ in discovered]
     assert folders[0] == "oracle"
     assert folders[1] == "mist"
+    assert folders[2] == "3d-character"
+
+
+def test_3d_character_skin_validates_and_has_rigged_glb():
+    raw = (AVATARS_DIR / "3d-character" / "skin.json").read_text(encoding="utf-8")
+    cfg = parse(raw)
+    assert cfg.type == "3d"
+    assert cfg.name == "3D Character"
+    assert cfg.model_3d == "character.glb"
+    assert validate(cfg) == []
+    assert parse(to_json(cfg)) == cfg
+    glb_path = AVATARS_DIR / "3d-character" / "character.glb"
+    assert glb_path.is_file() and glb_path.stat().st_size > 100_000
 
 
 def test_visualizer_config_validation_rejects_bad_values():

@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 BUILTIN_SKIN_IDS = (
     "oracle",
     "mist",
+    "3d-character",
     "hayley",
     "headphone-llama",
     "rusty",
@@ -32,7 +33,7 @@ BUILTIN_SKIN_IDS = (
     "potato",
 )
 
-_SKIN_TYPE_ORDER = {"oracle": 0, "visualizer": 1, "avatar": 2}
+_SKIN_TYPE_ORDER = {"oracle": 0, "visualizer": 1, "3d": 2, "avatar": 3}
 
 
 def discover_skins(

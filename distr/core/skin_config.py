@@ -175,13 +175,14 @@ class LipSyncConfig:
 class SkinConfig:
     """Complete behavioral specification for a skin."""
 
-    type: Literal["oracle", "avatar", "visualizer"]
+    type: Literal["oracle", "avatar", "visualizer", "3d"]
     name: str
     rendering: RenderingConfig
     events: Dict[str, EventResponse]
     transitions: Dict[str, str] = field(default_factory=dict)
     lip_sync: Optional[LipSyncConfig] = None
     visualization: Optional[VisualizationConfig] = None
+    model_3d: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -370,6 +371,10 @@ def parse(json_str: str) -> SkinConfig:
     elif data["type"] == "visualizer":
         visualization = VisualizationConfig()
 
+    model_3d = data.get("model_3d")
+    if model_3d is not None:
+        model_3d = str(model_3d).strip() or None
+
     return SkinConfig(
         type=data["type"],
         name=data["name"],
@@ -378,6 +383,7 @@ def parse(json_str: str) -> SkinConfig:
         transitions=transitions,
         lip_sync=lip_sync,
         visualization=visualization,
+        model_3d=model_3d,
     )
 
 
@@ -475,6 +481,8 @@ def to_json(config: SkinConfig) -> str:
             "rotation_speed": v.rotation_speed,
             "scale": v.scale,
         }
+    if config.model_3d is not None:
+        obj["model_3d"] = config.model_3d
     return json.dumps(obj, indent=2)
 
 
@@ -488,8 +496,8 @@ def validate(config: SkinConfig) -> List[str]:
     errors: List[str] = []
 
     # type
-    if config.type not in ("oracle", "avatar", "visualizer"):
-        errors.append(f"type must be 'oracle', 'avatar', or 'visualizer', got '{config.type}'")
+    if config.type not in ("oracle", "avatar", "visualizer", "3d"):
+        errors.append(f"type must be 'oracle', 'avatar', 'visualizer', or '3d', got '{config.type}'")
 
     # name
     if not isinstance(config.name, str) or not config.name:
@@ -576,6 +584,9 @@ def validate(config: SkinConfig) -> List[str]:
             errors.append("visualizer skin must include a 'visualization' object")
         else:
             errors.extend(_validate_visualization(config.visualization))
+    elif config.type == "3d":
+        if not config.model_3d or not config.model_3d.lower().endswith((".glb", ".gltf")):
+            errors.append("3d skin must specify a 'model_3d' .glb or .gltf filename")
 
     if config.lip_sync is not None:
         ls = config.lip_sync

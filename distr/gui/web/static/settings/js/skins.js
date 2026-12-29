@@ -22,6 +22,9 @@ var PLAYBACK_MODES = ["loop", "pingpong"];
 var _skinCardBaseClass = 'relative flex flex-col items-center gap-2 p-2.5 rounded-xl border-2 cursor-pointer transition-all';
 var _visPreviewCanvas = null;
 var _visEditorBound = false;
+var _char3dEditorController = null;
+var _char3dEditorBound = false;
+var _char3dGridControllers = [];
 // Selection reads as a white border on a black card. The old green wash made a
 // selected skin look tinted, and chroma-keyed skins showed it through as a halo.
 var _skinCardSelectedClass = 'border-white bg-[#0d1117] shadow-lg shadow-black/40';
@@ -430,6 +433,8 @@ function renderSkinsGrid() {
     if (window.DecisionsMistVisualizer) {
         Array.prototype.forEach.call(grid.querySelectorAll('[data-mist-visualizer]'), window.DecisionsMistVisualizer.dispose);
     }
+    _char3dGridControllers.forEach(function(ctrl) { try { ctrl.dispose(); } catch (_) {} });
+    _char3dGridControllers = [];
     grid.innerHTML = '';
     _skinsList.forEach(function(skin) {
         var sel = skin.folder_name === _selectedSkin;
@@ -453,6 +458,27 @@ function renderSkinsGrid() {
                 demoPulse: true,
                 style: 'width:100%; height:100%; display:block;'
             });
+        } else if (skin.type === '3d') {
+            previewEl = document.createElement('div');
+            previewEl.className = 'w-full h-full';
+            var modelFile = skin.model_3d || skin.idle_animation || 'character.glb';
+            var modelUrl = '/api/skins/' + encodeURIComponent(skin.folder_name) + '/preview/' + encodeURIComponent(modelFile);
+            (function(host, url) {
+                function tryMount(attempts) {
+                    if (window.DecisionsCharacter3D && window.DecisionsCharacter3D.mount) {
+                        var ctrl = window.DecisionsCharacter3D.mount(host, {
+                            modelUrl: url,
+                            compact: true,
+                            framing: 'bust',
+                            size: 160
+                        });
+                        _char3dGridControllers.push(ctrl);
+                    } else if (attempts > 0) {
+                        setTimeout(function() { tryMount(attempts - 1); }, 80);
+                    }
+                }
+                tryMount(25);
+            })(previewEl, modelUrl);
         } else if (skin.type === 'oracle') {
             // Oracle: round preview with cover
             var scale = (Number(skin.image_scale) || 1) * 100 + '%';
@@ -488,7 +514,7 @@ function renderSkinsGrid() {
         var selectionRing = sel ? ' border-2 border-white' : ' border border-[#565869]';
         if (skin.type === 'oracle') {
             previewWrap.className = 'w-full aspect-square overflow-hidden rounded-full flex items-center justify-center bg-[#0d1117]' + selectionRing;
-        } else if (skin.type === 'visualizer') {
+        } else if (skin.type === 'visualizer' || skin.type === '3d') {
             previewWrap.className = 'w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-[#0d1117]';
         } else {
             previewWrap.className = 'w-full aspect-square overflow-hidden rounded-lg flex items-center justify-center bg-[#0d1117]' + selectionRing;
@@ -621,6 +647,7 @@ async function openSkinEditor(folderName) {
     var avatarDetail = document.getElementById('avatar_detail');
     var visDetail = document.getElementById('visualizer_detail');
     var visPromptCallout = document.getElementById('vis_prompt_callout');
+    var char3dDetail = document.getElementById('character_3d_detail');
     if (folderName !== _selectedSkin) {
         await selectSkin(folderName);
     }
@@ -631,6 +658,7 @@ async function openSkinEditor(folderName) {
     if (avatarDetail) avatarDetail.classList.add('hidden');
     if (visDetail) visDetail.classList.add('hidden');
     if (visPromptCallout) visPromptCallout.classList.add('hidden');
+    if (char3dDetail) char3dDetail.classList.add('hidden');
     try {
         await loadSkinSize(folderName);
         await showEditorForSkin(folderName);
@@ -661,11 +689,16 @@ function closeSkinEditor() {
     var avatarDetail = document.getElementById('avatar_detail');
     var visDetail = document.getElementById('visualizer_detail');
     var visPromptCallout = document.getElementById('vis_prompt_callout');
+    var char3dDetail = document.getElementById('character_3d_detail');
 
     if (_visPreviewCanvas && window.DecisionsMistVisualizer) {
         window.DecisionsMistVisualizer.dispose(_visPreviewCanvas);
         _visPreviewCanvas.remove();
         _visPreviewCanvas = null;
+    }
+    if (_char3dEditorController) {
+        try { _char3dEditorController.dispose(); } catch (_) {}
+        _char3dEditorController = null;
     }
 
     if (grid) grid.classList.remove('hidden');
@@ -674,6 +707,7 @@ function closeSkinEditor() {
     if (avatarDetail) avatarDetail.classList.add('hidden');
     if (visDetail) visDetail.classList.add('hidden');
     if (visPromptCallout) visPromptCallout.classList.add('hidden');
+    if (char3dDetail) char3dDetail.classList.add('hidden');
     _replaceSkinsUrl('');
     _syncSkinsSectionHeader(false);
 }
@@ -688,6 +722,7 @@ async function showEditorForSkin(folderName) {
     var avatarDetail = document.getElementById('avatar_detail');
     var visDetail = document.getElementById('visualizer_detail');
     var visPromptCallout = document.getElementById('vis_prompt_callout');
+    var char3dDetail = document.getElementById('character_3d_detail');
 
     if (grid) grid.classList.add('hidden');
     panel.classList.remove('hidden');
@@ -698,19 +733,29 @@ async function showEditorForSkin(folderName) {
         avatarDetail.classList.add('hidden');
         if (visDetail) visDetail.classList.add('hidden');
         if (visPromptCallout) visPromptCallout.classList.add('hidden');
+        if (char3dDetail) char3dDetail.classList.add('hidden');
         oracleDetail.classList.remove('hidden');
         document.getElementById('oracle_detail_name').textContent = skin.name;
         await loadOracleEditor(folderName);
     } else if (skin.type === 'visualizer' && visDetail) {
         oracleDetail.classList.add('hidden');
         avatarDetail.classList.add('hidden');
+        if (char3dDetail) char3dDetail.classList.add('hidden');
         visDetail.classList.remove('hidden');
         if (visPromptCallout) visPromptCallout.classList.remove('hidden');
         await loadVisualizerEditor(folderName, skin.name);
+    } else if (skin.type === '3d' && char3dDetail) {
+        oracleDetail.classList.add('hidden');
+        avatarDetail.classList.add('hidden');
+        if (visDetail) visDetail.classList.add('hidden');
+        if (visPromptCallout) visPromptCallout.classList.add('hidden');
+        char3dDetail.classList.remove('hidden');
+        await loadCharacter3DEditor(folderName, skin.name);
     } else {
         oracleDetail.classList.add('hidden');
         if (visDetail) visDetail.classList.add('hidden');
         if (visPromptCallout) visPromptCallout.classList.add('hidden');
+        if (char3dDetail) char3dDetail.classList.add('hidden');
         avatarDetail.classList.remove('hidden');
         await loadAvatarEditor(folderName, skin.name);
     }
@@ -1196,6 +1241,9 @@ async function saveSkinVoicePlayer(enabled) {
     if (_editingSkinConfig.visualization) {
         payload.visualization = _editingSkinConfig.visualization;
     }
+    if (_editingSkinConfig.model_3d) {
+        payload.model_3d = _editingSkinConfig.model_3d;
+    }
     try {
         var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
             method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
@@ -1338,6 +1386,18 @@ function _syncVisControlsFromConfig(vis, skipJsonTextarea) {
     }
 }
 
+function _syncGridVisualizerCard(folderName, vis) {
+    if (!folderName || !vis) return;
+    var skin = _skinsList.find(function(item) { return item.folder_name === folderName; });
+    if (skin) {
+        skin.visualization = JSON.parse(JSON.stringify(vis));
+    }
+    var card = document.querySelector('#skins_grid [data-folder="' + folderName + '"] canvas[data-mist-visualizer]');
+    if (card && card._mistController) {
+        card._mistController.setConfig(vis);
+    }
+}
+
 function _applyVisUpdate(patch, skipJsonTextarea) {
     if (!_editingSkinConfig) return;
     var current = _editingSkinConfig.visualization || _defaultVisConfig();
@@ -1350,6 +1410,7 @@ function _applyVisUpdate(patch, skipJsonTextarea) {
         _editingSkinConfig.rendering.shape = next.shape;
     }
     _syncVisControlsFromConfig(next, skipJsonTextarea);
+    _syncGridVisualizerCard(_editingSkin, next);
 }
 
 function _bindVisualizerEditorControls() {
@@ -1583,11 +1644,89 @@ async function _persistVisualizerConfig(showToast) {
         var err = await resp.json().catch(function() { return {}; });
         throw new Error(err.detail || 'Failed to save visualizer config');
     }
-    var skin = _skinsList.find(function(item) { return item.folder_name === _editingSkin; });
-    if (skin) {
-        skin.visualization = JSON.parse(JSON.stringify(_editingSkinConfig.visualization));
-    }
+    _syncGridVisualizerCard(_editingSkin, _editingSkinConfig.visualization);
     if (showToast && typeof showNotification === 'function') showNotification('Saved', 'success');
+}
+
+// ---------------------------------------------------------------------------
+// 3D Character editor (minimal)
+// ---------------------------------------------------------------------------
+
+function _bindCharacter3DEditorControls() {
+    if (_char3dEditorBound) return;
+    _char3dEditorBound = true;
+
+    var voiceBtn = document.getElementById('char3d_test_voice_btn');
+    if (voiceBtn) {
+        voiceBtn.addEventListener('click', function() {
+            if (!_char3dEditorController) return;
+            var next = !_char3dEditorController.isSpeaking();
+            _char3dEditorController.setSpeaking(next);
+            voiceBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+            voiceBtn.textContent = next ? 'Stop preview' : 'Preview voice';
+            voiceBtn.classList.toggle('border-[#f97316]', next);
+            voiceBtn.classList.toggle('bg-[#f97316]/20', next);
+        });
+    }
+
+    var blinkBtn = document.getElementById('char3d_blink_btn');
+    if (blinkBtn) {
+        blinkBtn.addEventListener('click', function() {
+            if (_char3dEditorController) _char3dEditorController.triggerBlink();
+        });
+    }
+
+    var framingSel = document.getElementById('char3d_framing_select');
+    if (framingSel) {
+        framingSel.addEventListener('change', function() {
+            if (_char3dEditorController) _char3dEditorController.setFraming(framingSel.value);
+        });
+    }
+}
+
+async function loadCharacter3DEditor(folderName) {
+    _bindCharacter3DEditorControls();
+    try {
+        var resp = await fetch('/api/skins/' + encodeURIComponent(folderName) + '/config');
+        if (!resp.ok) throw new Error('Failed to load 3D skin config');
+        _editingSkin = folderName;
+        _editingSkinConfig = await resp.json();
+
+        var stage = document.getElementById('char3d_preview_stage');
+        var modelFile = _editingSkinConfig.model_3d || 'character.glb';
+        var modelUrl = '/api/skins/' + encodeURIComponent(folderName) + '/preview/' + encodeURIComponent(modelFile);
+        if (_char3dEditorController) {
+            try { _char3dEditorController.dispose(); } catch (_) {}
+            _char3dEditorController = null;
+        }
+        var framingSel = document.getElementById('char3d_framing_select');
+        if (framingSel) framingSel.value = 'bust';
+        var voiceBtn = document.getElementById('char3d_test_voice_btn');
+        if (voiceBtn) {
+            voiceBtn.setAttribute('aria-pressed', 'false');
+            voiceBtn.textContent = 'Preview voice';
+            voiceBtn.classList.remove('border-[#f97316]', 'bg-[#f97316]/20');
+        }
+        if (stage) {
+            (function tryMount(attempts) {
+                if (window.DecisionsCharacter3D && window.DecisionsCharacter3D.mount) {
+                    _char3dEditorController = window.DecisionsCharacter3D.mount(stage, {
+                        modelUrl: modelUrl,
+                        framing: 'bust',
+                        interactive: true,
+                        size: 288
+                    });
+                } else if (attempts > 0) {
+                    setTimeout(function() { tryMount(attempts - 1); }, 80);
+                }
+            })(25);
+        }
+
+        _syncVoicePlayerSwitch();
+        await loadVoicePlayerPrefs();
+    } catch (e) {
+        console.error('Error loading 3D character editor:', e);
+    }
 }
 
 // ---------------------------------------------------------------------------

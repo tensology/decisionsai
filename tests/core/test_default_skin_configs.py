@@ -20,7 +20,7 @@ AVATARS_DIR = PROJECT_ROOT / "assets" / "avatars"
 
 SHIPPED_SKINS = BUILTIN_SKIN_IDS
 
-CHARACTER_SKINS = [s for s in SHIPPED_SKINS if s not in ("oracle", "mist")]
+CHARACTER_SKINS = [s for s in SHIPPED_SKINS if s not in ("oracle", "mist", "3d-character")]
 ANIMATED_14_SKINS = list(CHARACTER_SKINS)
 
 
@@ -177,6 +177,9 @@ def test_builtin_skin_ships_its_configured_animations(skin_name: str) -> None:
     config = _load_skin(skin_name)
     if config.type == "visualizer":
         assert config.visualization is not None
+        return
+    if config.type == "3d":
+        assert config.model_3d and (AVATARS_DIR / skin_name / config.model_3d).is_file()
         return
     folder = AVATARS_DIR / skin_name
     animations = {response.animation for response in config.events.values()}

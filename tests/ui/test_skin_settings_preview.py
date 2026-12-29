@@ -22,6 +22,7 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
                 "type": config["type"],
                 "idle_animation": config["events"]["idle"]["animation"],
                 "visualization": config.get("visualization"),
+                "model_3d": config.get("model_3d"),
                 **config["rendering"],
             }
         )
@@ -41,7 +42,7 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
                 '<link rel="stylesheet" href="/settings.css">'
                 '<main style="padding:16px;background:#1a1f3a">'
                 + markup
-                + '</main><script src="/preview.js"></script><script src="/mist.js"></script><script src="/skins.js"></script>',
+                + '</main><script src="/preview.js"></script><script src="/mist.js"></script><script type="module" src="/static/shared/js/character_3d_viewer.js"></script><script src="/skins.js"></script>',
             )
         files = {
             "/preview.js": "static/shared/js/skin_video_preview.js",
@@ -52,6 +53,9 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
         }
         if path in files:
             return route.fulfill(path=WEB / files[path])
+        if path.startswith("/static/"):
+            rel = path.lstrip("/")
+            return route.fulfill(path=WEB / rel)
         if path == "/api/skins":
             return route.fulfill(json={"skins": skins, "selected_skin": "hayley"})
         if path == "/api/skins/mist/config":
@@ -118,9 +122,16 @@ def test_skin_settings_remove_green_fringe_and_allow_zip_import(tmp_path):
             )
 
         expect(page.locator("[data-skin-card]")).to_have_count(len(BUILTIN_SKIN_IDS))
-        # Mist must be slot #2 with a live canvas
+        # Mist must be slot #2 and 3D Character slot #3
         expect(page.locator("[data-skin-card]").nth(1)).to_have_attribute("data-folder", "mist")
-        expect(page.locator('[data-folder="mist"] canvas[data-mist-visualizer]')).to_be_visible()
+        expect(page.locator("[data-skin-card]").nth(2)).to_have_attribute("data-folder", "3d-character")
+        expect(page.locator('[data-folder="3d-character"] canvas[data-character3d="true"]')).to_be_visible()
+        mist_card_canvas = page.locator('[data-folder="mist"] canvas[data-mist-visualizer]')
+        expect(mist_card_canvas).to_be_visible()
+        frame_a = mist_card_canvas.evaluate("c => c.toDataURL()")
+        page.wait_for_timeout(250)
+        frame_b = mist_card_canvas.evaluate("c => c.toDataURL()")
+        assert frame_a != frame_b, "Mist grid card canvas did not animate across frames"
 
         # Verify 6 cards per row at desktop widths (1280, 1440) and no label overflow across widths
         for width in (1440, 1280, 960, 768, 390):

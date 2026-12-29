@@ -1,0 +1,176 @@
+{
+  "type": "3d",
+  "name": "3D Character",
+  "model_3d": "character.glb",
+  "rendering": {
+    "shape": "freeform",
+    "border": false,
+    "shadow": false,
+    "glow_on_hold": false,
+    "image_scale": 1.0,
+    "image_offset_x": 0,
+    "image_offset_y": 0,
+    "chroma_key": null,
+    "chroma_threshold": 30,
+    "unfocused_opacity_enabled": false,
+    "unfocused_opacity": 0.65,
+    "default_size_px": 240
+  },
+  "events": {
+    "idle": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "hands_free_listening": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 170, 255],
+      "glow_speed": 875,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "ptt_active": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 170, 255],
+      "glow_speed": 875,
+      "glow_style": "pulse",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "dictation": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [76, 175, 80],
+      "glow_speed": 1000,
+      "glow_style": "fade",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "ticket_dictation": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [168, 85, 247],
+      "glow_speed": 900,
+      "glow_style": "pulse",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "recording_action": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "recording",
+      "playback": "loop"
+    },
+    "file_drop_success": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [255, 255, 255],
+      "glow_speed": 650,
+      "glow_style": "flash",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "tts_response": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "talking": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "running_action": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "running_step_runner": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "snippet_copied": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [0, 0, 0],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "thinking": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [168, 144, 255],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
+    },
+    "needs_attention": {
+      "animation": "character.glb",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [249, 115, 22],
+      "glow_speed": 700,
+      "glow_style": "pulse",
+      "tray_icon": "default",
+      "playback": "loop"
+    }
+  },
+  "transitions": {}
+}

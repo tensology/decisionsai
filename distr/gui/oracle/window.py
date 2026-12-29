@@ -428,6 +428,7 @@ class OracleWindow(
         # WebM view for avatar skins (uses QWebEngineView for VP9 alpha transparency)
         self._webm_view = None  # Created lazily when an avatar skin is loaded
         self._visualizer_widget = None  # Created lazily when a visualizer skin (e.g. Mist) is loaded
+        self._character_3d_widget = None  # Created lazily when a 3d skin (e.g. 3D Character) is loaded
 
         self._chat_bubble = ChatBubbleWidget()
 

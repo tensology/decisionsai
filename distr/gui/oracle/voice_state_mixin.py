@@ -410,7 +410,7 @@ class OracleVoiceStateMixin:
 
 
     def resizeEvent(self, event):
-        if self._skin_config is not None and self._skin_config.type == "visualizer":
+        if self._skin_config is not None and self._skin_config.type in ("visualizer", "3d"):
             self.clearMask()
         elif self._render_strategy is not None:
             mask = self._render_strategy.create_mask(self.width(), self.height())
@@ -480,7 +480,7 @@ class OracleVoiceStateMixin:
 
     def mouseMoveEvent(self, event):
         can_single_drag = self.is_hands_free or (
-            self._skin_config is not None and self._skin_config.type == "visualizer"
+            self._skin_config is not None and self._skin_config.type in ("visualizer", "3d")
         )
         if not self.dragging and can_single_drag and hasattr(self, 'offset'):
             move_distance = (event.position().toPoint() - self.offset).manhattanLength()

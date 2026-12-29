@@ -79,8 +79,8 @@ class OracleSkinMixin:
         self._event_dispatcher.set_skin_config(self._skin_config)
         self._configure_lip_sync()
 
-        # Load the idle animation (procedural visualizer skins render directly)
-        if self._skin_config.type != "visualizer":
+        # Load the idle animation (procedural visualizer and 3d skins render directly)
+        if self._skin_config.type not in ("visualizer", "3d"):
             idle_resp = self._skin_config.events.get("idle")
             if idle_resp:
                 self._play_animation(idle_resp)
@@ -254,7 +254,7 @@ class OracleSkinMixin:
         self._stop_all_animation()
 
         hook = self._event_dispatcher.get_current_hook()
-        if self._skin_config.type != "visualizer":
+        if self._skin_config.type not in ("visualizer", "3d"):
             response = self._skin_config.events.get(hook) or self._skin_config.events.get("idle")
             if response:
                 self._play_animation(response, self._lip_sync.effective_animation(hook, response.animation))
@@ -268,6 +268,8 @@ class OracleSkinMixin:
         self._sync_visualizer_widget()
         if getattr(self, "_visualizer_widget", None) is not None and self._skin_config.type == "visualizer":
             self._visualizer_widget.set_hook_state(hook)
+        if getattr(self, "_character_3d_widget", None) is not None and self._skin_config.type == "3d":
+            self._character_3d_widget.set_hook_state(hook)
 
         # Apply unfocused opacity for the new skin
         self._apply_unfocused_opacity()
@@ -348,9 +350,13 @@ class OracleSkinMixin:
 
         # 2. Switch main animation (skip if same file already playing)
         vis_widget = getattr(self, "_visualizer_widget", None)
+        char3d_widget = getattr(self, "_character_3d_widget", None)
         if self._skin_config.type == "visualizer":
             if vis_widget is not None:
                 vis_widget.set_hook_state(new_hook)
+        elif self._skin_config.type == "3d":
+            if char3d_widget is not None:
+                char3d_widget.set_hook_state(new_hook)
         else:
             lip_sync = getattr(self, "_lip_sync", None)
             if lip_sync is not None:
@@ -427,12 +433,18 @@ class OracleSkinMixin:
         vis_widget = getattr(self, "_visualizer_widget", None)
         if vis_widget is not None and self._skin_config is not None and self._skin_config.type == "visualizer":
             vis_widget.push_tts_levels(levels, bands=bands, hop_ms=hop_ms, play_at=play_at)
+        char3d_widget = getattr(self, "_character_3d_widget", None)
+        if char3d_widget is not None and self._skin_config is not None and self._skin_config.type == "3d":
+            char3d_widget.push_tts_levels(levels, bands=bands, hop_ms=hop_ms, play_at=play_at)
 
     def reset_lip_sync(self):
         """Snap mouth cleanly back to closed and calm visualizer audio when TTS playback stops."""
         vis_widget = getattr(self, "_visualizer_widget", None)
         if vis_widget is not None:
             vis_widget.reset_audio()
+        char3d_widget = getattr(self, "_character_3d_widget", None)
+        if char3d_widget is not None:
+            char3d_widget.reset_audio()
         lip_sync = getattr(self, "_lip_sync", None)
         if lip_sync is not None:
             lip_sync.reset()
@@ -535,8 +547,13 @@ class OracleSkinMixin:
         self._current_anim_path = None
 
     def _sync_visualizer_widget(self):
-        """Show and configure the procedural VisualizerWidget when a visualizer skin is active."""
-        if self._skin_config is not None and self._skin_config.type == "visualizer":
+        """Show and configure VisualizerWidget or Character3DWidget when active."""
+        skin_type = self._skin_config.type if self._skin_config is not None else None
+        if skin_type == "visualizer":
+            char3d = getattr(self, "_character_3d_widget", None)
+            if char3d is not None:
+                char3d.stop()
+                char3d.hide()
             if getattr(self, "_visualizer_widget", None) is None:
                 from distr.gui.oracle.visualizer_widget import VisualizerWidget
                 self._visualizer_widget = VisualizerWidget(self._skin_config.visualization, parent=self.round_container)
@@ -550,11 +567,33 @@ class OracleSkinMixin:
             self._visualizer_widget.start()
             if hasattr(self, "_loading_label") and getattr(self, "_startup_loading", False):
                 self._loading_label.raise_()
+        elif skin_type == "3d":
+            vis_widget = getattr(self, "_visualizer_widget", None)
+            if vis_widget is not None:
+                vis_widget.stop()
+                vis_widget.hide()
+            if getattr(self, "_character_3d_widget", None) is None:
+                from distr.gui.oracle.character_3d_widget import Character3DWidget
+                self._character_3d_widget = Character3DWidget(parent=self.round_container)
+            self._stop_all_animation()
+            self.gif_label.clear()
+            self.gif_label.hide()
+            model_file = self._skin_config.model_3d or "character.glb"
+            model_path = os.path.join(AVATARS_DIR, self._skin_folder, model_file)
+            self._character_3d_widget.setGeometry(0, 0, self.round_container.width(), self.round_container.height())
+            self._character_3d_widget.load_model(model_path)
+            self._character_3d_widget.show()
+            if hasattr(self, "_loading_label") and getattr(self, "_startup_loading", False):
+                self._loading_label.raise_()
         else:
             vis_widget = getattr(self, "_visualizer_widget", None)
             if vis_widget is not None:
                 vis_widget.stop()
                 vis_widget.hide()
+            char3d = getattr(self, "_character_3d_widget", None)
+            if char3d is not None:
+                char3d.stop()
+                char3d.hide()
             self.gif_label.show()
 
     def _play_animation(self, response, animation_override=None):
@@ -563,7 +602,7 @@ class OracleSkinMixin:
         Passes chroma_key from the skin rendering config to the AnimationPlayer
         so WebM frames get background removal at extraction time.
         """
-        if self._skin_config is not None and self._skin_config.type == "visualizer":
+        if self._skin_config is not None and self._skin_config.type in ("visualizer", "3d"):
             return
         anim_name = animation_override or response.animation
         anim_path = os.path.join(AVATARS_DIR, self._skin_folder, anim_name)
@@ -625,9 +664,10 @@ class OracleSkinMixin:
 
         r = self._skin_config.rendering
         is_visualizer = self._skin_config.type == "visualizer"
-        has_border = False if is_visualizer else r.border
-        has_shadow = False if is_visualizer else r.shadow
-        is_round = (not is_visualizer) and r.shape == "round"
+        is_3d = self._skin_config.type == "3d"
+        has_border = False if (is_visualizer or is_3d) else r.border
+        has_shadow = False if (is_visualizer or is_3d) else r.shadow
+        is_round = (not is_visualizer and not is_3d) and r.shape == "round"
 
         if has_border or has_shadow:
             self.shadow_size = max(3, int(self.content_size * 0.033))
@@ -663,6 +703,9 @@ class OracleSkinMixin:
         vis_widget = getattr(self, "_visualizer_widget", None)
         if vis_widget is not None:
             vis_widget.setGeometry(0, 0, content_w, content_h)
+        char3d_widget = getattr(self, "_character_3d_widget", None)
+        if char3d_widget is not None:
+            char3d_widget.setGeometry(0, 0, content_w, content_h)
         if hasattr(self, "_loading_label"):
             self._loading_label.setGeometry(0, 0, content_w, content_h)
             if getattr(self, "_startup_loading", False):
@@ -681,9 +724,9 @@ class OracleSkinMixin:
         else:
             self.gif_label.setStyleSheet("")
 
-        # Apply mask (visualizer skins use smooth antialiased QPainterPath clipping,
-        # not a 1-bit window mask, to avoid jagged macOS edges)
-        if is_visualizer:
+        # Apply mask (visualizer and 3d skins use transparent compositing without
+        # a 1-bit window mask to avoid jagged macOS edges)
+        if is_visualizer or is_3d:
             self.clearMask()
         elif self._render_strategy is not None:
             mask = self._render_strategy.create_mask(total_w, total_h)

@@ -172,6 +172,7 @@ def register_routes(router, templates):
                 "chroma_key": list(config.rendering.chroma_key) if config.rendering.chroma_key else None,
                 "chroma_threshold": config.rendering.chroma_threshold,
                 "visualization": vis_dict,
+                "model_3d": config.model_3d,
             })
 
         settings = load_settings_from_db()
@@ -566,6 +567,8 @@ def register_routes(router, templates):
             ".png": "image/png",
             ".jpg": "image/jpeg",
             ".jpeg": "image/jpeg",
+            ".glb": "model/gltf-binary",
+            ".gltf": "model/gltf+json",
         }
         if suffix not in media_types:
             raise HTTPException(

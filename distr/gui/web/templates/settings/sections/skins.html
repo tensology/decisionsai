@@ -377,6 +377,30 @@
                 </div>
             </div>
 
+            <!-- 3D Character detail: Minimal live 3D mesh preview -->
+            <div id="character_3d_detail" class="hidden">
+                <div class="flex flex-col items-center gap-4">
+                    <div id="char3d_preview_stage" class="vis-checkerboard relative overflow-hidden rounded-lg" style="width:288px;height:288px;">
+                        <!-- Real 3D WebGL mesh mounted here -->
+                    </div>
+                    <div class="flex flex-wrap items-center justify-center gap-2">
+                        <button type="button" id="char3d_test_voice_btn" aria-pressed="false"
+                                class="px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] bg-[#0d1117] text-[#ececf1] hover:border-[#7a7c8c] transition-colors">
+                            Preview voice
+                        </button>
+                        <button type="button" id="char3d_blink_btn"
+                                class="px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] bg-[#0d1117] text-[#ececf1] hover:border-[#7a7c8c] transition-colors">
+                            Blink
+                        </button>
+                        <select id="char3d_framing_select" aria-label="Camera framing"
+                                class="rounded-md border border-[#565869] bg-[#0d1117] px-3 py-1.5 text-sm text-white focus:outline-none focus:border-[#10a37f] cursor-pointer">
+                            <option value="bust">Head &amp; shoulders</option>
+                            <option value="closeup">Close-up face</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
             <!-- Avatar detail: Event hooks editor -->
             <div id="avatar_detail" class="hidden">
                 <span id="avatar_editor_name" class="hidden"></span>

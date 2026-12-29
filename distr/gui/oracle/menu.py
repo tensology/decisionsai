@@ -581,7 +581,7 @@ def get_available_skins_for_menu(avatars_dir: Optional[str] = None) -> list[tupl
 
     skins = discover_skins(avatars_dir or AVATARS_DIR)
     skins.sort(key=lambda item: (
-        0 if item[0] == "oracle" else (1 if item[1].type == "visualizer" else 2),
+        0 if item[0] == "oracle" else (1 if item[1].type == "visualizer" else (2 if item[1].type == "3d" else 3)),
         item[1].name.lower(),
         item[0],
     ))
