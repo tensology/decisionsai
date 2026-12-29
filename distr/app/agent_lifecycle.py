@@ -387,6 +387,21 @@ class AgentLifecycleMixin:
             params: Command parameters
             ensure_alive: If True, ensure agent is alive before sending (reload and wait if needed)
         """
+        if command == 'speak_text_directly' and isinstance(params, dict):
+            # Desktop background updates about ticket/workflow runs: one short plain line,
+            # and one line per stop/failure burst. User-requested speech is unchanged.
+            try:
+                from distr.core.spoken_run_updates import spoken_run_update
+
+                _spoken = spoken_run_update(params.get('text', ''), source=str(params.get('speech_source') or ''))
+                if _spoken is None:
+                    logger.info("Spoken run update suppressed as a repeat for the same run: %s", str(params.get('text', ''))[:120])
+                    return
+                if _spoken != params.get('text', ''):
+                    params = {**params, 'text': _spoken}
+            except Exception:
+                logger.debug("spoken run update rewrite failed", exc_info=True)
+
         if not hasattr(self, 'agent_command_queue') or not self.agent_command_queue:
             logger.warning(f"No agent command queue available, cannot send command: {command}")
             return

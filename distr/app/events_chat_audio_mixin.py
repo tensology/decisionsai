@@ -888,6 +888,12 @@ class EventsChatAudioMixin:
         elif event == 'speak_text_directly':
             text = data.get('text', '')
             logger.info(f"[EVENT QUEUE] Received speak_text_directly event: {text}")
+            if str(data.get("speech_source") or "").startswith("background:"):
+                try:
+                    from distr.core.spoken_run_updates import note_background_text
+                    note_background_text(text)
+                except Exception:
+                    pass
             if str(data.get("speech_source") or "").startswith("background:") and not data.get("_turn_gate_released"):
                 from distr.core.speech_turn_gate import submit_background
                 submit_background(self, data)
