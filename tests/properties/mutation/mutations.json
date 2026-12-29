@@ -1,0 +1,263 @@
+{
+  "description": "Mutations used to prove the DecisionsAI property suite across slices 1, 2A, 2B and 2C. Each entry replaces `find` with `replace` (all occurrences unless count is set) in `file`, then runs `tests`.",
+  "mutations": [
+    {
+      "id": "S1-M1",
+      "slice": "1",
+      "file": "distr/core/workflow/billing_guard.py",
+      "find": "def is_billing_wall_error(",
+      "replace": "def _orig_is_billing_wall_error(",
+      "append": "\n\ndef is_billing_wall_error(*args, **kwargs):\n    return False\n",
+      "tests": [
+        "tests/properties/test_budget_and_billing_machine.py"
+      ]
+    },
+    {
+      "id": "S1-M2",
+      "slice": "1",
+      "file": "distr/core/agent/services/stt/whisper.py",
+      "find": "def is_suspicious_stt_hallucination(",
+      "replace": "def _orig_is_suspicious_stt_hallucination(",
+      "append": "\n\ndef is_suspicious_stt_hallucination(*args, **kwargs):\n    return False\n",
+      "tests": [
+        "tests/properties/test_stt_and_image_context_properties.py"
+      ]
+    },
+    {
+      "id": "S1-M3",
+      "slice": "1",
+      "file": "distr/core/integrations/telegram/telegram_reflex.py",
+      "find": "def detect_directions_query(",
+      "replace": "def _orig_detect_directions_query(",
+      "append": "\n\ndef detect_directions_query(*args, **kwargs):\n    return None\n",
+      "tests": [
+        "tests/properties/test_telegram_everyday_properties.py"
+      ]
+    },
+    {
+      "id": "S1-M4",
+      "slice": "1",
+      "file": "distr/core/agent/loop_guard.py",
+      "find": ">= self.repeat_stop_at",
+      "replace": ">= 999999",
+      "tests": [
+        "tests/properties/test_everyday_context_and_loop_guard_machine.py"
+      ]
+    },
+    {
+      "id": "S1-M5",
+      "slice": "1",
+      "file": "distr/core/evals/everyday_gauntlet.py",
+      "find": "def _run_replay_corpus_case(",
+      "replace": "def _orig_run_replay_corpus_case(",
+      "append": "\n\ndef _run_replay_corpus_case(corpus_file):\n    return []\n",
+      "tests": [
+        "tests/properties/test_everyday_dst_chaos.py::test_everyday_gauntlet_executes_replay_corpus_and_catches_broken_case"
+      ]
+    },
+    {
+      "id": "S1-M6",
+      "slice": "1",
+      "file": "distr/core/work_kernel/checkpoints.py",
+      "find": "def load_latest_thread_checkpoint(",
+      "replace": "def _orig_load_latest_thread_checkpoint(",
+      "append": "\n\ndef load_latest_thread_checkpoint(*args, **kwargs):\n    return {'forced': True}\n",
+      "tests": [
+        "tests/properties/test_crash_recovery_and_response_machine.py"
+      ]
+    },
+    {
+      "id": "S1-M7",
+      "slice": "1",
+      "file": "distr/core/agent/job_queue.py",
+      "find": "if finished_count < limit:",
+      "replace": "if True:\n                    return 0\n                if finished_count < limit:",
+      "tests": [
+        "tests/properties/test_queue_and_panel_chaos_machine.py::TestQueueAndPanelChaosMachine"
+      ]
+    },
+    {
+      "id": "S1-M8",
+      "slice": "1",
+      "file": "distr/core/agent/services/llm/openai_compat.py",
+      "find": "('typing_indicator_changed', {'show': False})",
+      "replace": "('typing_indicator_changed', {'show': True})",
+      "tests": [
+        "tests/properties/test_real_llm_pipeline_fuzzer.py::test_real_llm_pipeline_survives_malformed_tool_calls_without_hanging_ui"
+      ]
+    },
+    {
+      "id": "S2A-M1",
+      "slice": "2A",
+      "file": "distr/core/planning/build.py",
+      "find": "existing = db.query(KanbanTicket).filter(",
+      "replace": "existing = []\n            _unused = db.query(KanbanTicket).filter(",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::test_property_plan_build_distillation_is_idempotent"
+      ]
+    },
+    {
+      "id": "S2A-M2",
+      "slice": "2A",
+      "file": "distr/core/planning/blueprint_compiler.py",
+      "find": "return _topological_order(compiled)",
+      "replace": "return _topological_order(compiled)[:-1]",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::test_property_every_requirement_and_milestone_maps_to_ticket"
+      ]
+    },
+    {
+      "id": "S2A-M3",
+      "slice": "2A",
+      "file": "distr/core/planning/build.py",
+      "find": "raise ValueError(\"Cyclic parent/dependency graph\") from exc",
+      "replace": "order = list(graph.keys())",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::test_property_prerequisite_dags_stay_acyclic_and_reject_cycles"
+      ]
+    },
+    {
+      "id": "S2A-M4",
+      "slice": "2A",
+      "file": "distr/core/kanban/ticket_merge.py",
+      "find": "session.add(KanbanTicketLink(ticket_id=keep_ticket_id, title=link.title or url, url=url))",
+      "replace": "pass",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::test_property_ticket_merge_preserves_ownership_and_links"
+      ]
+    },
+    {
+      "id": "S2A-M5",
+      "slice": "2A",
+      "file": "distr/core/workflow/development_plans.py",
+      "find": "\"draft\": {\"approved\", \"cancelled\", \"superseded\"},",
+      "replace": "\"draft\": {\"approved\", \"executing\", \"cancelled\", \"superseded\"},",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::test_property_malformed_or_partial_llm_plan_output_leaves_no_orphans"
+      ]
+    },
+    {
+      "id": "S2A-M6",
+      "slice": "2A",
+      "file": "distr/core/workflow/development_plans.py",
+      "find": "row.status = \"superseded\"",
+      "replace": "pass",
+      "tests": [
+        "tests/properties/test_dev_pipeline_plan_to_tickets.py::TestPlanToTicketsStateMachine"
+      ]
+    },
+    {
+      "id": "S2B-M1",
+      "slice": "2B",
+      "file": "distr/core/workflow/chunk_scheduler.py",
+      "find": "if any(str((by_id.get(dep) or {}).get(\"status\") or \"\") not in PASSED_CHUNK_STATES for dep in deps):",
+      "replace": "if False:",
+      "count": 1,
+      "tests": [
+        "tests/properties/test_dev_pipeline_chunking_and_lanes_machine.py::TestChunkingAndLanesStateMachine"
+      ]
+    },
+    {
+      "id": "S2B-M2",
+      "slice": "2B",
+      "file": "distr/core/workflow/chunk_scheduler.py",
+      "find": "def _paths_overlap(left: set[str], right: set[str]) -> bool:",
+      "replace": "def _paths_overlap(left: set[str], right: set[str]) -> bool:\n    return False",
+      "tests": [
+        "tests/properties/test_dev_pipeline_chunking_and_lanes_machine.py::TestChunkingAndLanesStateMachine"
+      ]
+    },
+    {
+      "id": "S2B-M3",
+      "slice": "2B",
+      "file": "distr/core/kanban/lane_history.py",
+      "find": "session.add(row)",
+      "replace": "pass",
+      "tests": [
+        "tests/properties/test_dev_pipeline_chunking_and_lanes_machine.py::TestChunkingAndLanesStateMachine"
+      ]
+    },
+    {
+      "id": "S2B-M4",
+      "slice": "2B",
+      "file": "distr/core/workflow/chunk_scheduler.py",
+      "find": "            chunk[\"status\"] = \"pending\"\n            chunk.pop(\"worker_id\", None)",
+      "replace": "            pass\n            chunk.pop(\"worker_id\", None)",
+      "tests": [
+        "tests/properties/test_dev_pipeline_chunking_and_lanes_machine.py::test_property_retries_and_requeues_converge_without_deadlock_or_drops"
+      ]
+    },
+    {
+      "id": "S2B-M5",
+      "slice": "2B",
+      "file": "distr/core/workflow/chunk_scheduler.py",
+      "find": "row.metadata_json = json.dumps(metadata, ensure_ascii=False, default=str)",
+      "replace": "pass",
+      "tests": [
+        "tests/properties/test_dev_pipeline_chunking_and_lanes_machine.py::TestChunkingAndLanesStateMachine"
+      ]
+    },
+    {
+      "id": "S2C-M1",
+      "slice": "2C",
+      "file": "distr/core/workflow/completion_proof.py",
+      "find": "if hindrance_score > 0:",
+      "replace": "if False:",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_swarm_failures_never_leak_locks_or_emit_false_completed_writeback"
+      ]
+    },
+    {
+      "id": "S2C-M2",
+      "slice": "2C",
+      "file": "distr/core/workflow/ticket_contract.py",
+      "find": "def result_reports_completion(",
+      "replace": "def _orig_result_reports_completion(",
+      "append": "\n\ndef result_reports_completion(*args, **kwargs):\n    return True\n",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::TestThreadsAndSwarmsE2EStateMachine"
+      ]
+    },
+    {
+      "id": "S2C-M3",
+      "slice": "2C",
+      "file": "distr/core/workflow/swarm_merge.py",
+      "find": "if apply_to_repo:",
+      "replace": "if False:",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_full_e2e_plan_to_tickets_chunks_swarm_lanes_closeout"
+      ]
+    },
+    {
+      "id": "S2C-M4",
+      "slice": "2C",
+      "file": "distr/core/workflow/swarm_runtime.py",
+      "find": "def release(self, chat_id: int, worker_id: str, paths: Sequence[str] | None = None) -> int:",
+      "replace": "def release(self, chat_id: int, worker_id: str, paths: Sequence[str] | None = None) -> int:\n        return 0",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_swarm_failures_never_leak_locks_or_emit_false_completed_writeback"
+      ]
+    },
+    {
+      "id": "S2C-M5",
+      "slice": "2C",
+      "file": "distr/core/kanban/ticket_writeback.py",
+      "find": "ticket.workflow_status = status_label",
+      "replace": "ticket.workflow_status = \"completed\"",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_swarm_failures_never_leak_locks_or_emit_false_completed_writeback"
+      ]
+    },
+    {
+      "id": "S2C-M6",
+      "slice": "2C",
+      "file": "distr/core/workflow/subagent_runtime.py",
+      "find": "def delete_subagent(chat_id: int, subagent_id: str)",
+      "replace": "def _orig_delete_subagent(chat_id: int, subagent_id: str)",
+      "append": "\n\ndef delete_subagent(chat_id: int, subagent_id: str):\n    return []\n",
+      "tests": [
+        "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_subagent_spawn_wait_stop_delete_leaves_no_orphans"
+      ]
+    }
+  ]
+}

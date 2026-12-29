@@ -41,8 +41,27 @@ class _FakeDB:
         return _FakeQuery(self._row)
 
 
+_RAW_PACKET_STRATEGY = st.one_of(
+    st.none(),
+    st.just(""),
+    st.text(alphabet="{}[]:,\"' abcdef0123456789", min_size=1, max_size=40),
+    st.builds(
+        lambda val: json.dumps({"status": "failed", "handoff_checkpoint": val}),
+        st.one_of(st.text(max_size=20), st.integers(), st.lists(st.integers(), max_size=3), st.none()),
+    ),
+    st.builds(
+        lambda attempts, reason: json.dumps({
+            "status": "failed",
+            "handoff_checkpoint": {"attempt_count": attempts, "reason": reason},
+        }),
+        st.integers(min_value=1, max_value=10),
+        st.sampled_from(["round_limit", "stale", "blocked", "failed", "waiting_on_billing"]),
+    ),
+)
+
+
 class CrashRecoveryStateMachine(RuleBasedStateMachine):
-    """Machine E: fuzzes corrupted output_packet JSON, DB lock crashes, and
+    """Machine E: fuzzes arbitrary corrupted output_packet JSON, DB lock crashes, and
     status transitions to prove checkpoint loading never crashes and always
     converges to a safe state (None on completed/corrupt/crash, dict on valid)."""
 
@@ -54,14 +73,7 @@ class CrashRecoveryStateMachine(RuleBasedStateMachine):
 
     @rule(
         status=st.sampled_from(["failed", "blocked", "round_limit", "stale", "completed"]),
-        raw_packet=st.one_of(
-            st.none(),
-            st.just(""),
-            st.just("{truncated json"),
-            st.just("[]"),
-            st.just(json.dumps({"status": "failed", "handoff_checkpoint": "not-a-dict"})),
-            st.just(json.dumps({"status": "failed", "handoff_checkpoint": {"attempt_count": 2, "reason": "round_limit"}})),
-        ),
+        raw_packet=_RAW_PACKET_STRATEGY,
     )
     def set_session_row(self, status, raw_packet):
         self.row = SimpleNamespace(id=1, ticket_id=518, status=status, output_packet=raw_packet)
@@ -106,11 +118,7 @@ TestCrashRecoveryStateMachine.settings = hyp_settings(max_examples=50, stateful_
 @given(
     status=st.sampled_from(["failed", "blocked", "round_limit", "stale", "waiting_on_billing"]),
     raw_error=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 :._-/", min_size=1, max_size=120),
-    unverified_claim=st.sampled_from([
-        "100% done. Everything passed and is deployed.",
-        "All tests passed without issues.",
-        "Completed successfully.",
-    ]),
+    unverified_claim=st.text(alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 %.!", min_size=5, max_size=80),
 )
 def test_machine_f_checkpoint_preserves_failure_reason_without_false_completion_status(
     status, raw_error, unverified_claim,

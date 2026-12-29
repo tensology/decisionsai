@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Pre-push check: runs the fast property suite only, never the mutation harness.
+# This file is not installed automatically. See tests/properties/README.md.
+set -u
+
+root="$(git rev-parse --show-toplevel)" || {
+  echo "pre-push: cannot find the repository root." >&2
+  exit 1
+}
+runner="$root/tests/properties/run_all.py"
+if [ ! -f "$runner" ]; then
+  echo "pre-push: missing $runner. Push blocked." >&2
+  exit 1
+fi
+
+echo "pre-push: running property tests in $root" >&2
+python_bin="python3"
+if [ -n "${DECISIONS_PYTHON:-}" ]; then
+  python_bin="$DECISIONS_PYTHON"
+elif [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then
+  python_bin="$VIRTUAL_ENV/bin/python"
+elif [ -x "$root/.venv/bin/python" ]; then
+  python_bin="$root/.venv/bin/python"
+elif [ -x "$HOME/.virtualenvs/decisions/bin/python" ]; then
+  python_bin="$HOME/.virtualenvs/decisions/bin/python"
+fi
+
+if PYTHONDONTWRITEBYTECODE=1 "$python_bin" "$runner" </dev/null; then
+  exit 0
+else
+  code=$?
+  echo "pre-push: property tests failed. Push blocked." >&2
+  exit "$code"
+fi

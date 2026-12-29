@@ -240,13 +240,8 @@ class EverydayDSTSandbox:
         turn_idx = len(self.traces) + 1
         t0 = time.perf_counter()
 
-        # Simulate async non-blocking audit dispatch (matches chat_manager.py)
-        if audit_delay_sec > 0:
-            threading.Thread(
-                target=lambda: time.sleep(min(audit_delay_sec, 0.05)),
-                name="dst-audit",
-                daemon=True,
-            ).start()
+        # Record async non-blocking audit delay on virtual metadata (no real-time sleep threads)
+        _deferred_audit_sec = float(audit_delay_sec) if audit_delay_sec > 0 else 0.0
         startup_ms = (time.perf_counter() - t0) * 1000.0
 
         decorated = self.decorate_user_prompt(user_prompt, surface=surface)

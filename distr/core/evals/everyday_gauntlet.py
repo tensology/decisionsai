@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from distr.core.agent.tools.vision import image_generator as ig
 from distr.core.evals.dst_chaos import inject_pre_session_chaos, sample_chaos_profile
 from distr.core.evals.dst_invariants import check_turn_invariants
 from distr.core.evals.dst_sandbox import EverydayDSTSandbox
@@ -24,6 +25,91 @@ class GauntletSummary:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _substitute_home(obj: Any, home: str) -> Any:
+    if isinstance(obj, str):
+        return obj.replace("{HOME}", home)
+    if isinstance(obj, list):
+        return [_substitute_home(item, home) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _substitute_home(v, home) for k, v in obj.items()}
+    return obj
+
+
+def _run_replay_corpus_case(corpus_file: Path) -> list[dict[str, Any]]:
+    """Execute one deterministic replay corpus JSON case and return any failures."""
+    failures: list[dict[str, Any]] = []
+    try:
+        case = json.loads(corpus_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [{"stage": "replay_corpus", "case": corpus_file.name, "detail": f"Invalid JSON: {exc}"}]
+
+    seed = int(case.get("seed", 1))
+    with EverydayDSTSandbox(seed=seed) as sb:
+        if case.get("kind") == "stt_hallucination_replay":
+            expected_lang = case.get("expected_lang", "en")
+            calls, text = sb.run_stt_clip(
+                auto_detect_text=case["auto_detect_text"],
+                pinned_en_text=case["pinned_en_text"],
+                expected_lang=expected_lang,
+            )
+            if calls != ["", expected_lang]:
+                failures.append({
+                    "stage": "replay_corpus",
+                    "case": corpus_file.name,
+                    "detail": f"Expected STT retry calls ['', {expected_lang!r}], got {calls!r}",
+                })
+            if text != case["pinned_en_text"]:
+                failures.append({
+                    "stage": "replay_corpus",
+                    "case": corpus_file.name,
+                    "detail": f"Expected cleaned text {case['pinned_en_text']!r}, got {text!r}",
+                })
+            return failures
+
+        setup = case.get("setup") or {}
+        if setup.get("stale_telegram_image") and setup.get("stale_generated_image"):
+            stale_tg = sb.create_sample_image(setup["stale_telegram_image"])
+            stale_gen = sb.create_sample_image(setup["stale_generated_image"])
+            ig.remember_image_context(uploaded_path=str(stale_tg), generated_path=str(stale_gen))
+
+        if setup.get("moved_old_file_from") and setup.get("moved_old_file_to"):
+            moved = sb.create_sample_image(setup["moved_old_file_to"])
+            if not moved.is_file():
+                failures.append({
+                    "stage": "replay_corpus",
+                    "case": corpus_file.name,
+                    "detail": f"Failed to create moved fixture: {moved}",
+                })
+
+        if setup.get("dropped_image"):
+            dropped = sb.create_sample_image(setup["dropped_image"])
+            sb.drop_file_on_oracle(dropped, is_image=True)
+
+        planned = _substitute_home(case.get("planned_tools") or [], str(sb.home))
+        trace = sb.run_turn(
+            user_prompt=case["user_prompt"],
+            surface=case.get("surface", "desktop_voice"),
+            planned_tools=planned,
+        )
+        for v in check_turn_invariants(sb, trace):
+            failures.append({
+                "stage": "replay_corpus",
+                "case": corpus_file.name,
+                "invariant": v.invariant,
+                "detail": v.detail,
+            })
+
+        if case.get("expected_artifact"):
+            expected = sb.home / case["expected_artifact"]
+            if not expected.is_file():
+                failures.append({
+                    "stage": "replay_corpus",
+                    "case": corpus_file.name,
+                    "detail": f"Expected artifact missing: {expected}",
+                })
+    return failures
 
 
 def _run_queue_chaos_check(seed: int) -> list[dict[str, Any]]:
@@ -110,6 +196,7 @@ def run_everyday_gauntlet(
     specific_seed: int | None = None,
     live_model: bool = False,
     max_live_scenarios: int = 5,
+    corpus_dir: Path | None = None,
 ) -> GauntletSummary:
     """Run the unified offline everyday gauntlet (and optional bounded live-model check)."""
     seed_list = [int(specific_seed)] if specific_seed is not None else list(range(1, max(1, int(seeds)) + 1))
@@ -133,13 +220,21 @@ def run_everyday_gauntlet(
                 }
             )
 
-    # 3. Everyday replay corpus count
-    corpus_dir = Path(__file__).resolve().parents[3] / "tests" / "replay" / "corpus" / "everyday"
+    # 3. Execute every deterministic replay corpus case (never just count files)
+    resolved_corpus_dir = (
+        Path(corpus_dir)
+        if corpus_dir is not None
+        else Path(__file__).resolve().parents[3] / "tests" / "replay" / "corpus" / "everyday"
+    )
     corpus_files = (
-        sorted(p for p in corpus_dir.glob("*.json") if p.name != "harvested_summary.json")
-        if corpus_dir.is_dir()
+        sorted(p for p in resolved_corpus_dir.glob("*.json") if p.name != "harvested_summary.json")
+        if resolved_corpus_dir.is_dir()
         else []
     )
+    corpus_executed = 0
+    for cf in corpus_files:
+        corpus_executed += 1
+        failures.extend(_run_replay_corpus_case(cf))
 
     # 3b. Cross-process Request Queue chaos checks (Pause/Resume/Stop/Archive/Delete)
     queue_seeds = seed_list[:5]
@@ -167,7 +262,7 @@ def run_everyday_gauntlet(
         ok=len(failures) == 0,
         seeds_run=len(seed_list),
         persona_runs=len(persona_results),
-        corpus_runs=len(corpus_files),
+        corpus_runs=corpus_executed,
         queue_chaos_runs=len(queue_seeds),
         live_model_runs=live_runs,
         failures=failures,
