@@ -268,7 +268,9 @@ def test_concurrent_watchdog_launches_reserve_slots_per_board(monkeypatch, tmp_p
     workflow_id, ticket_id, board_id, project_id, _, _ = blocked
     resource = f"/api/workflows/studio/boards/{board_id}/watchdog"
     full = watchdog_http.get(f"{resource}/status?max_concurrent=9").json()
-    assert full["max_concurrent"] == 3 and full["available_slots"] == 0
+    assert full["max_concurrent"] == 9 and full["available_slots"] == 6
+    capped = watchdog_http.get(f"{resource}/status?max_concurrent=25").json()
+    assert capped["max_concurrent"] == 12
     assert watchdog_http.post(f"{resource}/tick").json()["admitted_runs"] == []
     monkeypatch.setattr(project_execution, "get_session", sessions)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", Mock())

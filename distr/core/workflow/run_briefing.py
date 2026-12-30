@@ -474,6 +474,99 @@ def enter_step_review_wait(
     return message
 
 
+_NON_ROUTINE_STEP_REVIEW_RE = re.compile(
+    r"(?i)\b(?:"
+    r"deploy(?:ing|ment)?\s+to\s+prod(?:uction)?|"
+    r"push(?:ing)?\s+to\s+prod(?:uction)?|"
+    r"production\s+(?:deploy|release|migration|delete|drop|reset)|"
+    r"force[\s-]push|drop\s+(?:table|database)|rm\s+-rf|"
+    r"merge\s+conflict|worktree\s+conflict|3-way\s+apply\s+conflict|"
+    r"destructive\s+action"
+    r")\b"
+)
+
+_STOPPING_WAIT_KINDS = frozenset({
+    "worker_needs_input",
+    "control_interrupt",
+    "pre_execution_approval",
+    "provider_preflight",
+    "conflict",
+    "run_briefing",
+})
+
+
+def _is_internal_correction_step(next_step: Any) -> bool:
+    """Return True when next_step is the workflow's built-in defect-correction step."""
+    if next_step is None:
+        return False
+    cfg = getattr(next_step, "config", None)
+    if isinstance(cfg, str):
+        try:
+            cfg = json.loads(cfg or "{}") or {}
+        except Exception:
+            cfg = {}
+    if isinstance(cfg, dict):
+        role = str(cfg.get("step_role") or "").strip().lower()
+        if role in {"correct", "correction", "fix_defects"}:
+            return True
+    name = str(getattr(next_step, "name", "") or "").strip().lower()
+    return name.startswith(("correct defect", "fix defect", "correct validation"))
+
+
+def _is_routine_step_review(
+    *,
+    passed: bool,
+    run_data: dict[str, Any],
+    completed_step: Any,
+    next_step: Any,
+    result_text: str,
+) -> bool:
+    """Return True when a routine step transition can safely proceed without nagging the user.
+
+    Auto-continues both:
+    - routine passing steps, and
+    - routine internal review -> defect-correction bounces (when consecutive
+      failures are below the human-escalation threshold of 2).
+    Never auto-continues destructive/production steps, conflicts, explicit
+    approval/wait steps, or non-correction transitions after a failure.
+    """
+    if not passed:
+        if not _is_internal_correction_step(next_step):
+            return False
+        if int(run_data.get("consecutive_step_failures") or 0) >= 2:
+            return False
+    waiting_kind = str(run_data.get("waiting_kind") or "").strip().lower()
+    if waiting_kind in _STOPPING_WAIT_KINDS:
+        return False
+    if str(run_data.get("worktree_status") or "").strip().lower() == "conflict":
+        return False
+    if run_data.get("protected_scope_conflicts") or run_data.get("control_interrupt"):
+        return False
+    if bool(getattr(completed_step, "wait_for_continue", False)) or bool(getattr(completed_step, "require_approval", False)):
+        return False
+    if bool(getattr(next_step, "wait_for_continue", False)) or bool(getattr(next_step, "require_approval", False)):
+        return False
+    next_cfg = getattr(next_step, "config", None)
+    if isinstance(next_cfg, str):
+        try:
+            next_cfg = json.loads(next_cfg or "{}") or {}
+        except Exception:
+            next_cfg = {}
+    if isinstance(next_cfg, dict) and isinstance(next_cfg.get("live_action"), dict):
+        live_kind = str(next_cfg["live_action"].get("kind") or next_cfg["live_action"].get("environment") or "").lower()
+        if any(tok in live_kind for tok in ("prod", "delete", "destroy", "drop")):
+            return False
+    probe_text = "\n".join([
+        str(getattr(next_step, "name", "") or ""),
+        str(getattr(next_step, "description", "") or ""),
+        str(getattr(next_step, "instruction", "") or ""),
+        str(result_text or "")[:2000],
+    ])
+    if _NON_ROUTINE_STEP_REVIEW_RE.search(probe_text):
+        return False
+    return True
+
+
 def maybe_pause_before_next_step(
     *,
     run_id: int,
@@ -495,8 +588,42 @@ def maybe_pause_before_next_step(
             return False
         if str(run_data.get("waiting_kind") or "").strip().lower() == "step_review":
             return False
+        completed_step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == int(completed_step_id)).first()
         next_step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == int(next_step_id)).first()
+        completed_name = (completed_step.name if completed_step else "").strip()
         next_name = (next_step.name if next_step else "").strip()
+
+        if _is_routine_step_review(
+            passed=passed,
+            run_data=run_data,
+            completed_step=completed_step,
+            next_step=next_step,
+            result_text=result_text,
+        ):
+            if run.ticket_id is not None:
+                from distr.core.db.kanban import KanbanTicketAuditEntry
+
+                db.add(
+                    KanbanTicketAuditEntry(
+                        ticket_id=int(run.ticket_id),
+                        run_id=int(run.id),
+                        step_id=int(completed_step_id),
+                        execution_lane="workflow",
+                        status="passed",
+                        final_verdict="auto_approved",
+                        summary=(
+                            f"Auto-approved routine step_review after "
+                            f"{completed_name or f'step {completed_step_id}'} -> "
+                            f"{next_name or f'step {next_step_id}'}."
+                        ),
+                        details=(
+                            "Routine step_review checkpoint auto-approved after passing "
+                            f"independent review (next step: {next_name or next_step_id})."
+                        ),
+                    )
+                )
+                db.commit()
+            return False
 
     enter_step_review_wait(
         run_id=run_id,

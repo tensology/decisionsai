@@ -363,6 +363,7 @@ class PlanInterfaceShotRequest(BaseModel):
 
 class PlanInterfaceLayoutRequest(BaseModel):
     nodes: dict = Field(default_factory=dict)
+    notes: Optional[List[dict]] = None
 
 
 class PlanChatCreateRequest(BaseModel):

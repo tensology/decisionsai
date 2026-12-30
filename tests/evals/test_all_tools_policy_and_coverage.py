@@ -42,12 +42,15 @@ def test_no_action_allows_scoped_constraints_but_keeps_global_freezes():
         "Set my Mac volume to 50 percent, don't touch Spotify.",
         "Move report.pdf to Archive, don't delete the notes.",
         "Compose a reply to Alex, don't write a novel.",
+        "Edit the image: change the background to a beach, don't change anything else.",
+        "Change the vase to terracotta, preserve the rest. Don't touch anything else.",
     ]
     for prompt in allowed_prompts:
         assert not no_action_requested(prompt), f"False-positive no_action freeze on: {prompt!r}"
 
     blocked_prompts = [
         "Don't touch anything.",
+        "Change nothing, don't touch anything else.",
         "Don't try to do anything right now.",
         "Don't delete the ticket.",
         "Don't send that email.",

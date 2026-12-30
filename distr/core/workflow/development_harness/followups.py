@@ -218,7 +218,19 @@ def _start_next_queued_instruction(chat_id: int, *, after_proactive: dict | None
         if root is None:
             return
         command = _queue_head(db, root)
-        if command is None or command.status != 'queued':
+        if command is None:
+            _params = _json(getattr(root, "params", None))
+            _dev = _params.get("development") if isinstance(_params.get("development"), dict) else None
+            _legacy = _dev.get("queued_instructions") if isinstance(_dev, dict) else None
+            if isinstance(_legacy, list) and _legacy:
+                _popped = _legacy.pop(0)
+                _dev["queued_instructions"] = _legacy
+                _params["development"] = _dev
+                root.params = json.dumps(_params)
+                db.commit()
+                return _popped
+            return
+        if command.status != 'queued':
             return
         if after_proactive is not None and (
             command.command_type != "followup" or command.workflow_id is not None or command.run_id is not None

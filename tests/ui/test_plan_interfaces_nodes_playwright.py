@@ -303,6 +303,16 @@ def test_sitemap_cards_render_shapes(page, w, h):
     circle = page.locator('.iface-node[data-shape="circle"]')
     circle.locator('.iface-glyph svg circle').wait_for()
     assert circle.get_attribute('data-shape') == 'circle'
+    customers = page.locator('.iface-node').filter(has_text='Customers').first
+    note_after_route = customers.evaluate("""el => {
+        const route = el.querySelector('.iface-route');
+        const note = el.querySelector('.iface-card-note');
+        if (!route || !note) return false;
+        const order = Boolean(route.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return order && note.getBoundingClientRect().top >= route.getBoundingClientRect().bottom - 1;
+    }""")
+    assert note_after_route, 'page note renders underneath its card route, inside the card'
+    assert customers.locator('.iface-card-note').inner_text().strip() == 'n'
     page.screenshot(path=str(OUT / f'n6-sitemap-{w}.png'))
     _no_overflow(page)
     circle.click()

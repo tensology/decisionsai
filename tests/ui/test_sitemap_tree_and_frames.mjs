@@ -13,6 +13,19 @@ const screen = (id, label, route, children = []) => ({ id, label, attrs: { id, r
 
 test('layoutSitemapTree builds non-overlapping right, left, and balanced layouts and breaks cycles', () => {
     const model = buildIfaceModel({
+        sitemap: {
+            nodes: [
+                { id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified' },
+                { id: 'shop', kind: 'page', label: 'Shop', route: '/shop', status: 'verified' },
+                { id: 'item', kind: 'page', label: 'Product', route: '/shop/item', status: 'verified' },
+                { id: 'account', kind: 'page', label: 'Account', route: '/account', status: 'verified' },
+            ],
+            edges: [
+                { from: 'home', to: 'shop', kind: 'parent' },
+                { from: 'shop', to: 'item', kind: 'parent' },
+                { from: 'item', to: 'home', kind: 'parent' },
+            ],
+        },
         screens: [
             screen('home', 'Home', '/', [
                 { type: 'link', label: 'Shop', attrs: { route: '/shop' }, children: [] },
@@ -48,6 +61,19 @@ test('layoutSitemapTree builds non-overlapping right, left, and balanced layouts
 
 test('layoutSitemapTree collapses subtrees and reports hidden keys and descendant counts', () => {
     const model = buildIfaceModel({
+        sitemap: {
+            nodes: [
+                { id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified' },
+                { id: 'shop', kind: 'page', label: 'Shop', route: '/shop', status: 'verified' },
+                { id: 'cart', kind: 'page', label: 'Cart', route: '/shop/cart', status: 'verified' },
+                { id: 'checkout', kind: 'page', label: 'Checkout', route: '/shop/cart/checkout', status: 'verified' },
+            ],
+            edges: [
+                { from: 'home', to: 'shop', kind: 'parent', label: 'Shop' },
+                { from: 'shop', to: 'cart', kind: 'parent', label: 'Cart' },
+                { from: 'cart', to: 'checkout', kind: 'parent', label: 'Checkout' },
+            ],
+        },
         screens: [
             screen('home', 'Home', '/'),
             screen('shop', 'Shop', '/shop'),
@@ -253,22 +279,30 @@ test('mapped boards exclude legacy, redirected, failed and stale page captures',
 
 test('Phase 2: Home roots public branches, Administration roots separately, and competing parents are flagged', () => {
     const model = buildIfaceModel({
+        sitemap: {
+            nodes: [
+                { id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified' },
+                { id: 'shop', kind: 'page', label: 'Shop', route: '/shop', status: 'verified' },
+                { id: 'account', kind: 'page', label: 'Account', route: '/account', status: 'verified' },
+                { id: 'orders', kind: 'page', label: 'My Orders', route: '/shop/orders', status: 'verified' },
+                { id: 'admin', kind: 'page', label: 'Admin', route: '/admin', status: 'verified' },
+                { id: 'admin_orders', kind: 'page', label: 'Staff Orders', route: '/admin/orders', status: 'verified' },
+            ],
+            edges: [
+                { from: 'home', to: 'shop', kind: 'parent' },
+                { from: 'home', to: 'account', kind: 'parent' },
+                { from: 'home', to: 'admin', kind: 'parent' },
+                { from: 'shop', to: 'orders', kind: 'parent' },
+                { from: 'account', to: 'orders', kind: 'parent' },
+                { from: 'admin', to: 'admin_orders', kind: 'parent' },
+            ],
+        },
         screens: [
-            screen('home', 'Home', '/', [
-                { type: 'link', label: 'Shop', attrs: { route: '/shop' }, children: [] },
-                { type: 'link', label: 'Account', attrs: { route: '/account' }, children: [] },
-                { type: 'link', label: 'Admin', attrs: { route: '/admin' }, children: [] },
-            ]),
-            screen('shop', 'Shop', '/shop', [
-                { type: 'link', label: 'Orders', attrs: { route: '/shop/orders' }, children: [] },
-            ]),
-            screen('account', 'Account', '/account', [
-                { type: 'link', label: 'Orders', attrs: { route: '/shop/orders' }, children: [] },
-            ]),
+            screen('home', 'Home', '/'),
+            screen('shop', 'Shop', '/shop'),
+            screen('account', 'Account', '/account'),
             screen('orders', 'My Orders', '/shop/orders'),
-            screen('admin', 'Admin', '/admin', [
-                { type: 'link', label: 'Staff Orders', attrs: { route: '/admin/orders' }, children: [] },
-            ]),
+            screen('admin', 'Admin', '/admin'),
             screen('admin_orders', 'Staff Orders', '/admin/orders'),
         ],
     });
@@ -309,4 +343,147 @@ test('Phase 2: flow-meta.js persists collapsed frames and wireless portals and r
     const parsedAfterRename = readSidecar(renamed.content, 'wire');
     assert.equal(parsedAfterRename.portals[0].toKey, 'help');
     assert.equal(parsedAfterRename.frames[0].collapsed, true);
+});
+
+function _sitemapModel(nodes, edges) {
+    return buildIfaceModel({ sitemap: { nodes, edges, scaffolding: [] }, screens: [] });
+}
+
+function _overlaps(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function _assertNoOverlap(model, label) {
+    const visible = model.nodes.filter(n => n.x !== undefined && n.y !== undefined);
+    for (let i = 0; i < visible.length; i += 1) {
+        for (let j = i + 1; j < visible.length; j += 1) {
+            assert.ok(!_overlaps(visible[i], visible[j]), `${label}: ${visible[i].key} overlaps ${visible[j].key}`);
+        }
+        const n = visible[i];
+        assert.ok(n.h >= (n.cardH || 0), `${label}: note height extends below node ${n.key}`);
+    }
+}
+
+function _positions(model) {
+    return Object.fromEntries(model.nodes.map(n => [n.key, [n.x, n.y, n.w, n.h, n.cardH, n.noteH]]));
+}
+
+function _merryPakModel(count = 63) {
+    const nodes = [{ id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified', section: 'Home' }];
+    const edges = [];
+    for (let i = 0; i < count - 1; i += 1) {
+        const area = i % 4;
+        const id = `p${i}`;
+        nodes.push({
+            id, kind: 'page', label: `Page ${i}`, route: `/area-${area}/page-${i}`,
+            status: 'verified', section: `Area ${area}`,
+        });
+        edges.push({ from: 'home', to: id, kind: 'parent', label: `Page ${i}` });
+    }
+    return { nodes, edges };
+}
+
+test('Phase 4: 63-page sitemap lays out sections left to right with notes, no overlap and stable positions', () => {
+    const input = _merryPakModel(63);
+    const model = _sitemapModel(input.nodes, input.edges);
+    for (const node of model.nodes) node.note = `Note for ${node.label}`;
+    const first = layoutIface(model, { mode: 'tree' });
+    assert.ok(first.lanes.length >= 5, 'Home plus named areas plus layout lanes');
+    assert.ok(first.lanes.some(lane => lane.label === 'Home'));
+    assert.ok(first.lanes.some(lane => /^Area \d$/.test(lane.label)));
+    const home = model.nodes.find(n => n.route === '/');
+    assert.ok(first.lanes[0].label === 'Home' && first.lanes[0].x <= home.x + 20);
+    for (const node of model.nodes) {
+        assert.ok(node.cardH > 0, `${node.key} has a card height`);
+        assert.ok(node.noteH === 40, `${node.key} reserves space under the card for its note`);
+        if (node !== home) {
+            assert.ok(node.x > home.x + home.w, `${node.key} sits to the right of Home`);
+            assert.ok(node.y >= home.y, `${node.key} is within the Home row band`);
+        }
+    }
+    _assertNoOverlap(model, '63 pages');
+    const snapshot = _positions(model);
+    layoutIface(model, { mode: 'tree' });
+    assert.deepEqual(_positions(model), snapshot, 'second layout run is stable');
+});
+
+test('Phase 4: a page with 30 children wraps into rows within its section without a tall column', () => {
+    const nodes = [{ id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified', section: 'Home' }];
+    const edges = [];
+    for (let i = 0; i < 30; i += 1) {
+        nodes.push({ id: `c${i}`, kind: 'page', label: `Child ${i}`, route: `/catalogue/${i}`, status: 'verified', section: 'Catalogue' });
+        edges.push({ from: 'home', to: `c${i}`, kind: 'parent', label: `Child ${i}` });
+    }
+    const model = _sitemapModel(nodes, edges);
+    for (const node of model.nodes) node.note = `Note ${node.label}`;
+    const layout = layoutIface(model, { mode: 'tree' });
+    const home = model.nodes.find(n => n.route === '/');
+    for (const child of model.nodes.filter(n => n !== home)) {
+        assert.ok(child.x > home.x + home.w, 'child is to the right of its parent');
+        assert.ok(child.cardH > 0 && child.noteH === 40);
+    }
+    _assertNoOverlap(model, '30 children');
+    assert.ok(layout.width > layout.height, `layout ${layout.width}x${layout.height} uses width rather than one tall column`);
+    const snapshot = _positions(model);
+    layoutIface(model, { mode: 'tree' });
+    assert.deepEqual(_positions(model), snapshot);
+});
+
+test('Phase 4: single page and disconnected pages lay out cleanly without invented parents', () => {
+    const single = _sitemapModel(
+        [{ id: 'only', kind: 'page', label: 'Only', route: '/', status: 'verified' }],
+        [],
+    );
+    const singleLayout = layoutIface(single, { mode: 'tree' });
+    assert.ok(singleLayout.width >= 200 && singleLayout.height >= 168);
+    assert.ok(singleLayout.lanes.length >= 1);
+
+    const orphanNodes = [
+        { id: 'alpha', kind: 'page', label: 'Alpha', route: '/alpha', status: 'verified' },
+        { id: 'beta', kind: 'page', label: 'Beta', route: '/beta', status: 'verified' },
+        { id: 'gamma', kind: 'page', label: 'Gamma', route: '/gamma/child', status: 'verified' },
+    ];
+    const orphanModel = _sitemapModel(orphanNodes, []);
+    for (const node of orphanModel.nodes) node.note = `Note ${node.label}`;
+    const orphanLayout = layoutIface(orphanModel, { mode: 'tree' });
+    assert.ok(orphanLayout.lanes.some(lane => lane.label === 'Other pages'));
+    assert.equal(orphanModel.edges.length, 0, 'no parent edges invented for disconnected pages');
+    _assertNoOverlap(orphanModel, 'disconnected');
+    assert.ok(orphanLayout.width > 0 && orphanLayout.height > 0);
+});
+
+test('Phase 4: journey, navigation and link edges never become hierarchy parents', () => {
+    const model = {
+        nodes: [
+            { key: 'home', label: 'Home', route: '/' },
+            { key: 'a', label: 'A', route: '/a' },
+            { key: 'b', label: 'B', route: '/b' },
+        ],
+        edges: [
+            { from: 'home', to: 'a', kind: 'navigation' },
+            { from: 'home', to: 'a', kind: 'journey' },
+            { from: 'home', to: 'b', kind: 'link', journey: true },
+        ],
+    };
+    const tree = buildSitemapTree(model);
+    assert.equal(tree.childrenMap.get('home').length, 0);
+    assert.equal(tree.detached.length, 3, 'disconnected pages stay rootless without hierarchy edges');
+});
+
+test('Phase 4: pinned pages keep their coordinates through tree layout reruns', () => {
+    const input = _merryPakModel(8);
+    const model = _sitemapModel(input.nodes, input.edges);
+    const pinnedNode = model.nodes.find(n => n.route === '/area-1/page-1');
+    assert.ok(pinnedNode);
+    const pinId = pinnedNode.screenKey || pinnedNode.key;
+    const pins = { [pinId]: { x: 1234, y: 567, pinned: true } };
+    layoutIface(model, { mode: 'tree', pinned: pins });
+    assert.equal(pinnedNode.x, 1234);
+    assert.equal(pinnedNode.y, 567);
+    assert.equal(pinnedNode.pinned, true);
+    const snapshot = _positions(model);
+    layoutIface(model, { mode: 'tree', pinned: pins });
+    assert.deepEqual(_positions(model), snapshot);
+    assert.equal(pinnedNode.x, 1234);
+    assert.equal(pinnedNode.y, 567);
 });

@@ -506,7 +506,9 @@ def test_dispatch_dedupe_is_per_run_for_isolated_worktrees(monkeypatch, isolated
         with pytest.raises(Reached):
             dispatcher.run_in_workflow(step_id, run_id)
     else:
-        assert dispatcher.run_in_workflow(step_id, run_id).get("deduped") is True
+        # Dedupe is now always per-run, never based on shared AutoWorkflowStep.status
+        with pytest.raises(Reached):
+            dispatcher.run_in_workflow(step_id, run_id)
 
 
 def test_isolated_intermediate_step_does_not_complete_ticket_early(monkeypatch):

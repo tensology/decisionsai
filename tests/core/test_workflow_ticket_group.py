@@ -689,7 +689,7 @@ def test_parallel_ticket_group_attempts_each_ticket_and_reports_partial_errors(m
 
 def test_parallel_plan_starts_three_tickets_per_board_and_keeps_the_remainder_queued(monkeypatch):
     monkeypatch.setattr(dispatcher, "get_session",
-                        _session_for_workflow({"execution_mode": "parallel", "max_parallel_tickets": 12}))
+                        _session_for_workflow({"execution_mode": "parallel", "max_parallel_tickets": 3}))
     monkeypatch.setattr("distr.core.workflow.ticket_dispatch.snapshot_ticket_group_ref",
                         lambda _db, item, _workflow: item)
     monkeypatch.setattr("distr.core.workflow.ticket_dispatch.hydrate_ticket_run_ref",

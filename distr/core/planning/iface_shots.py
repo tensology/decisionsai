@@ -1642,27 +1642,62 @@ def _clean_layout(nodes) -> dict[str, dict]:
     return out
 
 
+_NOTE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _clean_notes(notes) -> list[dict]:
+    if not isinstance(notes, list) or len(notes) > 400:
+        return []
+    out = []
+    seen = set()
+    for value in notes:
+        if not isinstance(value, dict) or len(out) >= 200:
+            continue
+        note_id = str(value.get("id") or "")
+        text = str(value.get("text") or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:2000]
+        if not _NOTE_ID.fullmatch(note_id) or not text or note_id in seen:
+            continue
+        try:
+            x = float(value.get("x"))
+            y = float(value.get("y"))
+        except (TypeError, ValueError):
+            continue
+        if not (abs(x) < 100_000 and abs(y) < 100_000):
+            continue
+        seen.add(note_id)
+        out.append({"id": note_id, "text": text, "x": round(x, 2), "y": round(y, 2)})
+    return out
+
+
 def interface_layout(workspace_id: int) -> dict:
-    """Pinned card positions stored in planning/iface-layout.json."""
+    """Pinned card positions and sticky notes stored in planning/iface-layout.json."""
     folder, root_path = _workspace_dirs(workspace_id)
     path = _planning_dir(folder, root_path) / _LAYOUT_FILE
     if not path.is_file():
-        return {"nodes": {}}
+        return {"nodes": {}, "notes": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeError):
-        return {"nodes": {}}
+        return {"nodes": {}, "notes": []}
     nodes = data.get("nodes") if isinstance(data, dict) else {}
-    return {"nodes": _clean_layout(nodes)}
+    notes = data.get("notes") if isinstance(data, dict) else []
+    return {"nodes": _clean_layout(nodes), "notes": _clean_notes(notes)}
 
 
-def save_interface_layout(workspace_id: int, nodes: dict) -> dict:
+def save_interface_layout(workspace_id: int, nodes: dict, notes=None) -> dict:
     """Replace the pinned-position file. Does not rewrite plan documents."""
     folder, root_path = _workspace_dirs(workspace_id)
     clean = _clean_layout(nodes)
     path = _planning_dir(folder, root_path) / _LAYOUT_FILE
+    if notes is None and path.is_file():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            notes = existing.get("notes") if isinstance(existing, dict) else []
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            notes = []
+    clean_notes = _clean_notes(notes)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps({"v": 1, "nodes": clean}, indent=2, sort_keys=True) + "\n"
+    payload = json.dumps({"v": 1, "nodes": clean, "notes": clean_notes}, indent=2, sort_keys=True) + "\n"
     staged = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
@@ -1676,7 +1711,7 @@ def save_interface_layout(workspace_id: int, nodes: dict) -> dict:
     finally:
         if staged is not None and staged.exists():
             staged.unlink()
-    return {"nodes": clean}
+    return {"nodes": clean, "notes": clean_notes}
 
 def capture_page_state(browser, job, destination, *, allowed_origins, fixture=None):
     """Stage a Phase 2 result without replacing current interface shots or sessions."""

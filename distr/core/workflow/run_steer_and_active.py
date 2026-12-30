@@ -137,6 +137,11 @@ def apply_run_harness_steer(run_id: int, message: str, *, source: str = "workflo
                 "latest_message": instruction[:4000],
             }
             run_data["latest_backend_handoff"] = latest_handoff
+        was_waiting = (run.status == "waiting")
+        if was_waiting:
+            run.status = "running"
+            run_data.pop("waiting_kind", None)
+            run_data.pop("waiting_prompt", None)
         run.run_data = json.dumps(run_data)
         if expected_checkpoint is not None:
             db.flush()
@@ -218,6 +223,13 @@ def apply_run_harness_steer(run_id: int, message: str, *, source: str = "workflo
         logger.debug("Could not record harness steer in steering log", exc_info=True)
 
     increment_workflow_updated()
+    if was_waiting and step_id is not None:
+        try:
+            from distr.core.workflow.dispatcher import StepDispatcher
+            StepDispatcher().run_in_workflow(int(step_id), int(run_id))
+        except Exception:
+            logger.debug("Could not re-dispatch waiting run %s after steer", run_id, exc_info=True)
+
     return {
         "success": True,
         "run_id": run_id,

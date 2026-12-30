@@ -18,17 +18,17 @@ import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261227-altitude-p1';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261225-100x1';
+import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES, cleanNotes, buildLayoutPayload, countSitemapPages } from './iface-model.js?v=20270111-notes1';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20270110-lepton1';
 import { createShotTimelineHost } from './shot-timeline-host.js?v=20261226-stage4';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { inspectPair } from './fidelity-compare.js?v=6';
-import { createIfaceCanvas } from './iface-canvas.js?v=visual-map6';
-import { openShotModal as openShotModalView } from './shot-modal.js?v=20261216-cutroom1';
-import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261214-cutroom2';
+import { createIfaceCanvas } from './iface-canvas.js?v=20270111-notes1';
+import { openShotModal as openShotModalView } from './shot-modal.js?v=20270110-lepton1';
+import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey, readShotSource } from './generative-board.js?v=20270110-lepton1';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261212-still-fades';
@@ -2024,7 +2024,7 @@ export function createPlanConversation(host, root) {
         wrap.append(canvas);
         const legend = document.createElement('div');
         legend.className = 'plan-sitemap-legend';
-        for (const kind of ['parent', 'navigation', 'journey', 'auth', 'redirect', 'success', 'failure']) {
+        for (const kind of ['parent', 'navigation', 'form', 'journey', 'auth', 'redirect', 'success', 'failure']) {
             if (!layout.edges.some(edge => edge.kind === kind)) continue;
             const chip = document.createElement('span');
             chip.dataset.kind = kind;
@@ -4285,6 +4285,22 @@ export function createPlanConversation(host, root) {
         const [startRecord, midRecord, endRecord] = await Promise.all([
             readFrameRecord(stored.start_frame || baseFrame), readFrameRecord(stored.mid_frame), readFrameRecord(stored.end_frame),
         ]);
+        const outputSource = readShotSource(stored.source);
+        let outputLink = null;
+        if (outputSource) {
+            const genBoard = genBoards(session).find((b) => Number(b.id) === outputSource.boardId);
+            const genNode = genBoard && readGraph(genBoard.content).nodes.find((n) => n.id === outputSource.nodeId);
+            if (genBoard && genNode) {
+                const key = genNode.output?.key || outputSource.key;
+                outputLink = {
+                    boardId: genBoard.id, nodeId: genNode.id, kind: genNode.kind, hasOutput: Boolean(genNode.output?.key),
+                    label: `${genBoard.title} › ${genNode.title || `${NODE_KINDS[genNode.kind]?.label || genNode.kind} ${genNode.id.slice(1)}`}`,
+                    url: genNode.output?.key ? (genNode.kind === 'video'
+                        ? `/api${path(session, `/generative-video/${encodeURIComponent(key)}`)}`
+                        : (status.shots?.[key]?.thumb || `/api${path(session, `/interface-shots/${encodeURIComponent(key)}?thumb=1`)}`)) : '',
+                };
+            }
+        }
         if (!current(session) || session.shotModalRequest !== request || (timeline && !timeline.isConnected)) return;
         const assets = session.planSetup?.assets || {};
         const pool = ASSET_SLOTS.filter((slot) => slot.kind === 'image' && (assets[slot.id]?.asset_id || assets[slot.id]?.screen_key))
@@ -4297,7 +4313,7 @@ export function createPlanConversation(host, root) {
         openShotModalView({
             node, caption, timing, images, baseFrame, startRecord, midRecord, endRecord,
             stored: { ...stored, note: stored.note || node.note || startRecord.prompt || '', model: stored.model || startRecord.model || '', refs: stored.refs || reusableRefs },
-            boardEnds, models, pool,
+            boardEnds, models, pool, outputLink,
             gen: genLinkApi(session, item, screenKey),
             save: (values) => saveShotDetails(session, item, node, values),
             discuss: ({ note, target }) => {
@@ -5020,6 +5036,7 @@ export function createPlanConversation(host, root) {
             view: session.ifaceView[cameraKey] || null, selectedKey: session.ifaceSel[viewKey] || null,
             focusKey: session.ifaceFocusKey || null,
             pinned: scoped ? {} : session.ifaceLayout || {},
+            notes: session.ifaceNotes || [],
             frames: sidecar.frames || [],
             layoutMode: (session.ifaceLayoutMode ||= {})[viewKey] || 'auto',
             onLayoutModeChange: (mode) => { (session.ifaceLayoutMode ||= {})[viewKey] = mode; },
@@ -5063,7 +5080,23 @@ export function createPlanConversation(host, root) {
             onPin: (nodes) => {
                 if (scoped) return;
                 session.ifaceLayout = nodes;
-                api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes } }).catch(() => {});
+                const savePins = () => api(path(session, '/interface-layout'), {
+                    method: 'PUT',
+                    // Omit notes until the persisted ones loaded; omitting notes keeps the server's existing notes.
+                    body: session.ifaceLayoutLoaded && !session.ifaceLayoutError
+                        ? buildLayoutPayload(nodes, session.ifaceNotes)
+                        : { nodes },
+                }).catch(() => {});
+                if (session.ifaceLayoutLoaded) savePins();
+                else ensureIfaceLayout(session).then(savePins);
+            },
+            onNotesChange: (nextNotes) => {
+                session.ifaceNotes = cleanNotes(nextNotes);
+                // Notes persist even while a journey is focused (scoped view); page pins stay unfiltered there.
+                const saveNotes = () => api(path(session, '/interface-layout'), { method: 'PUT', body: buildLayoutPayload(session.ifaceLayout || {}, session.ifaceNotes) }).catch(() => {});
+                // Never PUT nodes:{} before the initial layout load has returned persisted pins.
+                if (session.ifaceLayoutLoaded) saveNotes();
+                else ensureIfaceLayout(session).then(saveNotes);
             },
             onAddPage: (opener) => addPageDrawer(session, item, { opener }),
             onAddEndpoint: (opener) => addPageDrawer(session, item, { endpoint: true, opener }),
@@ -5229,7 +5262,7 @@ export function createPlanConversation(host, root) {
         const docs = choices.length;
         const endpoints = model.nodes.filter((node) => node.kind === 'endpoint').length;
         const guidance = model.nodes.filter((node) => node.lane === 'guidance').length;
-        const pages = model.nodes.filter((node) => node.lane !== 'guidance' && node.kind !== 'endpoint').length;
+        const pages = countSitemapPages(model.nodes);
         // Quiet one-line status at the end of the bottom-left dock; the detail lives in its tooltip.
         const countText = isStoryboard
             ? `${pages} ${pages === 1 ? 'shot' : 'shots'}`
@@ -5432,11 +5465,14 @@ export function createPlanConversation(host, root) {
         if (!session?.id) return null;
         if (!refresh && session.ifaceLayoutLoaded) return session.ifaceLayoutPromise || null;
         const previous = session.ifaceLayoutPromise;
-        session.ifaceLayoutPromise = api(path(session, '/interface-layout')).then((result) => {
+        const load = () => api(path(session, '/interface-layout')).then((result) => {
             const incoming = result?.nodes && typeof result.nodes === 'object' ? result.nodes : {};
+            const incomingNotes = Array.isArray(result?.notes) ? cleanNotes(result.notes) : [];
             session.ifaceLayout = { ...incoming, ...(session.ifaceLayout || {}) };
+            if (refresh || !Array.isArray(session.ifaceNotes)) session.ifaceNotes = incomingNotes;
             session.ifaceLayoutLoaded = true;
-            if (!session.ifaceLayoutMounted && Object.keys(incoming).length && current(session) && session.tab === 'wireframes') {
+            session.ifaceLayoutError = false;
+            if (!session.ifaceLayoutMounted && (Object.keys(incoming).length || incomingNotes.length) && current(session) && session.tab === 'wireframes') {
                 session.ifaceLayoutMounted = true;
                 renderArtifacts(session);
             }
@@ -5444,11 +5480,15 @@ export function createPlanConversation(host, root) {
             return session.ifaceLayout;
         }).catch(() => {
             session.ifaceLayout ||= {};
+            session.ifaceNotes ||= [];
             session.ifaceLayoutLoaded = true;
+            session.ifaceLayoutError = true;
             session.ifaceLayoutMounted = true;
             return session.ifaceLayout;
         });
-        return previous || session.ifaceLayoutPromise;
+        // A refresh must wait for its own GET (and any in-flight load), not the stale promise.
+        session.ifaceLayoutPromise = refresh && previous ? previous.catch(() => {}).then(load) : load();
+        return session.ifaceLayoutPromise;
     }
 
     function rememberPlanChat(session) {
@@ -6468,6 +6508,8 @@ export function createPlanConversation(host, root) {
             session.rescanningImages = false;
             session.rebuildingInterfaces = false;
             session.rebuildStatusLabel = '';
+            // Re-read persisted sticky notes (and pins) after a rescan so the board reflects them.
+            await ensureIfaceLayout(session, { refresh: true });
             refresh(session);
         }
     }
@@ -6492,7 +6534,7 @@ export function createPlanConversation(host, root) {
             // Wipe cached page images and stale pinned positions before rebuilding.
             await Promise.all([
                 api(path(session, '/interface-shots/rescan'), { method: 'POST', body: {} }).catch(() => {}),
-                api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes: {} } }).catch(() => {}),
+                api(path(session, '/interface-layout'), { method: 'PUT', body: buildLayoutPayload({}, session.ifaceNotes) }).catch(() => {}),
             ]);
             session.ifaceLayout = {};
             session.ifaceLayoutLoaded = true;
@@ -6547,6 +6589,7 @@ export function createPlanConversation(host, root) {
             session.rebuildTimer = 0;
             session.rebuildingInterfaces = false;
             session.rebuildStatusLabel = '';
+            await ensureIfaceLayout(session, { refresh: true });
             refresh(session);
         }
     }

@@ -46,7 +46,7 @@ def is_read_only_execution(input_packet: Any, route_type: str = "") -> bool:
     if str(route_type or "").strip().lower() == "local_browser_verification":
         return True
     packet = _packet_dict(input_packet)
-    if packet.get("read_only") or packet.get("audit_only") or packet.get("verification_only"):
+    if packet.get("read_only") or packet.get("read_only_expected") or packet.get("audit_only") or packet.get("verification_only"):
         return True
     policy = packet.get("execution_policy") if isinstance(packet.get("execution_policy"), dict) else {}
     if policy.get("read_only") or policy.get("audit_only"):

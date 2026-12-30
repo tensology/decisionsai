@@ -303,11 +303,9 @@ def start_workflow_run(
             if run is not orphaned_run and _d().workflow_run_occupies_execution_slot(run)
         ]
         if run_settings["execution_mode"] == "parallel":
-            limit = run_settings["max_parallel_tickets"]
-            if grouped_parallel:
-                from distr.core.kanban.project_watchdog import MAX_ACTIVE_TICKETS
+            from distr.core.kanban.project_watchdog import MAX_ACTIVE_TICKETS
 
-                limit = min(limit, MAX_ACTIVE_TICKETS)
+            limit = max(1, min(int(run_settings["max_parallel_tickets"] or 1), MAX_ACTIVE_TICKETS))
             if len(active_workflow_runs) >= limit:
                 return {"error": f"Workflow is already running {len(active_workflow_runs)} ticket(s); async limit is {limit}"}
         elif run_settings["concurrency_scope"] == "workflow" and active_workflow_runs:

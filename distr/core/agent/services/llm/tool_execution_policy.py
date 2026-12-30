@@ -39,9 +39,9 @@ _STYLE_CONSTRAINT_RE = re.compile(
 
 # Positive imperative verbs indicating the user IS asking to perform an action in this turn.
 _POSITIVE_ACTION_RE = re.compile(
-    r"(?:^|[.!?]\s+|\bthen\s+|\bplease\s+)"
+    r"(?:^|[.!?;,]\s+|\bthen\s+|\bbut\s+|\bplease\s+)"
     r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-    r"(?:create|make|draft|compose|write|update|edit|modify|set|move|copy|rename|open|close|play|pause|"
+    r"(?:(?:change(?!\s+nothing\b))|create|make|draft|compose|write|update|edit|modify|set|move|copy|rename|open|close|play|pause|"
     r"send|reply|add|remove|delete|archive|merge|fix|build|run|start|toggle|turn|switch|save|upload|schedule)\b",
     re.IGNORECASE,
 )
@@ -51,7 +51,7 @@ _POSITIVE_ACTION_RE = re.compile(
 _SCOPED_PRESERVE_RE = re.compile(
     r"\b(?:do not|don['’]?t)\s+"
     r"(?:change|touch|delete|overwrite|modify|update|remove|alter|edit|send|cc|bcc)\s+"
-    r"(?!anything\b|any\s+(?:changes?|actions?|files?)\b|it\b[.!?]*$|that\b[.!?]*$)"
+    r"(?!anything\s*(?:[.!?,;]|$)|any\s+(?:changes?|actions?|files?)\s*(?:[.!?,;]|$)|it\b[.!?]*$|that\b[.!?]*$)"
     r"(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+)?"
     r"[a-z0-9_'-]+(?:\s+[a-z0-9_'-]+){0,3}",
     re.IGNORECASE,

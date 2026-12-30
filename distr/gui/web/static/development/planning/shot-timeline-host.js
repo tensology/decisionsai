@@ -6,12 +6,12 @@ import { parseWireframe } from './wireframe.js?v=20261207-stencil-v3';
 import { pageCaptureFor } from './page-captures.js?v=20261003-sitemap-groups';
 import { parseReferences } from './film-bible.js?v=20261207-slice3b';
 import { readSidecar, writeSidecar, slugId, updateNodeMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, layoutIface, storyboardOrder } from './iface-model.js?v=20261227-altitude-p1';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261225-100x1';
+import { buildIfaceModel, layoutIface, storyboardOrder } from './iface-model.js?v=20270111-notes1';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20270110-lepton1';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
-import { isGenerativeContent, isMainBoardContent, readBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, sortStoryboards, readGraph } from './generative-board.js?v=20261214-cutroom2';
+import { isGenerativeContent, isMainBoardContent, readBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, sortStoryboards, readGraph } from './generative-board.js?v=20270110-lepton1';
 
 export function createShotTimelineHost(ctx) {
     const {
@@ -479,6 +479,7 @@ export function createShotTimelineHost(ctx) {
             resolveMediaUrl,
             resolveWaveformUrl: (relPath) => `/api${path(session, `/media-waveform?path=${encodeURIComponent(relPath)}`)}`,
             onUploadMedia: uploadProjectMedia,
+            onMediaAdded: (layer) => host.toast?.(`Added ${layer?.name || 'media'} to the timeline.`, 'success'),
             onCreateHyperframe: createHyperframeComp,
             onRenderBlender3d: (spec) => api(path(session, '/blender-3d-layers/render'), { method: 'POST', body: spec }),
             onExportMp4: exportTimelineMp4,

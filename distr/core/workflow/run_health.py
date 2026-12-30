@@ -15,6 +15,25 @@ HEARTBEAT_TIMEOUT_SECONDS = HEARTBEAT_CHECK_SECONDS
 # Backends that never send heartbeats are judged on their last activity
 # instead, with a longer window so quiet long-running steps are not flagged.
 ACTIVITY_TIMEOUT_SECONDS = 600
+# Events that keep arriving while a worker is blocked inside one tool call.
+_NON_OUTPUT_EVENT_TYPES = ("heartbeat", "progress_warning")
+IDLE_OUTPUT_TIMEOUT_SECONDS = 300
+
+
+def idle_output_timeout_seconds() -> int:
+    """Seconds without new worker output before a running session is worker_stalled.
+
+    Configurable with DECISIONS_WORKER_IDLE_STALL_SECONDS (default 300).
+    """
+    import os
+
+    try:
+        value = int(os.environ.get("DECISIONS_WORKER_IDLE_STALL_SECONDS", "") or IDLE_OUTPUT_TIMEOUT_SECONDS)
+    except ValueError:
+        return IDLE_OUTPUT_TIMEOUT_SECONDS
+    return value if value > 0 else IDLE_OUTPUT_TIMEOUT_SECONDS
+
+
 _HUMAN_WAIT_KEYS = ("pending_route_approval", "route_approval_pending", "provider_preflight_pending")
 
 
@@ -68,11 +87,32 @@ def run_health(db, run, data, *, now=None, execution=None):
             execution.started_at if execution else None) or run.started_at
         timeout, basis = ACTIVITY_TIMEOUT_SECONDS, "activity"
     age = max(0, int((now - reference).total_seconds())) if reference else None
+    # A live worker keeps sending heartbeats even while one bash command hangs
+    # (runs 393/394: a find across /Users/paul blocked the session for ~15 min
+    # with heartbeats still arriving). Also judge the last real output event.
+    output_age = None
+    if execution is not None:
+        last_output = db.query(ProjectExecutionEvent).filter(
+            ProjectExecutionEvent.session_id == execution.id,
+            ProjectExecutionEvent.event_type.notin_(tuple(_NON_OUTPUT_EVENT_TYPES)),
+        ).order_by(ProjectExecutionEvent.created_at.desc(), ProjectExecutionEvent.id.desc()).first()
+        output_reference = (last_output.created_at if last_output else None) or execution.started_at
+        if output_reference is not None:
+            output_age = max(0, int((now - output_reference).total_seconds()))
     active_worker = execution is not None and execution.status in {"running", "queued"}
     waiting_on_human = bool(str(data.get("waiting_kind") or "").strip()) or any(data.get(k) for k in _HUMAN_WAIT_KEYS) \
         or data.get("human_intervention_state") == "needs_human_input"
     stalled = (run.status == "running" and active_worker and not waiting_on_human
                and age is not None and age > timeout)
+    output_stalled = (
+        run.status == "running" and active_worker and execution is not None
+        and execution.status == "running" and not waiting_on_human
+        and output_age is not None and output_age > idle_output_timeout_seconds()
+    )
+    if output_stalled and not stalled:
+        stalled = True
+        basis = "no_output"
+        age = output_age
     label = run_label(data, ticket_id=run.ticket_id)
     minutes = max(0, int((now - run.started_at).total_seconds() // 60)) if run.started_at else 0
     kind = str(data.get("waiting_kind") or "")
@@ -89,6 +129,7 @@ def run_health(db, run, data, *, now=None, execution=None):
         doing = ("paused after restart" + (f": {reason}" if reason else "")) if kind == "restart_recovery" else f"waiting ({kind.replace('_', ' ') or 'checkpoint'})"
     elif stalled:
         doing = (f"Stalled: worker heartbeat missing for {age} seconds" if basis == "heartbeat"
+                 else f"Stalled: worker produced no output for {age} seconds" if basis == "no_output"
                  else f"Stalled: no worker activity for {age} seconds")
     else:
         doing = "doing " + str((activity.message if activity else "") or "starting the worker").strip()[:180]
@@ -125,9 +166,45 @@ def check_worker_heartbeats():
                 continue
             if not isinstance(data, dict):
                 continue
-            health = run_health(db, run, data)["worker_health"]
+            health_report = run_health(db, run, data)
+            health = health_report["worker_health"]
             previous = data.get("worker_health") or {}
-            if previous.get("state") != health["state"]:
+            if health.get("state") == "stalled":
+                from distr.core.db.kanban import ProjectExecutionSession
+                from distr.core.workflow.run_control import utc_now_naive as _now
+                now_dt = _now()
+                stale_sessions = (
+                    db.query(ProjectExecutionSession)
+                    .filter(
+                        ProjectExecutionSession.run_id == int(run.id),
+                        ProjectExecutionSession.completed_at.is_(None),
+                        ProjectExecutionSession.status.in_(("initializing", "queued", "running", "waiting", "paused")),
+                    )
+                    .all()
+                )
+                for sess in stale_sessions:
+                    sess.status = "failed"
+                    sess.completed_at = now_dt
+                    sess.error_message = "Worker heartbeat stalled; process gone."
+                data["worker_health"] = health
+                data["waiting_kind"] = "worker_stalled"
+                data["waiting_prompt"] = health_report.get("waiting_prompt") or "Worker heartbeat stalled."
+                run.status = "waiting"
+                run.run_data = json.dumps(data)
+                changed = True
+                try:
+                    from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
+                    notify_ticket_workflow_progress(
+                        run_id=int(run.id),
+                        body=data["waiting_prompt"],
+                        state_fingerprint=f"worker_stalled:{run.id}",
+                        step_id=run.current_step_id,
+                        priority="high",
+                        requires_response=True,
+                    )
+                except Exception:
+                    pass
+            elif previous.get("state") != health["state"]:
                 logging.getLogger(__name__).info("Run %s worker heartbeat health: %s (age=%s seconds)",
                                                 run.id, health["state"], health["heartbeat_age_seconds"])
                 data["worker_health"] = health

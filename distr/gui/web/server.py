@@ -457,7 +457,7 @@ def create_app() -> FastAPI:
                 "font-src 'self' data:; "
                 "img-src 'self' data: https: http:; "
                 "media-src 'self' blob:; "
-                "connect-src 'self' ws: wss:; "
+                "connect-src 'self' blob: ws: wss:; "
                 "frame-ancestors 'none';"
             )
             return response
@@ -538,7 +538,7 @@ def create_app() -> FastAPI:
             "font-src 'self' data:; "
             "img-src 'self' data: https: http:; "
             "media-src 'self' blob:; "
-            f"connect-src 'self' ws: wss:{development_origins}; "
+            f"connect-src 'self' blob: ws: wss:{development_origins}; "
             + ("frame-ancestors 'self';" if same_origin_frame else "frame-ancestors 'none';")
         )
         return response

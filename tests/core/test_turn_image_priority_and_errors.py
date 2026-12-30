@@ -736,3 +736,348 @@ def test_openrouter_402_surfaces_in_the_user_facing_message(images, tmp_path, mo
     assert result.startswith("Error:")
     assert "OpenRouter balance below $1 for image output" in result
     assert not out.exists()
+
+
+# --- Structured image edit contract -----------------------------------------
+
+def test_openrouter_images_endpoint_records_non_200_status_and_error(monkeypatch):
+    class Resp:
+        status_code = 500
+        text = "server error"
+
+        def json(self):
+            return {"error": {"message": "upstream exploded"}}
+
+    monkeypatch.setattr("requests.post", lambda *a, **k: Resp())
+    tool = _edit_tool([])
+    assert tool._generate_with_openrouter_images_endpoint("prompt", "model", "key") is None
+    assert tool._last_status_code == 500
+    assert "HTTP 500" in tool._last_error
+    assert "upstream exploded" in tool._last_error
+
+
+def test_openrouter_402_exits_without_retry_or_secondary_endpoint(images, tmp_path, monkeypatch):
+    class Resp:
+        status_code = 402
+        text = "payment required"
+
+        def json(self):
+            return {"error": {"message": "This request requires at least $1.00 in balance for image or video output.", "code": 402}}
+
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(args[0] if args else kwargs.get("url"))
+        return Resp()
+
+    monkeypatch.setattr("distr.core.settings.load_settings_from_db", lambda *a, **k: {"openrouter_key": "or-key"})
+    monkeypatch.setattr("requests.post", post)
+
+    tool = _edit_tool([("openrouter", "google/gemini-nano-banana-3")])
+    out = tmp_path / "no-402.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert "OpenRouter balance below $1 for image output" in result
+    assert not out.exists()
+    assert len(calls) == 1
+    assert calls[0].endswith("/chat/completions")
+    assert tool._last_result is not None
+    assert tool._last_result.success is False
+    assert tool._last_result.status_code == 402
+    assert tool._last_result.billing_blocked is True
+    assert tool._last_result.error_code == "billing_limit"
+
+
+def test_kie_create_task_business_code_402_exits_without_poll_or_retry(images, tmp_path, monkeypatch):
+    class CreateResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"code": 402, "msg": "insufficient balance"}
+
+    posts = []
+    gets = []
+
+    def post(*args, **kwargs):
+        posts.append(args[0] if args else kwargs.get("url"))
+        return CreateResp()
+
+    def get(*args, **kwargs):
+        gets.append(args[0] if args else kwargs.get("url"))
+        raise AssertionError("recordInfo must not be polled after business code 402")
+
+    monkeypatch.setattr("distr.core.third_party_keys.kie_api_key", lambda: "kie-key")
+    monkeypatch.setattr("distr.core.planning.gen_models._kie_upload", lambda key, path: "https://uploaded/image.png")
+    monkeypatch.setattr("requests.post", post)
+    monkeypatch.setattr("requests.get", get)
+
+    tool = _edit_tool([("kie", "google/nano-banana-edit")])
+    out = tmp_path / "no-kie-402.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert "billing limit" in result.lower()
+    assert not out.exists()
+    assert len(posts) == 1
+    assert gets == []
+    assert tool._last_result is not None
+    assert tool._last_result.status_code == 402
+    assert tool._last_result.billing_blocked is True
+    assert tool._last_result.error_code == "billing_limit"
+
+
+def test_kie_record_info_business_code_402_exits_without_retry(images, tmp_path, monkeypatch):
+    class CreateResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"code": 200, "data": {"taskId": "task-1"}}
+
+    class PollResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"code": 402, "msg": "insufficient balance"}
+
+    posts = []
+    gets = []
+
+    def post(*args, **kwargs):
+        posts.append(args[0] if args else kwargs.get("url"))
+        return CreateResp()
+
+    def get(*args, **kwargs):
+        gets.append(args[0] if args else kwargs.get("url"))
+        return PollResp()
+
+    monkeypatch.setattr("distr.core.third_party_keys.kie_api_key", lambda: "kie-key")
+    monkeypatch.setattr("distr.core.planning.gen_models._kie_upload", lambda key, path: "https://uploaded/image.png")
+    monkeypatch.setattr("requests.post", post)
+    monkeypatch.setattr("requests.get", get)
+
+    tool = _edit_tool([("kie", "google/nano-banana-edit")])
+    out = tmp_path / "no-kie-poll-402.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert "billing limit" in result.lower()
+    assert not out.exists()
+    assert len(posts) == 1
+    assert len(gets) == 1
+    assert tool._last_result is not None
+    assert tool._last_result.status_code == 402
+    assert tool._last_result.billing_blocked is True
+
+
+def test_transient_failure_retries_bounded_then_falls_back(images, tmp_path, monkeypatch):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "google/nano-banana-edit"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model))
+        tool._last_status_code = 500
+        tool._last_error = "HTTP 500 upstream error"
+        return None
+
+    def kie(prompt, model, style=None, reference_images=None):
+        calls.append(("kie", model))
+        return _png_b64()
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+    object.__setattr__(tool, "_generate_with_kie", kie)
+
+    out = tmp_path / "retry-fallback.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("✅ Image generated successfully")
+    assert out.exists()
+    assert calls == [
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "google/nano-banana-edit"),
+    ]
+    assert tool._last_result is not None
+    assert tool._last_result.success is True
+    assert tool._last_result.attempts == 3
+    assert tool._last_result.output_path == str(out)
+    assert ig.ImageEditRequest(prompt="p", provider="kie", model="m").is_edit is False
+
+
+def test_cost_limit_stops_provider_fallback(images, tmp_path):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "google/nano-banana-edit"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model))
+        tool._last_status_code = 500
+        tool._last_cost_usd = ig.MAX_IMAGE_COST_USD
+        tool._last_error = "HTTP 500 upstream error"
+        return None
+
+    def kie(prompt, model, style=None, reference_images=None):
+        calls.append(("kie", model))
+        return _png_b64()
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+    object.__setattr__(tool, "_generate_with_kie", kie)
+
+    out = tmp_path / "cost-limit.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert not out.exists()
+    assert calls == [("openrouter", "google/gemini-nano-banana-3")]
+    assert tool._last_result is not None
+    assert tool._last_result.success is False
+    assert tool._last_result.cost_usd == ig.MAX_IMAGE_COST_USD
+    assert tool._last_result.attempts == 1
+    assert tool._last_result.retryable is True
+    assert ig.is_retryable_provider_failure(408, "request timeout") is True
+
+
+def test_openrouter_402_skips_other_openrouter_models_for_same_provider(images, tmp_path):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("openrouter", "google/gemini-3.1-flash-image"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model))
+        tool._last_status_code = 402
+        tool._last_error = "OpenRouter balance below $1 for image output"
+        return None
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+
+    out = tmp_path / "no-second-openrouter.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert not out.exists()
+    assert calls == [("openrouter", "google/gemini-nano-banana-3")]
+    assert tool._last_result.status_code == 402
+    assert tool._last_result.billing_blocked is True
+    assert tool._last_result.error_code == "billing_limit"
+    assert tool._last_result.attempts == 1
+
+
+def test_observed_billing_code_survives_later_provider_failure(images, tmp_path):
+    tool = _edit_tool([
+        ("openrouter", "google/gemini-nano-banana-3"),
+        ("kie", "google/nano-banana-edit"),
+    ])
+    calls = []
+
+    def openrouter(prompt, model, refs, style):
+        calls.append(("openrouter", model))
+        tool._last_status_code = 402
+        tool._last_error = "OpenRouter balance below $1 for image output"
+        return None
+
+    def kie(prompt, model, style=None, reference_images=None):
+        calls.append(("kie", model))
+        tool._last_status_code = 500
+        tool._last_error = "Kie.ai edit failed: HTTP 500 upstream error"
+        return None
+
+    object.__setattr__(tool, "_generate_with_openrouter", openrouter)
+    object.__setattr__(tool, "_generate_with_kie", kie)
+
+    out = tmp_path / "no-billing-persist.png"
+    result = tool._run(
+        prompt="Replace the roof with green shade cloth.",
+        output_path=str(out),
+        reference_images=images["telegram"],
+        _sync_execution=True,
+    )
+    assert result.startswith("Error:")
+    assert not out.exists()
+    assert calls[0] == ("openrouter", "google/gemini-nano-banana-3")
+    assert tool._last_result.success is False
+    assert tool._last_result.billing_blocked is True
+    assert tool._last_result.error_code == "billing_limit"
+    assert tool._last_result.attempts == 3
+
+
+def test_early_validation_return_clears_previous_run_result(images, tmp_path):
+    tool = _edit_tool([("openrouter", "google/gemini-nano-banana-3")])
+    tool._last_error = "stale error"
+    tool._last_status_code = 402
+    tool._last_cost_usd = 1.5
+    tool._last_result = ig.ImageEditResult(success=False, status_code=402, billing_blocked=True)
+
+    result = tool._run(prompt="", output_path=str(tmp_path / "x.png"), _sync_execution=True)
+
+    assert result.startswith("Error: No prompt provided")
+    assert tool._last_result is None
+    assert tool._last_status_code is None
+    assert tool._last_cost_usd is None
+    assert tool._last_error is None
+
+
+def test_openai_provider_failure_records_status_and_error(monkeypatch):
+    import sys
+
+    class _RateLimited(Exception):
+        status_code = 429
+
+    class _Client:
+        def __init__(self, api_key=None):
+            self.images = SimpleNamespace(generate=self._raise)
+
+        @staticmethod
+        def _raise(**kwargs):
+            raise _RateLimited("rate limited")
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=_Client))
+    monkeypatch.setattr(
+        "distr.core.settings.load_settings_from_db", lambda: {"openai_key": "test-key"}
+    )
+
+    tool = ig.ImageGeneratorTool()
+    out = tool._generate_with_openai("a cat", "gpt-image-1", [], None)
+
+    assert out is None
+    assert tool._last_status_code == 429
+    assert "rate limited" in tool._last_error

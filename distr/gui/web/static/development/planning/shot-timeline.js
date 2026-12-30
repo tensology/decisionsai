@@ -13,6 +13,7 @@ import { normalizeTimelineMarkers } from './cutroom/timelineMarkers.js?v=2026120
 import { IMAGE_SEGMENT_SECONDS } from './cutroom/editor-config.js?v=20261207-timeline1';
 import { openLayerEditor, openLayerMenu, sanitizeSvgOrHtml } from './layer-editor.js?v=20261215-3d1';
 import { computeLayerTransition, renderCardInnerHtml } from './cutroom-icons.js?v=20261215-elements1';
+import { BIN_FILTERS, buildMediaLayer, compatibleTracksForKind, defaultMediaDuration, mediaItemMatchesFilter, normalizeMediaItem, thumbnailKindFor, uploadCategoryFor, waveformSvgFromPeaks } from './cutroom/mediaBin.js?v=20261229-media-bin1';
 
 const MIN_CLIP_SECONDS = 0.2;
 const ZOOM_STEP = 1.25;
@@ -22,6 +23,8 @@ const FADE_FRACTION = 0.4;
 const MAX_DISSOLVE_SECONDS = 0.24;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+// A source link marks a shot whose frames come from a generative-board node output.
+export const clipLinkedOutput = (node) => /^\d{1,9}:n\d{1,6}$/.test(String(node?.source || ''));
 
 // MM:SS:FF at the Cut Room frame rate.
 export function frameTimecode(seconds, fps = TIMELINE_FRAME_RATE) {
@@ -197,6 +200,7 @@ export function createShotTimeline(host, {
     resolveMediaUrl = null,
     resolveWaveformUrl = null,
     onUploadMedia = null,
+    onMediaAdded = null,
     onCreateHyperframe = null,
     onRenderBlender3d = null,
     onExportMp4 = null,
@@ -498,6 +502,18 @@ export function createShotTimeline(host, {
     el.setAttribute('aria-keyshortcuts', 'Enter Space Home End ArrowLeft ArrowRight Shift+PageUp Shift+PageDown');
     el.setAttribute('aria-label', 'Storyboard timeline editor');
     el.innerHTML = `
+        <aside class="shot-tl-bin" data-tl-bin aria-label="Media bin">
+            <div class="shot-tl-bin-head">
+                <h3 class="shot-tl-bin-title">Media</h3>
+                <button type="button" class="shot-tl-bin-import" data-tl-bin-import title="Import media files">Import</button>
+                <input type="file" accept="image/*,video/*,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,.mp3,.wav,.m4a,.ogg,.svg,.vtt,.pdf" data-tl-bin-file hidden multiple>
+            </div>
+            <div class="shot-tl-bin-filters" data-tl-bin-filters role="group" aria-label="Filter media"></div>
+            <div class="shot-tl-bin-preview" data-tl-bin-preview hidden></div>
+            <div class="shot-tl-bin-status" data-tl-bin-status role="status" aria-live="polite" hidden></div>
+            <div class="shot-tl-bin-list" data-tl-bin-list role="list" aria-label="Project media"></div>
+            <p class="shot-tl-bin-hint" data-tl-bin-hint>Import images, video, or audio, or drop files here.</p>
+        </aside>
         <div class="shot-tl-preview">
             <img data-tl-frame alt="" hidden>
             <img data-tl-next-image alt="" aria-hidden="true" hidden>
@@ -789,7 +805,9 @@ export function createShotTimeline(host, {
             const logoOnly = /\b(logo|wordmark|lockup|title card)\b/i.test(`${c.caption || ''} ${c.note || ''}`);
             const mismatch = (c.content_type === 'intro_3d' && logoOnly) || (!c.content_type && logoOnly);
             const badge = typeLabel ? `<span class="shot-tl-type${mismatch ? ' is-type-mismatch' : ''}" title="${mismatch ? 'Logo spin does not match a 3D intro beat' : 'Content type'}">${typeLabel}</span>` : (mismatch ? `<span class="shot-tl-type is-type-mismatch" title="Previs would spin a logo. Set this beat to 3D intro or presentation.">!</span>` : '');
-            return `<button type="button" class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}${i === shownIndex ? ' is-current' : ''}${mismatch ? ' is-type-mismatch' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || rawCaption)}" aria-label="${esc(`Shot ${i + 1}: ${rawCaption}, ${clockAt(c.start)} to ${clockAt(c.end)}`)}">${badge}${esc(label)}</button>`;
+            const linked = clipLinkedOutput(c.node);
+            const linkedBadge = linked ? '<span class="shot-tl-type shot-tl-linked-badge" title="Linked to a generated output">GEN</span>' : '';
+            return `<button type="button" class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}${i === shownIndex ? ' is-current' : ''}${mismatch ? ' is-type-mismatch' : ''}${linked ? ' has-linked-output' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || rawCaption)}" aria-label="${esc(`Shot ${i + 1}: ${rawCaption}, ${clockAt(c.start)} to ${clockAt(c.end)}${linked ? ', linked generated output' : ''}`)}">${badge}${linkedBadge}${esc(label)}</button>`;
         }).join('');
         const extraLayersEl = $('[data-tl-extra-layers]');
         if (extraLayersEl) {
@@ -1016,6 +1034,320 @@ export function createShotTimeline(host, {
         refreshScaleAndRender();
         onLayersChange?.(layers);
     };
+
+    // Media bin: browse, preview, import, and add project media to compatible tracks.
+    const binEl = $('[data-tl-bin]');
+    const binListEl = $('[data-tl-bin-list]');
+    const binPreviewEl = $('[data-tl-bin-preview]');
+    const binStatusEl = $('[data-tl-bin-status]');
+    const binHintEl = $('[data-tl-bin-hint]');
+    const binFiltersEl = $('[data-tl-bin-filters]');
+    const binImportBtn = $('[data-tl-bin-import]');
+    const binFileInput = $('[data-tl-bin-file]');
+    let binFilter = 'all';
+    let binSelectedKey = null;
+    let binUploading = false;
+    let binError = '';
+    let binNotice = '';
+    let binNoticeTimer = null;
+    const binWaveforms = new Map();
+    const binItems = () => (Array.isArray(mediaState.items) ? mediaState.items : [])
+        .map((item, index) => normalizeMediaItem(item, index))
+        .filter(Boolean);
+    const findBinItem = (key) => binItems().find((item) => String(item.key) === String(key)) || null;
+    const binTrackName = (item) => {
+        const track = compatibleTracksForKind(item?.kind || '')[0];
+        return track ? (track.id === 'audio' ? 'Audio' : 'Overlay') : '';
+    };
+    const applyBinWaveforms = () => {
+        if (!el) return;
+        el.querySelectorAll('[data-tl-bin-wave]').forEach((slot) => {
+            const key = slot.getAttribute('data-tl-bin-wave');
+            const entry = binWaveforms.get(key);
+            if (entry?.status === 'ready') {
+                const svg = waveformSvgFromPeaks(entry.peaks, { className: 'shot-tl-bin-wave-svg' });
+                slot.innerHTML = svg || '<span class="shot-tl-bin-wave-err">No waveform</span>';
+            } else if (entry?.status === 'error') {
+                slot.innerHTML = '<span class="shot-tl-bin-wave-err">No waveform</span>';
+            } else {
+                slot.innerHTML = '<span class="shot-tl-bin-wave-loading">Loading waveform...</span>';
+            }
+        });
+    };
+    const ensureBinWaveform = (item) => {
+        if (!item || item.kind !== 'audio' || binWaveforms.has(item.key)) return;
+        const rel = item.rel_path || item.url;
+        if (!resolveWaveformUrl || !rel) {
+            binWaveforms.set(item.key, { status: 'error' });
+            return;
+        }
+        const url = resolveWaveformUrl(rel);
+        if (!url) {
+            binWaveforms.set(item.key, { status: 'error' });
+            return;
+        }
+        binWaveforms.set(item.key, { status: 'loading' });
+        fetch(url, { credentials: 'same-origin' })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!el.isConnected) return;
+                if (!Array.isArray(data?.peaks) || !data.peaks.length) {
+                    binWaveforms.set(item.key, { status: 'error' });
+                } else {
+                    binWaveforms.set(item.key, { status: 'ready', peaks: data.peaks, duration_s: Number(data.duration_s) || 0 });
+                }
+                applyBinWaveforms();
+            })
+            .catch(() => {
+                if (!el.isConnected) return;
+                binWaveforms.set(item.key, { status: 'error' });
+                applyBinWaveforms();
+            });
+    };
+    const binThumbHtml = (item) => {
+        const thumbKind = thumbnailKindFor(item.kind);
+        const source = mediaSrcFor(item.rel_path || item.url);
+        if (thumbKind === 'image') return `<img src="${esc(source)}" alt="" loading="lazy" draggable="false">`;
+        if (thumbKind === 'video') return `<video src="${esc(source)}" muted playsinline preload="metadata" tabindex="-1" aria-hidden="true" data-tl-bin-video-thumb></video>`;
+        if (thumbKind === 'waveform') return `<span class="shot-tl-bin-wave" data-tl-bin-wave="${esc(item.key)}"></span>`;
+        return `<span class="shot-tl-bin-badge">${esc(item.kindLabel)}</span>`;
+    };
+    const renderBinStatus = () => {
+        if (!binStatusEl) return;
+        const text = binError || (binUploading ? 'Uploading media...' : binNotice);
+        if (!text) {
+            binStatusEl.hidden = true;
+            binStatusEl.className = 'shot-tl-bin-status';
+            binStatusEl.innerHTML = '';
+        } else {
+            binStatusEl.hidden = false;
+            const kind = binError ? 'is-error' : binUploading ? 'is-loading' : 'is-notice';
+            binStatusEl.className = `shot-tl-bin-status ${kind}`;
+            binStatusEl.setAttribute('role', binError ? 'alert' : 'status');
+            if (binError) {
+                binStatusEl.innerHTML = `<span>${esc(binError)}</span><button type="button" class="shot-tl-bin-status-btn" data-tl-bin-dismiss aria-label="Dismiss import error">Dismiss</button>`;
+            } else {
+                binStatusEl.innerHTML = `${binUploading ? '<span class="shot-tl-bin-spinner" aria-hidden="true"></span>' : ''}<span>${esc(text)}</span>`;
+            }
+        }
+        if (binImportBtn) {
+            binImportBtn.disabled = binUploading || !onUploadMedia;
+            binImportBtn.title = !onUploadMedia ? 'Import is unavailable in this workspace' : 'Import media files';
+        }
+        if (binEl) binEl.setAttribute('aria-busy', String(binUploading));
+    };
+    const showBinNotice = (text) => {
+        binNotice = text;
+        binError = '';
+        renderBinStatus();
+        if (binNoticeTimer) clearTimeout(binNoticeTimer);
+        binNoticeTimer = setTimeout(() => {
+            if (binNotice !== text) return;
+            binNotice = '';
+            renderBinStatus();
+        }, 2600);
+    };
+    const renderBinPreview = () => {
+        if (!binPreviewEl) return;
+        const item = findBinItem(binSelectedKey);
+        if (!item) {
+            binPreviewEl.hidden = true;
+            binPreviewEl.innerHTML = '';
+            return;
+        }
+        binPreviewEl.hidden = false;
+        const source = mediaSrcFor(item.rel_path || item.url);
+        const trackName = binTrackName(item);
+        const addable = Boolean(trackName);
+        let media = '<p class="shot-tl-bin-preview-note">Preview is not available for this file type.</p>';
+        if (item.kind === 'image' || item.kind === 'svg') {
+            media = `<img class="shot-tl-bin-preview-media" src="${esc(source)}" alt="${esc(item.name)}" draggable="false">`;
+        } else if (item.kind === 'video') {
+            media = `<video class="shot-tl-bin-preview-media" src="${esc(source)}" controls playsinline muted preload="metadata"></video>`;
+        } else if (item.kind === 'audio') {
+            media = `<audio class="shot-tl-bin-preview-audio" src="${esc(source)}" controls preload="metadata"></audio><span class="shot-tl-bin-wave shot-tl-bin-preview-wave" data-tl-bin-wave="${esc(item.key)}"></span>`;
+        }
+        binPreviewEl.innerHTML = `<div class="shot-tl-bin-preview-head"><strong class="shot-tl-bin-preview-name">${esc(item.name)}</strong><span class="shot-tl-bin-preview-kind">${esc(item.kindLabel)}${item.sizeLabel ? ` · ${esc(item.sizeLabel)}` : ''}</span></div>
+            <div class="shot-tl-bin-preview-body">${media}</div>
+            <button type="button" class="shot-tl-bin-preview-add" data-tl-bin-preview-add="${esc(item.key)}"${addable ? '' : ' disabled aria-disabled="true"'} title="${esc(addable ? `Add to ${trackName} track at playhead` : 'No compatible timeline track for this file type')}">${addable ? `Add to ${esc(trackName)} track` : 'No compatible track'}</button>`;
+        applyBinWaveforms();
+        if (item.kind === 'audio') ensureBinWaveform(item);
+    };
+    const renderBin = ({ focusSelectKey = null } = {}) => {
+        if (!binEl) return;
+        const items = binItems();
+        binFiltersEl?.querySelectorAll('[data-tl-bin-filter]').forEach((btn) => {
+            const active = btn.getAttribute('data-tl-bin-filter') === binFilter;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+        const visible = items.filter((item) => mediaItemMatchesFilter(item, binFilter));
+        if (binSelectedKey && !visible.some((item) => String(item.key) === String(binSelectedKey))) binSelectedKey = null;
+        if (!binSelectedKey && visible.length) binSelectedKey = String(visible[0].key);
+        if (binListEl) {
+            binListEl.innerHTML = visible.map((item) => {
+                const key = String(item.key);
+                const selected = key === String(binSelectedKey);
+                const trackName = binTrackName(item);
+                const addable = Boolean(trackName);
+                const meta = [item.kindLabel, item.sizeLabel].filter(Boolean).join(' · ');
+                return `<div class="shot-tl-bin-card${selected ? ' is-selected' : ''}" role="listitem" data-tl-bin-key="${esc(key)}" draggable="true">
+                    <button type="button" class="shot-tl-bin-select" data-tl-bin-select="${esc(key)}" aria-pressed="${selected}" aria-label="${esc(`${item.name}, ${item.kindLabel}${item.sizeLabel ? `, ${item.sizeLabel}` : ''}`)}" title="${esc(item.name)}">
+                        <span class="shot-tl-bin-thumb is-kind-${esc(item.kind)}">${binThumbHtml(item)}</span>
+                        <span class="shot-tl-bin-meta"><span class="shot-tl-bin-name">${esc(item.name)}</span><span class="shot-tl-bin-sub">${esc(meta)}</span></span>
+                    </button>
+                    <button type="button" class="shot-tl-bin-add" data-tl-bin-add="${esc(key)}"${addable ? '' : ' disabled aria-disabled="true"'} aria-label="${esc(addable ? `Add ${item.name} to ${trackName} track` : `${item.name} has no compatible timeline track`)}" title="${esc(addable ? `Add to ${trackName} track at playhead` : 'No compatible timeline track for this file type')}">${addable ? `+ ${esc(trackName)}` : 'No track'}</button>
+                </div>`;
+            }).join('');
+        }
+        if (binHintEl) {
+            if (!items.length) {
+                binHintEl.hidden = false;
+                binHintEl.textContent = 'No media yet. Import images, video, or audio, or drop files here.';
+            } else if (!visible.length) {
+                binHintEl.hidden = false;
+                binHintEl.textContent = `No ${binFilter} files match this filter.`;
+            } else {
+                binHintEl.hidden = true;
+                binHintEl.textContent = '';
+            }
+        }
+        binListEl?.querySelectorAll('[data-tl-bin-video-thumb]').forEach((video) => {
+            if (video.dataset.tlBound) return;
+            video.dataset.tlBound = '1';
+            const seekThumb = () => {
+                try { video.currentTime = Math.min(0.1, Math.max(0, (Number(video.duration) || 1) / 2)); } catch {}
+            };
+            video.addEventListener('loadedmetadata', seekThumb, { once: true });
+            if (video.readyState >= 1) seekThumb();
+        });
+        renderBinPreview();
+        applyBinWaveforms();
+        visible.filter((item) => item.kind === 'audio').forEach(ensureBinWaveform);
+        renderBinStatus();
+        if (focusSelectKey) {
+            [...(binListEl?.querySelectorAll('[data-tl-bin-select]') || [])]
+                .find((btn) => btn.getAttribute('data-tl-bin-select') === String(focusSelectKey))?.focus({ preventScroll: true });
+        }
+    };
+    const addMediaItemToTimeline = (item, { start = time, track = null } = {}) => {
+        if (!item) return false;
+        const tracks = compatibleTracksForKind(item.kind);
+        if (!tracks.length) return false;
+        const chosen = track ? tracks.find((entry) => entry.id === track) : tracks[0];
+        if (!chosen) return false;
+        const waveform = binWaveforms.get(item.key);
+        const duration = defaultMediaDuration(item.kind, {
+            total: projectDuration,
+            waveformDuration: waveform?.duration_s || 0,
+        });
+        const layer = buildMediaLayer(item, {
+            id: `media-${chosen.id}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+            start: Math.max(0, Number(start) || 0),
+            duration,
+            track: chosen.id,
+        });
+        if (!layer) return false;
+        pushUndo();
+        layers.push(layer);
+        selectedLayerId = layer.id;
+        if (chosen.id === 'audio') selectedAudioId = layer.id;
+        commitLayers();
+        showBinNotice(`Added ${item.name} to ${chosen.id === 'audio' ? 'Audio' : 'Overlay'} track.`);
+        onMediaAdded?.(layer);
+        return true;
+    };
+    const uploadBinFiles = async (files) => {
+        const list = Array.from(files || []);
+        if (!list.length || binUploading) return;
+        if (!onUploadMedia) {
+            binError = 'Import is unavailable in this workspace.';
+            renderBinStatus();
+            return;
+        }
+        binUploading = true;
+        binError = '';
+        binNotice = '';
+        renderBinStatus();
+        try {
+            for (const file of list) {
+                const uploaded = await onUploadMedia(file, uploadCategoryFor(file?.name || file?.type || ''));
+                if (!uploaded) throw new Error(`Could not import ${file?.name || 'media'}.`);
+            }
+            binNotice = `Imported ${list.length} file${list.length === 1 ? '' : 's'}.`;
+        } catch (err) {
+            binError = err?.message || 'Could not import media.';
+        } finally {
+            binUploading = false;
+            renderBin();
+        }
+    };
+    if (binFiltersEl) {
+        binFiltersEl.innerHTML = BIN_FILTERS.map((filter) => `<button type="button" class="shot-tl-bin-filter${filter.id === binFilter ? ' is-active' : ''}" data-tl-bin-filter="${esc(filter.id)}" aria-pressed="${filter.id === binFilter}">${esc(filter.label)}</button>`).join('');
+    }
+    binEl?.addEventListener('click', (ev) => {
+        const importBtn = ev.target.closest('[data-tl-bin-import]');
+        if (importBtn) { ev.stopPropagation(); if (!binUploading) binFileInput?.click(); return; }
+        const dismissBtn = ev.target.closest('[data-tl-bin-dismiss]');
+        if (dismissBtn) { binError = ''; renderBinStatus(); return; }
+        const filterBtn = ev.target.closest('[data-tl-bin-filter]');
+        if (filterBtn) { binFilter = filterBtn.getAttribute('data-tl-bin-filter') || 'all'; renderBin(); return; }
+        const selectBtn = ev.target.closest('[data-tl-bin-select]');
+        if (selectBtn) { binSelectedKey = selectBtn.getAttribute('data-tl-bin-select'); renderBin({ focusSelectKey: binSelectedKey }); return; }
+        const addBtn = ev.target.closest('[data-tl-bin-add]');
+        if (addBtn) { if (addBtn.disabled) return; const item = findBinItem(addBtn.getAttribute('data-tl-bin-add')); if (item) addMediaItemToTimeline(item); return; }
+        const previewAdd = ev.target.closest('[data-tl-bin-preview-add]');
+        if (previewAdd) { if (previewAdd.disabled) return; const item = findBinItem(previewAdd.getAttribute('data-tl-bin-preview-add')); if (item) addMediaItemToTimeline(item); return; }
+    });
+    binFileInput?.addEventListener('change', () => {
+        const files = Array.from(binFileInput.files || []);
+        binFileInput.value = '';
+        uploadBinFiles(files);
+    });
+    binEl?.addEventListener('dragover', (ev) => {
+        const types = Array.from(ev.dataTransfer?.types || []);
+        if (!types.includes('Files') && !types.includes('text/plain')) return;
+        ev.preventDefault();
+        binEl.classList.add('is-drag-over');
+    });
+    binEl?.addEventListener('dragleave', (ev) => {
+        if (!binEl.contains(ev.relatedTarget)) binEl.classList.remove('is-drag-over');
+    });
+    binEl?.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        binEl.classList.remove('is-drag-over');
+        const files = Array.from(ev.dataTransfer?.files || []);
+        if (files.length) uploadBinFiles(files);
+    });
+    binListEl?.addEventListener('dragstart', (ev) => {
+        const card = ev.target.closest?.('[data-tl-bin-key]');
+        if (!card) return;
+        ev.dataTransfer?.setData('text/plain', card.getAttribute('data-tl-bin-key') || '');
+        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'copy';
+        card.classList.add('is-dragging');
+    });
+    binListEl?.addEventListener('dragend', (ev) => {
+        ev.target.closest?.('[data-tl-bin-key]')?.classList.remove('is-dragging');
+    });
+    scroll.addEventListener('dragover', (ev) => {
+        if (!Array.from(ev.dataTransfer?.types || []).includes('text/plain')) return;
+        ev.preventDefault();
+        scroll.classList.add('is-drag-over');
+    });
+    scroll.addEventListener('dragleave', (ev) => {
+        if (!scroll.contains(ev.relatedTarget)) scroll.classList.remove('is-drag-over');
+    });
+    scroll.addEventListener('drop', (ev) => {
+        const key = ev.dataTransfer?.getData('text/plain');
+        const item = key ? findBinItem(key) : null;
+        scroll.classList.remove('is-drag-over');
+        if (!item) return;
+        ev.preventDefault();
+        const rect = track.getBoundingClientRect();
+        const x = ev.clientX - rect.left;
+        const dropTime = Math.max(0, Math.min(total, (x / Math.max(1, rect.width)) * projectDuration));
+        addMediaItemToTimeline(item, { start: round2(dropTime) });
+    });
 
     const applySnapshot = (snap) => {
         if (!snap) return;
@@ -1285,7 +1617,10 @@ export function createShotTimeline(host, {
         });
         const activeIds = new Set(active.map((l) => String(l.id)));
         for (const node of [...stageOverlays.children]) {
-            if (node.dataset.stageLayerId && !activeIds.has(node.dataset.stageLayerId)) node.remove();
+            if (node.dataset.stageLayerId && !activeIds.has(node.dataset.stageLayerId)) {
+                node.querySelectorAll('video').forEach((v) => { try { v.pause(); v.removeAttribute('src'); v.load?.(); } catch {} });
+                node.remove();
+            }
         }
         for (const layer of active) {
             const idStr = String(layer.id);
@@ -1296,7 +1631,7 @@ export function createShotTimeline(host, {
             const renderSig = JSON.stringify([
                 layer.kind, layer.text, layer.title, layer.subtitle, layer.icon, layer.accent_color, layer.card_style,
                 layer.svg, layer.html, layer.media_path, layer.url, layer.steps, layer.composition_slug || layer.slug,
-                layer.webm_path, layer.mov_path, layer.export_media_path, layer.poster_path, layer.entity_kind, layer.camera_move, layer.blend_path, layer.lighting,
+                layer.webm_path, layer.mov_path, layer.export_media_path, layer.poster_path, layer.entity_kind, layer.camera_move, layer.blend_path, layer.lighting, layer.source_start,
                 layer.font_size, layer.font_weight, layer.font_family, layer.font_style, layer.color, layer.bg_style, layer.animation, layer.exit_animation, layer.rotation, layer.fade_in, layer.fade_out,
             ]);
             if (!node) {
@@ -1441,6 +1776,18 @@ export function createShotTimeline(host, {
                         seekHyperframeIframe(iframe, Math.max(0, (Number(cur.in_offset) || 0) + (time - cs)));
                     });
                     inner.replaceChildren(iframe);
+                } else if (layer.kind === 'video') {
+                    const vidSrc = mediaSrcFor(layer.media_path || layer.url || '');
+                    if (vidSrc) {
+                        const vid = document.createElement('video');
+                        vid.className = 'shot-tl-stage-video';
+                        vid.playsInline = true;
+                        vid.muted = true;
+                        vid.preload = 'metadata';
+                        vid.src = vidSrc;
+                        vid.setAttribute('aria-label', layer.name || 'Video overlay');
+                        inner.replaceChildren(vid);
+                    }
                 } else if (layer.kind === 'blender_3d') {
                     const vidPath = layer.webm_path || layer.media_path || '';
                     if (vidPath) {
@@ -1512,6 +1859,25 @@ export function createShotTimeline(host, {
                         iframe.dataset.lastSeekT = String(seekT);
                         seekHyperframeIframe(iframe, seekT);
                     }
+                }
+            } else if (layer.kind === 'video') {
+                const vid = node.querySelector('video.shot-tl-stage-video');
+                if (vid) {
+                    const rawT = Math.max(0, Number(layer.source_start) || 0) + localT;
+                    const hasDuration = Number.isFinite(vid.duration) && vid.duration > 0;
+                    const atEnd = hasDuration && rawT >= vid.duration - 0.05;
+                    const targetT = hasDuration ? Math.min(Math.max(0, vid.duration - 0.02), rawT) : rawT;
+                    try {
+                        if (!playing || atEnd) {
+                            if (!vid.paused) vid.pause();
+                            if (Math.abs((vid.currentTime || 0) - targetT) > 0.03) vid.currentTime = targetT;
+                        } else if (vid.paused) {
+                            vid.currentTime = targetT;
+                            vid.play().catch(() => {});
+                        } else if (Math.abs((vid.currentTime || 0) - targetT) > 0.14) {
+                            vid.currentTime = targetT;
+                        }
+                    } catch { /* metadata not ready yet */ }
                 }
             } else if (layer.kind === 'blender_3d') {
                 const vid = node.querySelector('video.shot-tl-blender3d-video');
@@ -2762,6 +3128,7 @@ export function createShotTimeline(host, {
     fitStage();
 
     renderTracks();
+    renderBin();
     applyZoom(zoom, 0);
     if (Number.isFinite(Number(initialTime)) && Number(initialTime) > 0) {
         seek(Number(initialTime));
@@ -2869,6 +3236,7 @@ export function createShotTimeline(host, {
                 hyperframes: Array.isArray(nextMedia?.hyperframes) ? nextMedia.hyperframes : [],
                 blend_files: Array.isArray(nextMedia?.blend_files) ? nextMedia.blend_files : (mediaState?.blend_files || []),
             };
+            renderBin();
         },
         getExportPayload: buildExportPayload,
         setFrames(stillsByClip) {

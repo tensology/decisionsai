@@ -294,9 +294,27 @@ def _wire_route(url: str) -> str | None:
 _JUNK_PAGE_TOKEN = re.compile(r"\{\{|\{%|%s|\{url\}|\{qs\}|\{language\.iso_code\}", re.IGNORECASE)
 
 
+_PARTIAL_TEMPLATE_DIRS = {"partials", "includes", "components", "fragments"}
+
+
+def _is_partial_template(value: str) -> bool:
+    """True for a partial/fragment template path, never for a URL route."""
+    text = str(value or "").strip().replace("\\", "/")
+    if not text or text.startswith("/"):
+        return False
+    parts = [part for part in text.lower().split("/") if part]
+    if not parts:
+        return False
+    if parts[-1].startswith("_"):
+        return True
+    return any(part in _PARTIAL_TEMPLATE_DIRS for part in parts[:-1])
+
+
 def _is_junk_page(route: str = "", label: str = "") -> bool:
     route, label = str(route or "").strip(), str(label or "").strip()
     if _JUNK_PAGE_TOKEN.search(route) or _JUNK_PAGE_TOKEN.search(label):
+        return True
+    if _is_partial_template(route) or _is_partial_template(label):
         return True
     return not route and bool(re.match(r"admin:", label, re.IGNORECASE))
 
@@ -1559,11 +1577,11 @@ def build_plan(
 # ---------------------------------------------------------------------------
 # HTML / views / URL sitemap cache.
 # This is separate from scan_project(), which still builds plan artifacts.
-# The sitemap never reads React routes or JS page modules.
+# The sitemap reads server-rendered pages and declared React/Vue/Svelte routes.
 # ---------------------------------------------------------------------------
 
-_SITEMAP_VERSION = 6   # 6: strict endpoint filtering, auth_zone, reality, source_file/line, orphans
-_SITEMAP_EDGE_KINDS = ("parent", "navigation", "journey", "auth", "redirect", "success", "failure")
+_SITEMAP_VERSION = 9   # 9: typed flow edge kinds (form/auth/redirect/success/failure) and labels
+_SITEMAP_EDGE_KINDS = ("parent", "navigation", "journey", "form", "auth", "redirect", "success", "failure")
 _SITEMAP_STATUSES = ("verified", "inferred", "incomplete", "missing")
 _MAX_SITEMAP_SOURCES = 2800
 _MAX_SITEMAP_NODES = 200
@@ -1721,7 +1739,16 @@ def iter_sitemap_sources(project_root: Path) -> list[Path]:
 def _sitemap_fingerprint(project_root: Path) -> dict[str, dict[str, int]]:
     root = Path(project_root)
     fingerprint: dict[str, dict[str, int]] = {}
-    for path in iter_sitemap_sources(root):
+    sources = iter_sitemap_sources(root)
+    react_files: list[Path] = []
+    if root.is_dir():
+        for path in _source_files(root):
+            if path.suffix.lower() in {".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte"}:
+                if not path.name.endswith((".min.js", ".d.ts")) and not path.is_symlink():
+                    react_files.append(path)
+            if len(react_files) >= 600:
+                break
+    for path in sources + react_files:
         try:
             stat = path.stat()
         except OSError:
@@ -2058,12 +2085,12 @@ def _coverage(nodes: list[dict[str, Any]], template_count: int) -> tuple[str, st
     if template_count == 0 and not pages:
         return (
             "missing",
-            "No HTML templates found. Sitemap was not inferred from React routes or JavaScript page files.",
+            "No HTML templates or router routes found. No pages are recorded.",
         )
     if template_count == 0:
         return (
-            "incomplete",
-            "No HTML templates found. URL and view names are recorded as incomplete or missing, not invented from React routes.",
+            "inferred",
+            "Pages come from router route definitions; no HTML templates were found.",
         )
     if not pages:
         return ("incomplete", "Only scaffolding templates were found. No content page is wired to a view and URL.")

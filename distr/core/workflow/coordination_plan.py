@@ -158,6 +158,9 @@ def _complexity_evaluator_route(
         ).strip().lower(),
         "model": str(settings.get(f"project_cli_{level}_model") or "").strip(),
     }
+    policy_source = "configured_complexity_route"
+    rationale = f"Evaluation uses the configured Development route for {level} complexity."
+    fallback_used = False
     if not tier_auto_enabled(level, settings) and _usable_complexity_evaluator(configured):
         selected = configured
     else:
@@ -169,6 +172,9 @@ def _complexity_evaluator_route(
         primary = primary or {}
         if _usable_complexity_evaluator(fallback):
             selected = fallback
+            policy_source = "configured_fallback_route"
+            fallback_used = True
+            rationale = f"Primary {level} evaluator route unavailable; using configured fallback route."
         elif (
             str(primary.get("model_provider") or "").strip().lower() == "openrouter"
             and _usable_complexity_evaluator(primary)
@@ -178,17 +184,29 @@ def _complexity_evaluator_route(
                 "model_provider": "openrouter",
                 "model": primary["model"],
             }
+            policy_source = "primary_openrouter_fallback"
+            fallback_used = True
+            rationale = f"Primary {level} evaluator route unavailable; reusing primary OpenRouter route."
         else:
             selected = {
                 "backend": "pi",
                 "model_provider": "openrouter",
                 "model": "deepseek/deepseek-v4.1-flash-1214",
             }
+            policy_source = "default_fallback_route"
+            fallback_used = True
+            rationale = f"WARNING: Configured {level} evaluator route unavailable; fell back to default OpenRouter evaluator."
+            import logging
+            logging.getLogger(__name__).warning(
+                "Evaluator route for %s complexity unavailable; falling back to %s/%s",
+                level, selected["backend"], selected["model"],
+            )
     return {
         **selected,
         "complexity": level,
-        "policy_source": "configured_complexity_route",
-        "rationale": f"Evaluation uses the configured Development route for {level} complexity.",
+        "policy_source": policy_source,
+        "fallback_used": fallback_used,
+        "rationale": rationale,
     }
 
 

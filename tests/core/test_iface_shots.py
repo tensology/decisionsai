@@ -198,3 +198,30 @@ def test_layout_probe_emits_distinct_items_for_repeats():
     lines = to_lines(root, {"desktop": {"vw": 1440, "ph": 900}}, title="Home", route="/")
     joined = "\n".join(lines)
     assert 'rep=3 items="Adhesives|African Pride|Baking"' in joined
+
+
+def test_interface_layout_round_trips_sticky_notes_and_preserves_them_on_pin_save(tmp_path, monkeypatch):
+    import json
+    from distr.core.planning import iface_shots
+
+    monkeypatch.setattr(iface_shots, "_workspace_dirs", lambda wid: (str(tmp_path), ""))
+    saved = iface_shots.save_interface_layout(
+        9,
+        {"home": {"x": 10, "y": 20, "pinned": True}},
+        [
+            {"id": "note-a", "text": "  Check the empty state  ", "x": 120.456, "y": 80.111},
+            {"id": "bad id", "text": "reject", "x": 0, "y": 0},
+            {"id": "note-b", "text": "   ", "x": 0, "y": 0},
+        ],
+    )
+    assert saved["nodes"] == {"home": {"x": 10, "y": 20, "pinned": True}}
+    assert saved["notes"] == [{"id": "note-a", "text": "Check the empty state", "x": 120.46, "y": 80.11}]
+    stored = json.loads((tmp_path / ".planning" / "iface-layout.json").read_text(encoding="utf-8"))
+    assert stored["notes"] == saved["notes"]
+
+    # Older callers that PUT only nodes must not erase persisted notes.
+    pinned = iface_shots.save_interface_layout(9, {"shop": {"x": 3, "y": 4, "pinned": True}})
+    assert pinned["notes"] == saved["notes"]
+    loaded = iface_shots.interface_layout(9)
+    assert loaded["nodes"] == {"shop": {"x": 3, "y": 4, "pinned": True}}
+    assert loaded["notes"] == saved["notes"]

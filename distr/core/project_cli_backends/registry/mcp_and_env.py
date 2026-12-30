@@ -97,6 +97,59 @@ def _enriched_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _is_venv(path: Path) -> bool:
+    return (path / "pyvenv.cfg").is_file() and (path / ("Scripts" if os.name == "nt" else "bin")).is_dir()
+
+
+def project_venv_for_worker(folder: str | None = None) -> Path | None:
+    """Find the Python venv a project-CLI worker should use.
+
+    Order: a venv inside the worker folder (or its parents up to the git root),
+    the venv Decisions itself runs in, then the known Decisions venv
+    (~/.virtualenvs/decisions). Returns None when none exists.
+    """
+    import sys
+
+    candidates: list[Path] = []
+    if folder:
+        try:
+            start = Path(folder).resolve()
+        except OSError:
+            start = None
+        if start is not None:
+            for current in (start, *start.parents):
+                candidates.extend([current / ".venv", current / "venv"])
+                if (current / ".git").exists():
+                    break
+    if Path(sys.prefix) != Path(getattr(sys, "base_prefix", sys.prefix)):
+        candidates.append(Path(sys.prefix))
+    candidates.append(Path(os.path.expanduser("~")) / ".virtualenvs" / "decisions")
+    for candidate in candidates:
+        if _is_venv(candidate):
+            return candidate
+    return None
+
+
+def apply_project_venv(env: dict[str, str], folder: str | None = None) -> dict[str, str]:
+    """Put the project venv's bin directory first on PATH and set VIRTUAL_ENV."""
+    venv = project_venv_for_worker(folder)
+    if venv is None:
+        return env
+    bin_dir = str(venv / ("Scripts" if os.name == "nt" else "bin"))
+    parts = [p for p in str(env.get("PATH", "")).split(os.pathsep) if p and p != bin_dir]
+    env["PATH"] = os.pathsep.join([bin_dir, *parts])
+    env["VIRTUAL_ENV"] = str(venv)
+    return env
+
+
+def worker_test_command(folder: str | None = None) -> str:
+    venv = project_venv_for_worker(folder)
+    if venv is None:
+        return "python -m pytest"
+    python = venv / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+    return f"{python} -m pytest"
+
+
 def _first_executable(candidates: list[str]) -> Optional[str]:
     search_path = _enriched_cli_env().get("PATH")
     for candidate in candidates:

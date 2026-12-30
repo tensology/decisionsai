@@ -3,7 +3,7 @@
 // talks to a server, so it can be tested with stubs and can never spend by itself.
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
 import { moveTab } from './documents.js?v=20261103-ifaces3';
-import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261216-cutroom1';
+import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20270110-lepton1';
 
 const STEP = 5, DEFAULT_MAX = 300;
 const SHOT_TABS = [['frames', 'Frames'], ['direction', 'Direction'], ['references', 'References'], ['generation', 'Generation']];
@@ -115,6 +115,15 @@ export function openShotModal(ctx) {
                 ${ctx.discuss ? '<div><button type="button" class="header-button" data-shot-discuss>Discuss in chat</button></div>' : ''}
             </section>
             <section class="plan-shot-modal-panel" role="tabpanel" id="shot-panel-references" aria-labelledby="shot-tab-references" data-shot-panel="references" hidden>
+                ${ctx.outputLink ? `<section class="plan-shot-modal-refs plan-shot-modal-output" aria-label="Linked generated output">
+                    <h4>Linked generated output</h4>
+                    ${ctx.outputLink.hasOutput && ctx.outputLink.url
+                        ? (ctx.outputLink.kind === 'video'
+                            ? `<video class="plan-shot-modal-output-media" controls preload="metadata" playsinline src="${esc(ctx.outputLink.url)}" aria-label="Generated output from ${esc(ctx.outputLink.label)}"></video>`
+                            : `<img class="plan-shot-modal-output-media" src="${esc(ctx.outputLink.url)}" alt="Generated output from ${esc(ctx.outputLink.label)}">`)
+                        : '<p class="plan-shot-modal-ref-empty">The linked node has no output yet.</p>'}
+                    <p class="plan-shot-modal-output-label">${esc(ctx.outputLink.label)}</p>
+                </section>` : ''}
                 <section class="plan-shot-modal-refs" aria-label="Image references">
                     <h4>Image references</h4>
                     <ul class="plan-shot-modal-ref-list" data-ref-list></ul>

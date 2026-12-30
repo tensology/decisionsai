@@ -286,6 +286,7 @@ class PiBackend(ProjectCliBackend):
         try:
             command = _reg()._pi_print_command(pi_path, task)
             env = _reg()._enriched_cli_env(_reg()._dev_tool_env(task) if _reg()._dev_tools_enabled(task) else None)
+            _reg().apply_project_venv(env, task.folder)
             task.verify_launch_scope()
             process = await _reg().asyncio.create_subprocess_exec(
                 *command,
@@ -715,7 +716,9 @@ class OneShotCliBackend(ProjectCliBackend):
         return _reg()._enriched_cli_env({"TERM": "dumb"})
 
     def _task_subprocess_env(self, task: ProjectTask) -> dict[str, str]:
-        return self._subprocess_env()
+        env = self._subprocess_env()
+        _reg().apply_project_venv(env, task.folder)
+        return env
 
     def _result_output(self, output: str) -> str:
         """Return the compact result handed to validation and the next step."""

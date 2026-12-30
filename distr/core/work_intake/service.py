@@ -481,8 +481,25 @@ def _turn_authorizes_retry(db, ticket, chat_id, turn_id, replacement_owner):
     ))
 
 
+def latest_stopped_ticket_run_id(db, ticket_id: int) -> int | None:
+    """Return the ticket's newest run id when that run ended failed or cancelled, else None."""
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    latest = (
+        db.query(AutoWorkflowRun.id, AutoWorkflowRun.status)
+        .filter(AutoWorkflowRun.ticket_id == int(ticket_id))
+        .order_by(AutoWorkflowRun.id.desc())
+        .first()
+    )
+    if not latest:
+        return None
+    if str(latest[1] or "").strip().lower() in {"failed", "cancelled"}:
+        return int(latest[0])
+    return None
+
+
 def prepare_cancelled_ticket_retry(db, ticket_id: int, previous_run_id: int) -> bool:
-    """Let an explicit relaunch start a fresh run after the ticket's last run was cancelled.
+    """Let an explicit relaunch start a fresh run after the ticket's last run was cancelled or failed.
 
     Only the ticket's cancelled marker and its dispatch claim on that cancelled run
     are cleared. The cancelled run, its worker sessions and its history stay as they are.
@@ -494,14 +511,15 @@ def prepare_cancelled_ticket_retry(db, ticket_id: int, previous_run_id: int) -> 
     ticket = db.get(KanbanTicket, int(ticket_id))
     if ticket is None or ticket.merged_into_ticket_id:
         return False
-    if str(ticket.workflow_status or "").lower() not in {"cancelled", "canceled"}:
+    # Explicit retries are allowed after the ticket's last run was cancelled OR failed.
+    if str(ticket.workflow_status or "").lower() not in {"cancelled", "canceled", "failed"}:
         return False
     try:
         previous_run_id = int(previous_run_id)
     except (TypeError, ValueError):
         return False
     run = db.get(AutoWorkflowRun, previous_run_id)
-    if not run or str(run.status or "").lower() != "cancelled" or run.ticket_id != ticket.id:
+    if not run or str(run.status or "").lower() not in {"cancelled", "failed"} or run.ticket_id != ticket.id:
         return False
     latest = (
         db.query(AutoWorkflowRun.id)

@@ -101,11 +101,8 @@ def compile_graph(inv, catalogue, captures, traces, previous=None):
                 for field in ("action", "control_role", "selector"):
                     del row[field]
             matrix.append(row)
-    for src in sorted(routes):
-        parent = src.rsplit("/", 1)[0] or "/"
-        if parent != src and parent in routes:
-            matrix.append(dict(origin=parent, destination=src, action="URL hierarchy", kind="parent",
-                               role="none", precondition="path prefix", result="inferred"))
+    # Hierarchy is derived separately from navigation and journeys, never guessed
+    # from URL prefixes and never mixed into the journey matrix.
     # Map a concrete example back to its template before computing reachability.
     paths = {c["job"]["path"]: pages[c["job"]["page_id"]] for c in captures}
     for trace in traces:
@@ -189,3 +186,39 @@ def project_edges(graph, reviews=None):
                    uncertain=not verified, review=reviews.get(row["id"]), role=row["role"],
                    precondition=row["precondition"], action=detail["action"])
 
+
+def hierarchy_edges(graph):
+    """Parent edges derived from navigation and journey evidence only, cycle-safe.
+
+    Starts at Home ("/") when present; pages unreachable from Home stay roots so
+    disconnected pages are never given an invented parent.
+    """
+    pages = set(graph.get("pages") or [])
+    if not pages:
+        return []
+    adjacency = defaultdict(set)
+    for row in sorted(graph.get("matrix", []), key=lambda item: str(item.get("id") or "")):
+        if row.get("kind") in {"parent", "inferred", "redirect", "gate"}:
+            continue
+        if row.get("result") in {"failed", "blocked", "unverified"}:
+            continue
+        origin = row.get("origin")
+        destination = row.get("destination") or row.get("observed")
+        if origin in pages and destination in pages and origin != destination:
+            adjacency[origin].add(destination)
+    roots = ["/"] if "/" in pages else sorted(pages)
+    seen = set(roots)
+    queue = deque(roots)
+    parent_of = {}
+    while queue:
+        current = queue.popleft()
+        for target in sorted(adjacency.get(current, ())):
+            if target in seen:
+                continue
+            seen.add(target)
+            parent_of[target] = current
+            queue.append(target)
+    return [
+        {"from": parent_of[child], "to": child, "kind": "parent", "label": "navigation hierarchy"}
+        for child in sorted(parent_of)
+    ]

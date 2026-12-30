@@ -295,6 +295,47 @@ def _cleanup_orphaned_runs_on_startup() -> None:
         reconciled_ids = _d()._reconcile_terminal_execution_sessions(db, standalone_reports=standalone_reports)
         for run in orphans:
             reports.append(record_incomplete(db, run, "interrupted", "The app restarted before the run finished."))
+        # Stall 9: mark any running/queued subagents in chat params as failed on startup
+        from distr.core.db import Chat as _Chat
+        from datetime import datetime as _dt, timezone as _tz
+        _now_iso = _dt.now(_tz.utc).isoformat()
+        for _chat in db.query(_Chat).filter(_Chat.params.isnot(None)).all():
+            try:
+                _params = json.loads(_chat.params or "{}")
+            except Exception:
+                continue
+            if not isinstance(_params, dict):
+                continue
+            _dev = _params.get("development")
+            if not isinstance(_dev, dict) or not isinstance(_dev.get("subagents"), list):
+                continue
+            _mutated = False
+            for _sub in _dev["subagents"]:
+                if isinstance(_sub, dict) and str(_sub.get("status") or "").lower() in ("running", "queued", "waiting"):
+                    _sub["status"] = "failed"
+                    _sub["error"] = "Interrupted by Decisions restart"
+                    _sub["summary"] = "Interrupted by Decisions restart"
+                    _sub["updated_at"] = _now_iso
+                    _mutated = True
+            if _mutated:
+                _chat.params = json.dumps(_params)
+        # Stall 12 (startup): cancel queued OrchestratorCorrectionAttempt rows for terminal runs
+        try:
+            from distr.core.db.orchestrator import OrchestratorCorrectionAttempt as _OCA
+            _terminal_run_ids = [
+                r_id for (r_id,) in db.query(AutoWorkflowRun.id).filter(
+                    AutoWorkflowRun.status.in_(("completed", "failed", "cancelled"))
+                ).all()
+            ]
+            if _terminal_run_ids:
+                for _oca in db.query(_OCA).filter(
+                    _OCA.run_id.in_(_terminal_run_ids),
+                    _OCA.status == "queued",
+                ).all():
+                    _oca.status = "cancelled"
+                    _oca.completed_at = completed_at
+        except Exception:
+            pass
         db.commit()
         all_execution_ids = sorted(set(execution_ids + recovered_execution_ids + reconciled_ids))
         if orphan_ids or recoverable_ids or all_execution_ids:

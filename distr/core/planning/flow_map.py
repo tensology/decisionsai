@@ -169,6 +169,69 @@ def edges(pages: dict[str, dict[str, Any]]) -> tuple[list[dict[str, str]], list[
     return out, site_nav
 
 
+def sitemap_edges(pages: dict[str, dict[str, Any]], screens: list[dict[str, Any]] | dict[str, str]) -> list[dict[str, str]]:
+    """Captured route edges as typed sitemap edges, resolved to real screen ids.
+
+    ``screens`` is the actual screen set: a route -> id mapping or a list of
+    ``{"id", "route"}`` rows. Unknown endpoints, self loops and duplicate
+    (from, to, kind) edges are dropped; kind and a short label are preserved.
+    """
+    if isinstance(screens, dict):
+        by_route = {norm(route): str(sid) for route, sid in screens.items() if norm(route) and str(sid or "")}
+        patterns: list[tuple[str, str]] = []
+    else:
+        by_route = {}
+        patterns = []
+        for screen in screens or []:
+            if not isinstance(screen, dict):
+                continue
+            sid = str(screen.get("id") or screen.get("screenId") or "")
+            route = norm(screen.get("route") or "")
+            if not sid or not route:
+                continue
+            if any(part.startswith(":") for part in route.split("/") if part):
+                patterns.append((route, sid))
+            else:
+                by_route.setdefault(route, sid)
+
+    def resolve(route: str) -> str:
+        key = norm(route)
+        if not key:
+            return ""
+        if key in by_route:
+            return by_route[key]
+        left = [part for part in key.split("/") if part]
+        for pattern, sid in patterns:
+            right = [part for part in pattern.split("/") if part]
+            if len(left) == len(right) and all(p.startswith(":") or p == c for p, c in zip(right, left)):
+                return sid
+        return ""
+
+    kinds = {"nav": "navigation", "link": "navigation", "form": "form", "redirect": "redirect", "gate": "auth"}
+    route_edges, _ = edges(pages)
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for edge in route_edges:
+        kind = kinds.get(str(edge.get("kind") or ""))
+        if not kind:
+            continue
+        source_id = resolve(str(edge.get("from") or ""))
+        target_id = resolve(str(edge.get("to") or ""))
+        if not source_id or not target_id or source_id == target_id:
+            continue
+        key = (source_id, target_id, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "from": source_id,
+            "to": target_id,
+            "kind": kind,
+            "label": str(edge.get("label") or "").strip()[:60],
+        })
+    return out
+
+
 def _mid(route: str) -> str:
     return "n_" + re.sub(r"[^A-Za-z0-9]", "_", route.strip("/") or "home")[:40]
 

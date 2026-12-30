@@ -89,7 +89,9 @@ function switchTab(tabName) {
         reloadBtn.textContent = 'Reload';
         reloadBtn.style.display = 'none';
     }
-    window.location.hash = tab;
+    if ((window.location.hash || '').replace(/^#/, '').toLowerCase() !== tab) {
+        window.location.hash = tab;
+    }
     // Avoid double-fetch on first paint: llms.js loads the LLMs tab on DOMContentLoaded.
     if (window._settingsUiReady) {
         if (tab === 'logs' && typeof window.loadLogs === 'function') setTimeout(window.loadLogs, 0);
@@ -143,7 +145,12 @@ function initSettingsPage() {
     window._settingsUiReady = false;
     switchTab(getTabFromHash());
     window._settingsUiReady = true;
-    window.addEventListener('hashchange', function() { switchTab(getTabFromHash()); });
+    window.addEventListener('hashchange', function() {
+        var nextTab = getTabFromHash();
+        var active = document.getElementById('tab-' + nextTab);
+        if (active && active.classList.contains('active-tab-panel')) return;
+        switchTab(nextTab);
+    });
     setupActionButtons();
 }
 

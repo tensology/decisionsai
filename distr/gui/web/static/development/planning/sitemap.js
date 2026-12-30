@@ -53,7 +53,7 @@ export function wireframeSitemap(documents) {
 
 
 const SITEMAP_NODE = { width: 210, height: 176, gapX: 84, gapY: 44 };
-const SITEMAP_EDGE_KINDS = ['parent', 'navigation', 'journey', 'auth', 'redirect', 'success', 'failure'];
+const SITEMAP_EDGE_KINDS = ['parent', 'navigation', 'journey', 'form', 'auth', 'redirect', 'success', 'failure'];
 const SITEMAP_STATUSES = ['verified', 'inferred', 'incomplete', 'missing'];
 const SITEMAP_CHANGE_STATES = ['unchanged', 'updating', 'new'];
 
@@ -123,6 +123,7 @@ export function connectedSitemap(model, screens = []) {
             auth: node.auth === true,
             authZone: typeof node.auth_zone === 'string' ? node.auth_zone : '',
             reality: typeof node.reality === 'string' ? node.reality : '',
+            section: typeof node.section === 'string' ? node.section : '',
             sourceFile: typeof node.source_file === 'string' ? node.source_file : (typeof node.source === 'string' ? node.source : ''),
             sourceLine: Number.isInteger(node.source_line) ? node.source_line : (Number.isInteger(node.line) ? node.line : null),
             sampleRoute: typeof node.sample_route === 'string' ? node.sample_route : '',
@@ -163,20 +164,8 @@ export function connectedSitemap(model, screens = []) {
         kind: edge.kind,
         label: String(edge.label || ''),
     }));
-    const incoming = new Set(edges.map(edge => edge.to));
-    const byPageRoute = new Map(pages.map(node => [node.route, node]));
-    for (const node of pages) {
-        if (node.route === '/' || incoming.has(node.id)) continue;
-        const parts = node.route.split('/').filter(Boolean);
-        let parent = null;
-        while (parts.length && !parent) {
-            parts.pop();
-            parent = byPageRoute.get(parts.length ? `/${parts.join('/')}` : '/') || null;
-        }
-        if (!parent || parent.id === node.id) continue;
-        edges.push({ from: parent.id, to: node.id, kind: 'parent', label: 'URL hierarchy' });
-        incoming.add(node.id);
-    }
+    // Parent edges come from the source scan (navigation, journeys and sections).
+    // Never invent a hierarchy parent from URL prefixes here.
     return {
         note: String(safe.note || ''),
         coverage: String(safe.coverage || ''),

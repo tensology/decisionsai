@@ -1323,3 +1323,34 @@ def workflow_reply_message(result: dict[str, Any], *, voice: bool = False) -> st
         "feedback": f"Thanks — I've passed that to {run_label}; it'll pick up where it paused.",
     }
     return phrases.get(action, f"Got it — I've applied that to {run_label}.")
+
+
+def record_run_briefing_confirmation(
+    run_id: int, *, source: str = "continue_api", response_text: str = "", resolver_id: str = "",
+) -> int:
+    """Mark the run's open run_briefing start-approval card as resolved by an explicit confirmation.
+
+    The continue/confirm path starts the first step but previously left the
+    start-approval card pending (later expired) with no resolved_action.
+    Returns the number of cards updated.
+    """
+    import time as _time
+
+    _ensure_table()
+    with engine.begin() as conn:
+        result = conn.execute(
+            text(
+                "UPDATE workflow_interactions SET status='resolved', resolved_action='confirm', "
+                "resolved_at=:now, response_source=:source, response_text=:response, resolver_id=:resolver "
+                "WHERE run_id=:run_id AND kind='run_briefing' AND status IN ('pending','expired') "
+                "AND resolved_action IS NULL"
+            ),
+            {
+                "now": _time.time(),
+                "source": str(source or "continue_api")[:64],
+                "response": str(response_text or "")[:2000],
+                "resolver": str(resolver_id or "")[:128],
+                "run_id": int(run_id),
+            },
+        )
+        return int(result.rowcount or 0)

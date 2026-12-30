@@ -1561,14 +1561,15 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             const type = String(activity?.event_type || '').replaceAll('_', ' ');
             const message = String(activity?.message || '').trim();
             const error = String(activity?.error || '').trim();
-            if (message === 'thinking_delta') return 'The model is reasoning and streaming its response.';
-            if (message === 'turn_start') return 'The worker started a new reasoning turn.';
-            if (message === 'turn_end') return 'The worker completed a reasoning turn.';
-            if (message === 'tool_execution_update') return 'A tool execution update was received.';
+            if (message === 'thinking_delta') return 'Thinking through the next change...';
+            if (message === 'turn_start' || message === 'turn_end') return 'Working on this step...';
+            if (message === 'tool_execution_update') return 'Editing files and running checks...';
             if ((/^Project execution session failed\.?$/i.test(message) || !message) && error) {
                 return error;
             }
-            return message || (type ? `${type.charAt(0).toUpperCase()}${type.slice(1)}.` : 'No feedback has been recorded for this step yet.');
+            if (message) return message;
+            if (type) return `${type.charAt(0).toUpperCase()}${type.slice(1)}.`;
+            return ['running', 'queued'].includes(runStatus) ? 'Working on this step...' : 'Ready.';
         };
         const outputFor = (step) => {
             if (Number(step.id) === Number(run?.latest_step_output?.step_id)) return String(run.latest_step_output.text || '');
@@ -1589,6 +1590,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             escapeHtml: actions.escapeHtml,
             routeFor,
             outputFor: mode === 'done' ? () => '' : outputFor,
+            panel: false,
             ariaLabel: `${title} steps`
         });
         const runId = String(actions.workflowRunId?.(run) || event.run_id || '');
@@ -1636,19 +1638,14 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             </section>`
             : '';
         const currentStep = statusSteps[activeIndex];
-        const currentRoute = routeDataFor(currentStep);
         const currentActivity = activityFor(currentStep);
-        const currentReason = currentRoute.rationale || currentRoute.reason || currentActivity.selection_reason || '';
-        const currentRouteLabel = routeFor(currentStep) || 'Route not recorded';
-        const currentMeta = [currentRoute.complexity ? `${currentRoute.complexity} complexity` : '', currentRoute.source ? currentRoute.source.replaceAll('_', ' ') : ''].filter(Boolean);
+        const liveLine = activityText(currentActivity);
         const feedback = `<section class="thread-workflow-feedback" data-thread-workflow-feedback aria-live="polite">
             <div class="thread-workflow-feedback-head"><div><span>Step ${activeIndex + 1} of ${count}</span><strong>${actions.escapeHtml(currentStep?.name || 'Current step')}</strong></div><em class="workflow-step-pill ${actions.escapeHtml(currentStep?.status || 'pending')}">${actions.escapeHtml(actions.statusLabel(currentStep?.status || 'pending'))}</em></div>
-            <div class="thread-workflow-route"><strong>${actions.escapeHtml(currentRouteLabel)}</strong>${currentMeta.length ? `<span>${actions.escapeHtml(currentMeta.join(' · '))}</span>` : ''}</div>
-            ${currentReason ? `<p>${actions.escapeHtml(currentReason)}</p>` : ''}
-            <div class="thread-workflow-live-feedback"><span class="thread-status-dot"></span><div><strong>${['running', 'waiting', 'paused', 'queued'].includes(runStatus) ? 'Live feedback' : 'Last feedback'}</strong><p>${actions.escapeHtml(activityText(currentActivity))}</p></div>${currentActivity.at ? `<time datetime="${actions.escapeHtml(currentActivity.at)}">${actions.escapeHtml(messageTime(currentActivity.at))}</time>` : ''}</div>
+            <div class="thread-workflow-live-feedback"><span class="thread-status-dot"></span><div><p>${actions.escapeHtml(liveLine)}</p></div>${currentActivity.at ? `<time datetime="${actions.escapeHtml(currentActivity.at)}">${actions.escapeHtml(messageTime(currentActivity.at))}</time>` : ''}</div>
         </section>`;
-        // One or two steps read better as a short list than as a ring.
-        const viewMode = workflowViewModes.get(activityKey(`workflow-mode:${runId}`)) || (count <= 2 ? 'list' : 'loop');
+        // Default to the compact List view so step names stay readable without a tall truncated ring.
+        const viewMode = workflowViewModes.get(activityKey(`workflow-mode:${runId}`)) || 'list';
         const resultSummary = mode === 'done' ? String(run?.summary || run?.result_packet?.summary || event.summary || '').trim() : '';
         const latestOutput = mode === 'done' ? String(run?.latest_step_output?.text || '').trim() : '';
         const outputStep = latestOutput ? statusSteps.find(step => Number(step.id) === Number(run.latest_step_output.step_id)) : null;
@@ -1662,7 +1659,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             idPrefix: ringPrefix,
             escapeHtml: actions.escapeHtml,
             statusLabel: actions.statusLabel,
-            coreLabel: needsApproval ? 'Approval' : runBadge,
+            coreLabel: needsApproval ? 'Approval' : runStatus === 'running' ? 'Running' : runBadge,
             coreCaption: count === 1 ? 'step' : 'steps',
             mapRole: 'tablist',
             ariaLabel: `${title} step loop`,

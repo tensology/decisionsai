@@ -428,7 +428,7 @@ def start_workflow_ticket_group(
         board_groups: dict[int, list[tuple[int, dict]]] = {}
         for item in group_refs:
             board_groups.setdefault(item[1]["board_id"], []).append(item)
-        width = min(MAX_ACTIVE_TICKETS, settings["max_parallel_tickets"])
+        width = max(1, min(MAX_ACTIVE_TICKETS, int(settings["max_parallel_tickets"] or 1)))
         chains = [items[offset::width] for items in board_groups.values()
                   for offset in range(min(width, len(items)))]
     else:

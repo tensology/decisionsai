@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlparse
@@ -29,9 +30,89 @@ def _captured_route_meta(root: Path, normalize_route) -> dict[str, dict[str, Any
     return found
 
 
+
+_REACT_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte"}
+
+
+def _react_route_rows(root: Path) -> list[dict[str, Any]]:
+    """Declared React/Vue/Svelte routes, from router tables and page files.
+
+    Uses the existing front-end route inventory (tree-sitter) so nested ``<Route>``
+    trees and ``createBrowserRouter`` object tables compose their parent paths.
+    Falls back to the component scan when a project has no router table.
+    """
+    if not root.is_dir():
+        return []
+    from distr.core.planning import inventory_sources
+    from distr.core.planning.project_scan import _normalize_route, _source_files_python
+
+    rows: list[dict[str, Any]] = []
+    issues: list[str] = []
+    files = 0
+    for path in _source_files_python(root):
+        if path.suffix.lower() not in _REACT_SUFFIXES or path.name.endswith((".min.js", ".d.ts")):
+            continue
+        files += 1
+        if files > 600:
+            break
+        try:
+            data = path.read_bytes()[:400_000]
+        except OSError:
+            continue
+        try:
+            inventory_sources.frontend(path, data, path.relative_to(root).as_posix(), rows, issues)
+        except Exception:  # noqa: BLE001 - unparsable component is not a page
+            continue
+
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if row.get("origin") != "frontend":
+            continue
+        raw = str(row.get("route") or "")
+        if not raw.startswith("/"):
+            continue
+        route = _normalize_route(raw)
+        if route.startswith(("/api", "/static")) or route in found:
+            continue
+        if row.get("kind") in {"api", "endpoint"}:
+            continue
+        source = str(row.get("source") or "")
+        suffix = Path(source).suffix.lower()
+        framework = {".vue": "vue", ".svelte": "svelte"}.get(suffix, "react")
+        found[route] = {
+            "route": route,
+            "handler": str(row.get("handler") or ""),
+            "source": source,
+            "line": row.get("line"),
+            "framework": framework,
+        }
+
+    if not found:
+        from distr.core.planning.project_scan import scan_react_pages
+
+        try:
+            scanned = scan_react_pages(root, cues=False)
+        except Exception:  # noqa: BLE001
+            scanned = []
+        for item in scanned:
+            route = _normalize_route(str(item.get("url") or ""))
+            if not route or route.startswith(("/api", "/static")) or route in found:
+                continue
+            source = str(item.get("source") or "")
+            suffix = Path(source).suffix.lower()
+            framework = {".vue": "vue", ".svelte": "svelte"}.get(suffix, "react")
+            found[route] = {
+                "route": route,
+                "handler": str(item.get("view") or item.get("name") or ""),
+                "source": source,
+                "line": 1,
+                "framework": framework,
+            }
+    return [found[route] for route in sorted(found)]
+
 def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None = None) -> dict[str, Any]:
     """Build source-backed HTML pages, keeping JSON and action endpoints out of the sitemap."""
-    from distr.core.planning.project_scan import _JOURNEY_LABEL, _MAX_SITEMAP_NODES, _SCAFFOLD_NAME, _SITEMAP_STATUSES, _SITEMAP_VERSION, _add_edge, _coverage, _is_junk_page, _is_login_page, _limitation_affects_pages, _looks_like_endpoint, _normalize_route, _parent_route, _parse_url_maps, _parse_views, _resolve_template_key, _route_matches, _stack_summary, _template_index, _template_links, _title, _unique_id, classify_auth_zone, iter_sitemap_sources
+    from distr.core.planning.project_scan import _JOURNEY_LABEL, _MAX_SITEMAP_NODES, _SCAFFOLD_NAME, _SITEMAP_STATUSES, _SITEMAP_VERSION, _add_edge, _coverage, _is_junk_page, _is_login_page, _is_partial_template, _limitation_affects_pages, _looks_like_endpoint, _normalize_route, _parent_route, _parse_url_maps, _parse_views, _resolve_template_key, _route_matches, _stack_summary, _template_index, _template_links, _title, _unique_id, classify_auth_zone, iter_sitemap_sources
     from distr.core.planning.iface_shots import load_capture_config, resolve_concrete_route
     root = Path(project_root).expanduser().resolve()
     files = iter_sitemap_sources(root) if root.is_dir() else []
@@ -165,6 +246,63 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
             }
         )
 
+    # Partial/fragment templates are not pages, and duplicate URL rows for the same
+    # normalized route collapse to one deterministic survivor. Keep every alias name
+    # so {% url %} tokens and endpoint parents still resolve to the survivor.
+    pages = [
+        page for page in pages
+        if not _is_partial_template(str(page.get("template") or ""))
+    ]
+    grouped_pages: dict[str, list[dict[str, Any]]] = {}
+    for page in pages:
+        grouped_pages.setdefault(_normalize_route(page["route"]), []).append(page)
+    deduped_pages: list[dict[str, Any]] = []
+    route_aliases: dict[str, list[str]] = {}
+    status_rank = {"verified": 0, "inferred": 1, "incomplete": 2, "missing": 3}
+    for route_key, group in grouped_pages.items():
+        group.sort(key=lambda item: (
+            status_rank.get(str(item.get("status") or ""), 9),
+            len(str(item.get("url_name") or "")),
+            str(item.get("url_name") or ""),
+            str(item.get("view") or ""),
+        ))
+        survivor = dict(group[0])
+        aliases = [str(item.get("url_name") or "") for item in group if item.get("url_name")]
+        route_aliases[route_key] = list(dict.fromkeys(aliases))
+        deduped_pages.append(survivor)
+    pages = deduped_pages
+
+    # React/Vue/Svelte routes are pages too, alongside any server-rendered pages.
+    from distr.core.planning.project_scan import _slugify
+    seen_page_routes = {_normalize_route(page["route"]) for page in pages}
+    for row in _react_route_rows(root):
+        route = row["route"]
+        if route in seen_page_routes:
+            continue
+        seen_page_routes.add(route)
+        handler = row.get("handler") or ""
+        slug_source = handler or ("" if route == "/" else route.strip("/").replace("/", "-").replace(":", ""))
+        slug = _slugify(slug_source) if slug_source else "home"
+        if not slug:
+            slug = "home" if route == "/" else "page"
+        pages.append(
+            {
+                "route": route,
+                "url_name": slug,
+                "view": handler,
+                "template": "",
+                "template_found": False,
+                "status": "verified",
+                "auth": False,
+                "view_meta": {"source": row.get("source") or "", "line": row.get("line"), "name": handler},
+                "source": row.get("source") or "",
+                "line": row.get("line"),
+                "declared_route": route,
+                "methods": ["GET"],
+                "framework": row.get("framework") or "react",
+            }
+        )
+
     template_users: dict[str, list[int]] = {}
     for index, page in enumerate(pages):
         if page["template_found"]:
@@ -186,8 +324,12 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
             break
         node_id = _unique_id("page", page["url_name"] or page["route"], used_ids)
         page_ids[index] = node_id
+        normalized_route = _normalize_route(page["route"])
         by_name.setdefault(page["url_name"], node_id)
+        for alias in route_aliases.get(normalized_route, []):
+            by_name.setdefault(alias, node_id)
         by_route.setdefault(page["route"], node_id)
+        by_route.setdefault(normalized_route, node_id)
         route_str = page["route"]
         sample_route = ""
         if ":" in route_str:
@@ -245,7 +387,7 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
     for key, users in sorted(template_users.items()):
         if len(nodes) >= _MAX_SITEMAP_NODES:
             break
-        if len(users) < 2:
+        if len(users) < 2 or _is_partial_template(key):
             continue
         node_id = _unique_id("template", key, used_ids)
         template_node_ids[key] = node_id
@@ -263,7 +405,8 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
             }
         )
     for key, item in sorted(templates.items()):
-        if key in scaffold_templates or key in template_node_ids or key in template_users:
+        if (key in scaffold_templates or key in template_node_ids or key in template_users
+                or _is_partial_template(key)):
             continue
         # An unwired template (admin partials, unused includes) is scaffolding,
         # not a missing page. Treating them as incomplete nodes made every real
@@ -335,11 +478,7 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
     for key, node_id in template_node_ids.items():
         for index in template_users.get(key, []):
             _add_edge(edges, edge_seen, node_id, page_ids.get(index, ""), "parent", key)
-    routes = {page["route"] for page in pages}
     for index, page in enumerate(pages):
-        parent = _parent_route(page["route"], routes)
-        if parent and parent in by_route and index in page_ids:
-            _add_edge(edges, edge_seen, by_route[parent], page_ids[index], "parent", parent)
         template_key = page["template"] if page["template_found"] else ""
         item = templates.get(template_key)
         if not item:
@@ -369,8 +508,75 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
             for login_id in login_ids:
                 _add_edge(edges, edge_seen, login_id, source, "auth", "authentication boundary")
 
-    # Attach filtered action/POST endpoints as action metadata on their parent page where possible.
+    # Hierarchy comes from actual navigation, section structure and journeys, never URL prefixes.
     node_by_id = {n["id"]: n for n in nodes if n.get("id")}
+
+    try:
+        from distr.core.planning import flow_map, plan_store
+
+        captured = flow_map.captured_pages(root) if root.is_dir() else {}
+        screens = [
+            {"id": str(node.get("id") or ""), "route": str(node.get("route") or "")}
+            for node in nodes if node.get("id") and node.get("route")
+        ]
+        fresh_edges = flow_map.sitemap_edges(captured, screens) if captured else []
+        stored_edges = plan_store.stored_flow_map(root) if root.is_dir() else []
+        valid_ids = {str(node.get("id")) for node in nodes if node.get("id")}
+        for edge in plan_store.merge_flow_map(stored_edges, fresh_edges, valid_ids=valid_ids):
+            _add_edge(
+                edges,
+                edge_seen,
+                edge["from"],
+                edge["to"],
+                edge["kind"],
+                edge.get("label", ""),
+            )
+    except Exception:  # noqa: BLE001 - captured flow evidence is optional
+        pass
+
+    page_id_by_route: dict[str, str] = {}
+    for node in nodes:
+        if node.get("kind") != "page" or not node.get("id"):
+            continue
+        route_key = _normalize_route(str(node.get("route") or ""))
+        if route_key and route_key not in page_id_by_route:
+            page_id_by_route[route_key] = node["id"]
+    home_ids = sorted(
+        node["id"] for node in nodes
+        if node.get("kind") == "page" and _normalize_route(str(node.get("route") or "")) == "/"
+    )
+    parent_of: dict[str, str] = {}
+    try:
+        from distr.core.planning import journeys
+
+        hierarchy_matrix = []
+        for edge in edges:
+            if edge["kind"] not in {"navigation", "journey"}:
+                continue
+            origin = str(node_by_id.get(edge["from"], {}).get("route") or "")
+            destination = str(node_by_id.get(edge["to"], {}).get("route") or "")
+            if origin and destination:
+                hierarchy_matrix.append({
+                    "id": f"{edge['from']}:{edge['to']}:{edge['kind']}",
+                    "origin": _normalize_route(origin),
+                    "destination": _normalize_route(destination),
+                    "kind": "link",
+                    "result": "verified",
+                })
+        hierarchy = journeys.hierarchy_edges({
+            "pages": sorted(page_id_by_route),
+            "matrix": hierarchy_matrix,
+        })
+        for row in hierarchy:
+            parent_id = page_id_by_route.get(_normalize_route(str(row.get("from") or "")))
+            child_id = page_id_by_route.get(_normalize_route(str(row.get("to") or "")))
+            if parent_id and child_id and parent_id != child_id:
+                parent_of[child_id] = parent_id
+                _add_edge(edges, edge_seen, parent_id, child_id, "parent", "navigation hierarchy")
+    except Exception:  # noqa: BLE001 - hierarchy derivation is optional
+        pass
+
+    # Attach filtered action/POST endpoints as action metadata on their parent page where possible.
     page_route_set = {n["route"] for n in nodes if n.get("kind") == "page" and n.get("route")}
     for ep in endpoints:
         ep_route = str(ep.get("route") or "")
@@ -422,6 +628,52 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         else:
             active_nodes.append(node)
     nodes = active_nodes
+
+    # Named sections: Home, each top-level area reached from Home, and Other pages
+    # for disconnected pages (never given an invented parent).
+    active_by_id = {n["id"]: n for n in nodes if n.get("id")}
+    home_id_set = set(home_ids)
+    section_by_node: dict[str, str] = {}
+    for node in nodes:
+        if node.get("kind") != "page":
+            continue
+        node_id = node.get("id")
+        if node_id in home_id_set:
+            section_by_node[node_id] = "Home"
+            continue
+        branch_id = None
+        current = node_id
+        chain: set[str] = set()
+        while current in parent_of and current not in chain:
+            chain.add(current)
+            parent = parent_of[current]
+            if parent in home_id_set:
+                branch_id = current
+                break
+            current = parent
+        if branch_id and branch_id in active_by_id:
+            node["section"] = str(active_by_id[branch_id].get("label") or "Section")
+        else:
+            node["section"] = "Other pages"
+        section_by_node[node_id] = node["section"]
+    sections_map: dict[str, list[str]] = {}
+    for node in nodes:
+        if node.get("kind") == "page" and node.get("id") in section_by_node:
+            label = section_by_node[node["id"]]
+            node["section"] = label
+            sections_map.setdefault(label, []).append(node["id"])
+    sections = [
+        {
+            "id": re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "section",
+            "label": label,
+            "page_ids": ids,
+        }
+        for label, ids in sorted(
+            sections_map.items(),
+            key=lambda item: (0 if item[0] == "Home" else 2 if item[0] == "Other pages" else 1, item[0]),
+        )
+    ]
+
     coverage, note = _coverage(nodes, len(templates))
     if omitted_node_count:
         coverage = 'incomplete'
@@ -440,6 +692,7 @@ def build_html_sitemap(project_root: Path | str, *, _python_routes: dict | None 
         "nodes": nodes,
         "edges": edges,
         "orphans": orphans,
+        "sections": sections,
         "scaffolding": scaffolding,
         # Routes that answer with data rather than markup. Reported so the UI can
         # say "62 pages, 19 endpoints" instead of drawing blank page boxes.

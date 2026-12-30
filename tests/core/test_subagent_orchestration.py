@@ -186,23 +186,21 @@ def test_subagent_parallel_capacity_depth_and_antigravity_tos(tmp_path, monkeypa
         gate.wait(timeout=3)
         return {"ok": True, "summary": f"Done {kwargs['role']}"}
 
+    cap = subagent_runtime.MAX_CONCURRENT_SUBAGENTS
+    assert cap == 8
     fan = subagent_runtime.spawn_subagents_parallel(
         chat_id,
-        [
-            {"role": "Reader 1", "task": "Inspect API", "read_only": True},
-            {"role": "Reader 2", "task": "Inspect DB", "read_only": True},
-            {"role": "Reader 3", "task": "Inspect UI", "read_only": True},
-        ],
+        [{"role": f"Reader {i + 1}", "task": f"Inspect {i + 1}", "read_only": True} for i in range(cap)],
         wait=False,
         _executor=concurrent_exec,
     )
-    assert len(fan["spawned_ids"]) == 3
+    assert len(fan["spawned_ids"]) == cap
 
-    # A 4th concurrent subagent hits SubagentCapacityError
+    # A (cap + 1)th concurrent subagent hits SubagentCapacityError
     with pytest.raises(subagent_runtime.SubagentCapacityError):
         subagent_runtime.spawn_subagent(
             chat_id,
-            role="Reader 4",
+            role=f"Reader {cap + 1}",
             task="Overflow",
             read_only=True,
             _executor=concurrent_exec,
@@ -211,7 +209,7 @@ def test_subagent_parallel_capacity_depth_and_antigravity_tos(tmp_path, monkeypa
     gate.set()
     waited = subagent_runtime.wait_subagents(chat_id, fan["spawned_ids"], timeout_seconds=3)
     assert all(row["status"] == "completed" for row in waited)
-    assert entered == 3
+    assert entered == cap
 
 
 def test_concurrent_writers_use_detached_worktree_without_branches(tmp_path, monkeypatch):

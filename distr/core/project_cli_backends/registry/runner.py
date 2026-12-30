@@ -524,7 +524,11 @@ async def run_project_task(
     route_type = "ide_bridge" if ide_mode else "project_cli"
     route_backend = plugin_source_for(backend_id) if ide_mode else backend_id
     loop_extra = _reg()._loop_handoff_extra(workflow_id, run_id)
-    worktree_override = str((adapter_options or {}).get("worktree_path") or "").strip()
+    worktree_override = str(
+        (adapter_options or {}).get("worktree_path")
+        or (adapter_options or {}).get("working_dir_override")
+        or ""
+    ).strip()
     # Every CLI worker and reviewer belonging to an isolated run uses that run's worktree.
     if not worktree_override and run_id is not None:
         try:

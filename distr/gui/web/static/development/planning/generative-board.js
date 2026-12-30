@@ -3,7 +3,7 @@
 // DecisionsAI. Nothing here runs a model by itself: Run always shows the catalog cost first and needs a Confirm, and the
 // actual call is the host's (/regenerate-frame for image nodes, /generative-run for video and LLM nodes).
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
-import { timeOptions, rangeMax, costText } from './shot-modal.js?v=20261214-cutroom2';
+import { timeOptions, rangeMax, costText } from './shot-modal.js?v=20270110-lepton1';
 
 const MARK = '# decisions-board: generative';
 const MAIN_MARK = '# decisions-board-main: true';
@@ -209,6 +209,19 @@ export function typeChangeNotes(content, to, shotCount) {
 }
 
 export const outputKey = (boardId, nodeId) => `gen-${boardId}-${nodeId}`;
+export const shotSourceFor = (boardId, nodeId) => `${Number(boardId)}:${nodeId}`;
+export function readShotSource(source) {
+    const m = /^(\d{1,9}):(n\d{1,6})$/.exec(String(source || ''));
+    const boardId = m ? Number(m[1]) : 0;
+    if (!m || boardId <= 0) return null;
+    return { boardId, nodeId: m[2], key: outputKey(boardId, m[2]) };
+}
+// Smooth cubic wire between two port points; bend bows the controls so wires sharing a port stay legible.
+export function wireCurve([x1, y1], [x2, y2], bend = 0) {
+    const dx = Math.max(40, Math.abs(x2 - x1) / 2);
+    const off = Math.max(-24, Math.min(24, Number(bend) || 0));
+    return `M${x1},${y1} C${x1 + dx},${y1 + off} ${x2 - dx},${y2 + off} ${x2},${y2}`;
+}
 
 // Prompt text a node would send: every wired prompt/LLM node's text (in wire order; an LLM node that has run passes
 // its answer, otherwise its instruction), then its own direction.
@@ -237,7 +250,7 @@ export function createGenerativeBoard(host) {
     el.innerHTML = `<div class="gen-body">
             <div class="gen-viewport" tabindex="0" role="application" aria-label="Generative board: drag a node by its title to move it; drag from an output dot to an input dot to wire them; right-click to add a node">
                 <div class="gen-stage" style="width:${STAGE_W}px;height:${STAGE_H}px">
-                    <svg class="gen-wires" width="${STAGE_W}" height="${STAGE_H}" aria-hidden="true"><defs><marker id="gen-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="gen-arrow-seq" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L11,6 L1,11 L3.5,6 z"/></marker></defs><g data-wires></g><path class="gen-wire-draft" data-draft d="" hidden/></svg>
+                    <svg class="gen-wires" width="${STAGE_W}" height="${STAGE_H}" aria-hidden="true"><defs><marker id="gen-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="gen-arrow-seq" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L11,6 L1,11 L3.5,6 z"/></marker><marker id="gen-arrow-selected" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--studio-accent)"/></marker>${[0, 1, 2, 3, 4, 5].map((i) => `<marker id="gen-arrow-note-${i}" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L9,5 L1,9 z" fill="var(--gen-seq-${i})"/></marker>`).join('')}</defs><g data-wires></g><path class="gen-wire-draft" data-draft d="" hidden/></svg>
                     <div class="gen-nodes" role="list" aria-label="Nodes"></div>
                 </div>
             </div>
@@ -301,12 +314,13 @@ export function createGenerativeBoard(host) {
         }
         const model = models.find((m) => m.id === n.model);
         const shots = (n.shot_inputs || []).length;
+        const linked = host.linkedShots?.(n.id)?.length || 0;
         const out = !n.output?.key ? `<div class="gen-node-empty">${n.kind === 'audio' ? 'No audio yet' : 'No output yet'}</div>`
             : n.kind === 'audio' ? `<audio class="gen-node-audio" controls preload="metadata" aria-label="Output of ${esc(nodeTitle(n))}" data-gen-audio="${esc(n.output.key)}"></audio>`
                 : n.kind === 'video' ? `<video class="gen-node-img" muted controls preload="metadata" playsinline aria-label="Output of ${esc(nodeTitle(n))}" data-gen-video="${esc(n.output.key)}"></video>`
                     : `<img class="gen-node-img" alt="Output of ${esc(nodeTitle(n))}" data-gen-img="${esc(n.output.key)}">`;
         return `${out}
-            <small class="gen-node-meta">${esc(model?.name || n.model || 'No model chosen')}${n.kind === 'audio' && n.output?.duration_s ? ` · ${n.output.duration_s}s` : ''}${shots ? ` · ${shots} shot input${shots === 1 ? '' : 's'}` : ''}</small>`;
+            <small class="gen-node-meta">${esc(model?.name || n.model || 'No model chosen')}${n.kind === 'audio' && n.output?.duration_s ? ` · ${n.output.duration_s}s` : ''}${shots ? ` · ${shots} shot input${shots === 1 ? '' : 's'}` : ''}${linked ? ` · linked to ${linked} shot${linked === 1 ? '' : 's'}` : ''}</small>`;
     }
     // Sequence layout (display only, nothing is saved): video shots in one left-to-right row, and under each shot its
     // prompt and reference cards stacked as notes. Only used when every wire runs from a note into a shot.
@@ -345,7 +359,7 @@ export function createGenerativeBoard(host) {
         seq = sequenceLayout();
         nodesEl.innerHTML = graph.nodes.map((n) => {
             const k = NODE_KINDS[n.kind];
-            return `<div class="gen-node${n.id === selected ? ' selected' : ''}" role="listitem" tabindex="0" data-node="${n.id}" data-kind="${n.kind}"${seq?.colour.has(n.id) ? ` data-seq="${seq.colour.get(n.id)}"` : ''} style="transform:translate(${posOf(n)[0]}px,${posOf(n)[1]}px);width:${NODE_W}px;min-height:${NODE_H}px" aria-label="${esc(`${k.label} node: ${nodeTitle(n)}`)}">
+            return `<div class="gen-node${n.id === selected ? ' selected' : ''}" role="listitem" tabindex="0" data-node="${n.id}" data-kind="${n.kind}"${host.linkedShots?.(n.id)?.length ? ' data-linked="1"' : ''}${seq?.colour.has(n.id) ? ` data-seq="${seq.colour.get(n.id)}"` : ''} style="transform:translate(${posOf(n)[0]}px,${posOf(n)[1]}px);width:${NODE_W}px;min-height:${NODE_H}px" aria-label="${esc(`${k.label} node: ${nodeTitle(n)}`)}">
                 <header class="gen-node-head" data-drag><span class="gen-node-kind">${esc(k.label)}</span><strong>${esc(nodeTitle(n))}</strong></header>
                 <div class="gen-node-body">${nodeBody(n)}</div>
                 ${k.input ? `<button type="button" class="gen-port gen-port-in" data-port="in" aria-label="Input of ${esc(nodeTitle(n))}" title="Input"></button>` : ''}
@@ -362,7 +376,7 @@ export function createGenerativeBoard(host) {
         renderWires();
     }
     const portPos = (n, side) => [posOf(n)[0] + (side === 'out' ? NODE_W : 0), posOf(n)[1] + 22];
-    const curve = ([x1, y1], [x2, y2]) => { const dx = Math.max(40, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`; };
+    const curve = wireCurve;
     // A wire whose straight run would pass behind another node drops into the gap under that row and runs along it,
     // rising back to the input in the gap before the target, so every connection stays visible and clear of the nodes.
     // Wires that share a gap are spread across it by length, longest lowest.
@@ -372,7 +386,12 @@ export function createGenerativeBoard(host) {
         const box = (n) => ({ top: n.y, bottom: n.y + (nodesEl.querySelector('[data-node="' + n.id + '"]')?.offsetHeight || NODE_H) });
         const between = graph.nodes.filter((n) => n.id !== a.id && n.id !== b.id && n.x < right && n.x + NODE_W > left);
         const over = between.filter((n) => box(n).top < Math.max(p1[1], p2[1]) + 8 && box(n).bottom > Math.min(p1[1], p2[1]) - 8);
-        if (!over.length) return curve(p1, p2);
+        if (!over.length) {
+            const peers = graph.wires.filter((w) => w.from === a.id && byId(w.to));
+            const slot = peers.findIndex((w) => w.to === b.id);
+            const bend = peers.length > 1 ? (Math.max(0, slot) - (peers.length - 1) / 2) * 10 : 0;
+            return curve(p1, p2, bend);
+        }
         const row = [a, b, ...between].filter((n) => box(n).top < Math.max(a.y, b.y) + NODE_H && box(n).bottom > Math.min(a.y, b.y));
         const floor = Math.max(...row.map((n) => box(n).bottom));
         const next = Math.min(floor + 48, ...graph.nodes.filter((n) => n.y >= floor - 1 && n.x < right && n.x + NODE_W > left).map((n) => n.y));
@@ -410,14 +429,14 @@ export function createGenerativeBoard(host) {
                 if (!a || !b) return '';
                 const list = seq.notesOf.get(b.id) || [];
                 const d = notePath(a, b, Math.max(0, list.indexOf(a)));
-                return `<g class="gen-wire gen-wire-note${selectedWire === i ? ' selected' : ''}" data-wire="${i}" data-seq="${seq.colour.get(b.id)}"><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}"/></g>`;
+                return `<g class="gen-wire gen-wire-note${selectedWire === i ? ' selected' : ''}" data-wire="${i}" data-seq="${seq.colour.get(b.id)}" tabindex="0" role="button" aria-label="Wire from ${esc(nodeTitle(a))} to ${esc(nodeTitle(b))}"><title>${esc(nodeTitle(a))} → ${esc(nodeTitle(b))}</title><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow-note-${seq.colour.get(b.id)})"/></g>`;
             }).join('');
             const chain = seq.shots.slice(1).map((shot, i) => {
                 const prev = seq.shots[i];
                 const [px, py] = posOf(prev), [x, y] = posOf(shot);
                 const y1 = py + 36, y2 = y + 36;
                 const d = `M${px + NODE_W + 10},${y1} C${px + NODE_W + 50},${y1} ${x - 50},${y2} ${x - 12},${y2}`;
-                return `<g class="gen-wire gen-wire-seq" data-seq="${seq.colour.get(shot.id)}"><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow-seq)"/></g>`;
+                return `<g class="gen-wire gen-wire-seq" data-seq="${seq.colour.get(shot.id)}"><title>${esc(nodeTitle(prev))} → ${esc(nodeTitle(shot))}</title><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow-seq)"/></g>`;
             }).join('');
             wiresEl.innerHTML = notes + chain;
             return;
@@ -426,7 +445,7 @@ export function createGenerativeBoard(host) {
             const a = byId(w.from), b = byId(w.to);
             if (!a || !b) return '';
             const d = wirePath(a, b, i);
-            return `<g class="gen-wire${selectedWire === i ? ' selected' : ''}" data-wire="${i}"><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}" marker-end="url(#gen-arrow)"/></g>`;
+            return `<g class="gen-wire${selectedWire === i ? ' selected' : ''}" data-wire="${i}" tabindex="0" role="button" aria-label="Wire from ${esc(nodeTitle(a))} to ${esc(nodeTitle(b))}"><title>${esc(nodeTitle(a))} → ${esc(nodeTitle(b))}</title><path class="gen-wire-hit" d="${d}"/><path class="gen-wire-line" d="${d}" marker-end="url(#${selectedWire === i ? 'gen-arrow-selected' : 'gen-arrow'})"/></g>`;
         }).join('');
     }
 
@@ -595,7 +614,8 @@ export function createGenerativeBoard(host) {
         inspector.querySelectorAll('[data-gen-unlink]').forEach((b) => b.onclick = async () => {
             const [boardId, shotKey] = b.dataset.genUnlink.split('|');
             b.disabled = true;
-            try { await host.unlinkShot({ boardId: Number(boardId), shotKey }); } catch (e) { b.disabled = false; host.onError?.(e?.message || 'Could not unlink.'); }
+            try { await host.unlinkShot({ boardId: Number(boardId), shotKey }); renderNodes(); renderInspector(); }
+            catch (e) { b.disabled = false; host.onError?.(e?.message || 'Could not unlink.'); }
         });
         const boardSel = $('[data-link-board]');
         if (!boardSel) return;
@@ -634,8 +654,10 @@ export function createGenerativeBoard(host) {
             if (!syncEnd()) return;
             const btn = $('[data-link-save]');
             btn.disabled = true;
-            try { await host.linkToShot({ boardId: Number(boardSel.value), shotKey: shotSel.value, start_s: Number(startSel.value), end_s: Number(endSel.value), nodeId: n.id }); }
-            catch (e) { btn.disabled = false; showErr(e?.message || 'Could not link the shot.'); }
+            try {
+                await host.linkToShot({ boardId: Number(boardSel.value), shotKey: shotSel.value, start_s: Number(startSel.value), end_s: Number(endSel.value), nodeId: n.id });
+                renderNodes(); renderInspector();
+            } catch (e) { btn.disabled = false; showErr(e?.message || 'Could not link the shot.'); }
         };
     }
 
@@ -716,7 +738,7 @@ export function createGenerativeBoard(host) {
             return;
         }
         const wire = e.target.closest('[data-wire]');
-        if (wire) { selectedWire = Number(wire.dataset.wire); selected = null; host.onSelect?.(null); nodesEl.querySelectorAll('.gen-node.selected').forEach((c) => c.classList.remove('selected')); renderWires(); renderInspector(); return; }
+        if (wire) { selectedWire = Number(wire.dataset.wire); selected = null; host.onSelect?.(null); nodesEl.querySelectorAll('.gen-node.selected').forEach((c) => c.classList.remove('selected')); renderWires(); renderInspector(); wiresEl.querySelector(`[data-wire="${selectedWire}"]`)?.focus({ preventScroll: true }); return; }
         if (card) { select(card.dataset.node); return; }
         if (e.target.closest('.gen-stage')) { selected = null; selectedWire = null; host.onSelect?.(null); nodesEl.querySelectorAll('.gen-node.selected').forEach((c) => c.classList.remove('selected')); renderWires(); renderInspector(); }
     });
@@ -764,6 +786,12 @@ export function createGenerativeBoard(host) {
     viewport.addEventListener('pointercancel', (e) => endGesture(e, true));
     viewport.addEventListener('keydown', (e) => {
         if (e.target.closest('input, textarea, select')) return;
+        const wire = e.target.closest?.('[data-wire]');
+        if (wire && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault(); selectedWire = Number(wire.dataset.wire); selected = null; host.onSelect?.(null);
+            nodesEl.querySelectorAll('.gen-node.selected').forEach((c) => c.classList.remove('selected')); renderWires(); renderInspector();
+            wiresEl.querySelector(`[data-wire="${selectedWire}"]`)?.focus({ preventScroll: true }); return;
+        }
         if ((e.key === 'Delete' || e.key === 'Backspace') && selectedWire != null) { e.preventDefault(); graph.wires.splice(selectedWire, 1); selectedWire = null; renderNodes(); renderInspector(); persist(); }
         const card = e.target.closest?.('.gen-node');
         if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(card.dataset.node); }

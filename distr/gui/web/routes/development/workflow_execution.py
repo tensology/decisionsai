@@ -685,6 +685,7 @@ def register_routes(router, templates):
             if isinstance(body, dict):
                 optional_input = (
                     body.get("input")
+                    or body.get("feedback")
                     or body.get("response")
                     or body.get("message")
                     or body.get("result")

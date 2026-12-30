@@ -16,7 +16,7 @@ class CompletionManifestResult:
     manifest: dict[str, Any]
 
 
-def validate_completion_manifest(value: dict[str, Any] | None) -> CompletionManifestResult:
+def validate_completion_manifest(value: dict[str, Any] | None, *, approved_deferred: Any = None) -> CompletionManifestResult:
     manifest = dict(value or {})
     errors: list[str] = []
     if not str(manifest.get("objective") or "").strip():
@@ -25,14 +25,31 @@ def validate_completion_manifest(value: dict[str, Any] | None) -> CompletionMani
     if not isinstance(inventory, list) or not inventory:
         errors.append("inventory must contain at least one affected surface")
         inventory = []
-    exclusions = manifest.get("exclusions") if isinstance(manifest.get("exclusions"), list) else []
+    contract_deferred = {
+        str(x).strip() for x in (approved_deferred or ()) if str(x).strip()
+    }
+    raw_exclusions = manifest.get("exclusions") if isinstance(manifest.get("exclusions"), list) else []
+    exclusions: list[Any] = []
+    for raw_entry in raw_exclusions:
+        if isinstance(raw_entry, str) and raw_entry.strip() in contract_deferred:
+            exclusions.append({"item": raw_entry.strip(), "approved": True, "reason": "Approved deferred in ticket/step contract"})
+            continue
+        if isinstance(raw_entry, dict) and not str(raw_entry.get("item") or "").strip():
+            raw_id = raw_entry.get("id")
+            if isinstance(raw_id, str) and raw_id.strip():
+                normalized_entry = dict(raw_entry)
+                normalized_entry["item"] = raw_id.strip()
+                exclusions.append(normalized_entry)
+                continue
+        exclusions.append(raw_entry)
     approved_exclusions = {
         str(item.get("item") or "").strip()
         for item in exclusions
         if isinstance(item, dict)
+        and str(item.get("item") or "").strip()
         and bool(item.get("approved"))
         and str(item.get("reason") or "").strip()
-    }
+    } | contract_deferred
     for index, item in enumerate(inventory):
         if not isinstance(item, dict):
             errors.append(f"inventory[{index}] must be an object")
@@ -64,8 +81,13 @@ def validate_completion_manifest(value: dict[str, Any] | None) -> CompletionMani
         if not isinstance(journey, dict) or not bool(journey.get("verified")) or not str(journey.get("evidence") or "").strip():
             errors.append(f"journeys[{index}] must be verified with evidence")
     for index, exclusion in enumerate(exclusions):
-        if not isinstance(exclusion, dict) or not bool(exclusion.get("approved")) or not str(exclusion.get("reason") or "").strip():
-            errors.append(f"exclusions[{index}] requires approval and a reason")
+        if (
+            not isinstance(exclusion, dict)
+            or not str(exclusion.get("item") or "").strip()
+            or not bool(exclusion.get("approved"))
+            or not str(exclusion.get("reason") or "").strip()
+        ):
+            errors.append(f"exclusions[{index}] requires item, approved=true, and a reason")
     blockers = manifest.get("blockers") if isinstance(manifest.get("blockers"), list) else []
     audit = manifest.get("independent_audit") if isinstance(manifest.get("independent_audit"), dict) else {}
     audit_findings = audit.get("findings") if isinstance(audit.get("findings"), list) else []

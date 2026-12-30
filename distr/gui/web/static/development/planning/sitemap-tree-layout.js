@@ -5,12 +5,25 @@
 export const TREE_VERTICAL_SPACING = 36;
 export const TREE_HORIZONTAL_SPACING = 100;
 export const TREE_FIRST_LEVEL_SPACING = 140;
+export const NOTE_BLOCK_HEIGHT = 40;
+export const SECTION_HEADER = 34;
+export const SECTION_PAD = 14;
+export const SECTION_GAP = 72;
 
-function nodeHeight(node) {
-    if (node.h) return node.h;
+function nodeBaseHeight(node) {
+    if (Number.isFinite(node.cardH) && node.cardH > 0) return node.cardH;
+    if (Number.isFinite(node.h) && node.h > 0 && !node.noteH) return node.h;
     if (node.lane === 'guidance') return 96;
     if (node.kind === 'endpoint' || node.lane === 'ajax' || node.quiet) return 56;
     return 168;
+}
+
+function nodeNoteHeight(node) {
+    return node.note ? NOTE_BLOCK_HEIGHT : 0;
+}
+
+function nodeHeight(node) {
+    return nodeBaseHeight(node) + nodeNoteHeight(node);
 }
 
 function nodeWidth(node) {
@@ -32,16 +45,17 @@ export function buildSitemapTree(model) {
         return sitemapBranch({ route, access }) === 'Administration' || n.lane === 'backend';
     };
 
+    // Only explicit hierarchy edges can define parents; journey/navigation/link edges stay separate.
+    const HIERARCHY_EDGE_KINDS = new Set(['user-parent', 'parent', 'nav', 'breadcrumb']);
     const edgePriority = (e) => {
         if (e.kind === 'user-parent') return 3;
-        if (e.kind === 'nav' || e.kind === 'breadcrumb' || e.verified) return 2;
-        if (e.kind === 'parent') return 1;
-        return 0;
+        if (e.kind === 'nav' || e.kind === 'breadcrumb') return 2;
+        return 1;
     };
 
-    // Strict parentage order: explicit user-parent > verified nav/breadcrumb > route prefix parent > link.
+    // Strict parentage order: explicit user-parent > verified nav/breadcrumb > scanned parent.
     const sortedEdges = [...edges]
-        .filter(e => !e.chrome && e.from && e.to && e.from !== e.to && byKey.has(e.from) && byKey.has(e.to))
+        .filter(e => !e.chrome && (!e.journey || e.hierarchyParent) && e.from && e.to && e.from !== e.to && byKey.has(e.from) && byKey.has(e.to) && (HIERARCHY_EDGE_KINDS.has(e.kind) || e.hierarchyParent))
         .sort((a, b) => edgePriority(b) - edgePriority(a));
 
     const assignedParent = new Map();
@@ -119,6 +133,10 @@ function countDescendants(tree) {
     return total;
 }
 
+function childColumnCount(count) {
+    return count > 5 ? Math.min(8, Math.max(2, Math.ceil(Math.sqrt(count)))) : 1;
+}
+
 function measureTree(tree, collapsed, depth = 0, explicitChildren = null) {
     const w = nodeWidth(tree.node);
     const h = nodeHeight(tree.node);
@@ -132,10 +150,15 @@ function measureTree(tree, collapsed, depth = 0, explicitChildren = null) {
         let maxChildW = 0;
         let totalChildH = 0;
         for (const child of rawChildren) {
-            const size = measureTree(child, collapsed, depth + 1);
-            childSizes.push(size);
-            maxChildW = Math.max(maxChildW, size.bound.w);
-            totalChildH += (totalChildH > 0 ? TREE_VERTICAL_SPACING : 0) + size.bound.h;
+            childSizes.push(measureTree(child, collapsed, depth + 1));
+        }
+        const cols = childColumnCount(childSizes.length);
+        for (let start = 0; start < childSizes.length; start += cols) {
+            const row = childSizes.slice(start, start + cols);
+            const rowW = row.reduce((acc, size, index) => acc + size.bound.w + (index > 0 ? TREE_HORIZONTAL_SPACING : 0), 0);
+            const rowH = row.reduce((acc, size) => Math.max(acc, size.bound.h), 0);
+            maxChildW = Math.max(maxChildW, rowW);
+            totalChildH += (totalChildH > 0 ? TREE_VERTICAL_SPACING : 0) + rowH;
         }
         const hGap = depth === 0 ? TREE_FIRST_LEVEL_SPACING : TREE_HORIZONTAL_SPACING;
         boundW += hGap + maxChildW;
@@ -157,19 +180,146 @@ function placeSubtree(measured, direction, x, y, depth = 0, gapX = TREE_HORIZONT
     measured.node.x = Math.round(x);
     measured.node.y = Math.round(y);
     measured.node.w = measured.w;
+    measured.node.cardH = measured.h - nodeNoteHeight(measured.node);
+    measured.node.noteH = nodeNoteHeight(measured.node);
     measured.node.h = measured.h;
 
     if (measured.collapsed || !measured.children.length) return;
     const hStep = depth === 0 ? firstGapX : gapX;
-    const childrenHeight = measured.children.reduce((acc, c, i) => acc + c.bound.h + (i > 0 ? gapY : 0), 0);
-    let currentY = y + (measured.h - childrenHeight) / 2;
-
-    for (const child of measured.children) {
-        const childX = direction === 'left' ? x - hStep - child.w : x + measured.w + hStep;
-        const childY = currentY + (child.bound.h - child.h) / 2;
-        placeSubtree(child, direction, childX, childY, depth + 1, gapX, firstGapX, gapY);
-        currentY += child.bound.h + gapY;
+    const cols = childColumnCount(measured.children.length);
+    const rowHeights = [];
+    for (let start = 0; start < measured.children.length; start += cols) {
+        rowHeights.push(measured.children.slice(start, start + cols).reduce((acc, child) => Math.max(acc, child.bound.h), 0));
     }
+    const childrenHeight = rowHeights.reduce((acc, height, index) => acc + height + (index > 0 ? gapY : 0), 0);
+    let rowY = y + (measured.h - childrenHeight) / 2;
+
+    for (let start = 0; start < measured.children.length; start += cols) {
+        const row = measured.children.slice(start, start + cols);
+        const rowH = rowHeights[Math.floor(start / cols)];
+        let offset = 0;
+        for (const child of row) {
+            const childX = direction === 'left'
+                ? x - hStep - offset - child.bound.w
+                : x + measured.w + hStep + offset;
+            const childY = rowY + (rowH - child.bound.h) / 2;
+            placeSubtree(child, direction, childX, childY, depth + 1, gapX, firstGapX, gapY);
+            offset += child.bound.w + gapX;
+        }
+        rowY += rowH + gapY;
+    }
+}
+
+function countVisibleNodes(tree, hiddenKeys) {
+    if (!tree || hiddenKeys.has(tree.node.key)) return 0;
+    return 1 + (tree.children || []).reduce((acc, child) => acc + countVisibleNodes(child, hiddenKeys), 0);
+}
+
+function buildSections(forest) {
+    const homeTree = forest.find(tree => tree.node.route === '/') || null;
+    if (!homeTree) {
+        const connected = forest.filter(tree => tree.children.length > 0);
+        const detached = forest.filter(tree => tree.children.length === 0);
+        const sections = [];
+        for (const tree of connected) {
+            sections.push({ id: `section-${tree.node.key}`, label: tree.node.section || tree.node.label || 'Section', trees: [tree] });
+        }
+        if (detached.length || !sections.length) {
+            sections.push({ id: 'section-other', label: 'Other pages', trees: detached.length ? detached : forest });
+        }
+        return sections;
+    }
+    const home = { node: homeTree.node, children: [] };
+    const sections = [{ id: 'section-home', label: 'Home', trees: [home] }];
+    const bySection = new Map();
+    for (const child of homeTree.children) {
+        const label = child.node.section || child.node.label || 'Section';
+        if (!bySection.has(label)) bySection.set(label, []);
+        bySection.get(label).push(child);
+    }
+    let sectionIndex = 0;
+    for (const [label, trees] of bySection) {
+        sectionIndex += 1;
+        const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
+        sections.push({ id: `section-${sectionIndex}-${slug}`, label, trees });
+    }
+    const others = forest.filter(tree => tree !== homeTree);
+    if (others.length) sections.push({ id: 'section-other', label: 'Other pages', trees: others });
+    return sections;
+}
+
+function layoutSectionedTree(forest, collapsed, hiddenKeys, gapX, gapY) {
+    const sections = buildSections(forest);
+    const measuredSections = sections.map(section => {
+        const trees = section.trees.map(tree => measureTree(tree, collapsed, 0));
+        const treeCols = childColumnCount(trees.length);
+        const colWidths = [];
+        const rowHeights = [];
+        trees.forEach((tree, index) => {
+            const col = index % treeCols;
+            const row = Math.floor(index / treeCols);
+            colWidths[col] = Math.max(colWidths[col] || 0, tree.bound.w);
+            rowHeights[row] = Math.max(rowHeights[row] || 0, tree.bound.h);
+        });
+        const contentW = colWidths.reduce((acc, width, index) => acc + (width || 0) + (index > 0 ? gapX : 0), 0);
+        const contentH = rowHeights.reduce((acc, height, index) => acc + (height || 0) + (index > 0 ? gapY : 0), 0);
+        const width = Math.max(nodeWidth(section.trees[0]?.node || {}), contentW) + SECTION_PAD * 2;
+        const height = SECTION_HEADER + SECTION_PAD * 2 + contentH;
+        return { section, trees, cols: treeCols, colWidths, rowHeights, w: width, h: height };
+    });
+    const lanes = [];
+    const placeSection = (entry, x, y) => {
+        entry.lane = {
+            id: entry.section.id,
+            label: entry.section.label,
+            count: entry.trees.reduce((acc, tree) => acc + countVisibleNodes(tree.tree, hiddenKeys), 0),
+            x: Math.round(x),
+            y: Math.round(y),
+            w: Math.round(entry.w),
+            h: Math.round(entry.h),
+        };
+        lanes.push(entry.lane);
+        entry.trees.forEach((tree, index) => {
+            const col = index % entry.cols;
+            const row = Math.floor(index / entry.cols);
+            let treeX = x + SECTION_PAD;
+            for (let c = 0; c < col; c += 1) treeX += (entry.colWidths[c] || 0) + gapX;
+            let treeY = y + SECTION_HEADER + SECTION_PAD;
+            for (let r = 0; r < row; r += 1) treeY += (entry.rowHeights[r] || 0) + gapY;
+            placeSubtree(tree, 'right', treeX, treeY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
+        });
+    };
+
+    const homeEntry = measuredSections.find(entry => entry.section.id === 'section-home');
+    const rest = measuredSections.filter(entry => entry !== homeEntry);
+    let curX = 0;
+    let maxHeight = 0;
+    if (homeEntry) {
+        placeSection(homeEntry, 0, 0);
+        maxHeight = Math.max(maxHeight, homeEntry.h);
+        curX = homeEntry.w + SECTION_GAP;
+    }
+    if (rest.length) {
+        const columns = rest.length > 8 ? Math.max(4, Math.ceil(Math.sqrt(rest.length))) : rest.length;
+        const columnWidths = [];
+        for (let i = 0; i < rest.length; i += 1) {
+            const col = i % columns;
+            columnWidths[col] = Math.max(columnWidths[col] || 0, rest[i].w);
+        }
+        let rowY = 0;
+        for (let start = 0; start < rest.length; start += columns) {
+            const row = rest.slice(start, start + columns);
+            const rowHeight = row.reduce((acc, entry) => Math.max(acc, entry.h), 0);
+            let x = curX;
+            row.forEach((entry, index) => {
+                placeSection(entry, x, rowY);
+                x += columnWidths[index] + SECTION_GAP;
+            });
+            rowY += rowHeight + SECTION_GAP;
+            maxHeight = Math.max(maxHeight, rowY - SECTION_GAP);
+        }
+    }
+    return { lanes, maxHeight };
 }
 
 export function layoutSitemapTree(model, { direction = 'right', collapsed = new Set(), gapX = TREE_HORIZONTAL_SPACING, gapY = TREE_VERTICAL_SPACING } = {}) {
@@ -190,48 +340,53 @@ export function layoutSitemapTree(model, { direction = 'right', collapsed = new 
     };
     for (const tree of forest) markVisibility(tree, false);
 
-    const treesToStack = connected.length ? connected : forest;
-    let curY = 0;
-
-    for (const tree of treesToStack) {
-        if (direction === 'balance' && tree.children.length >= 2) {
-            const leftKids = [];
-            const rightKids = [];
-            tree.children.forEach((child, i) => (i % 2 === 0 ? rightKids : leftKids).push(child));
-            const leftMeasured = measureTree(tree, collapsed, 0, leftKids);
-            const rightMeasured = measureTree(tree, collapsed, 0, rightKids);
-            const blockH = Math.max(leftMeasured.bound.h, rightMeasured.bound.h);
-            const rootX = leftMeasured.bound.w - leftMeasured.w;
-            const rootY = curY + (blockH - leftMeasured.h) / 2;
-            placeSubtree(leftMeasured, 'left', rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
-            placeSubtree(rightMeasured, 'right', rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
-            curY += blockH + gapY * 2;
-        } else {
-            const measured = measureTree(tree, collapsed, 0);
-            const dir = direction === 'left' ? 'left' : 'right';
-            const rootX = dir === 'left' ? measured.bound.w - measured.w : 0;
-            const rootY = curY + (measured.bound.h - measured.h) / 2;
-            placeSubtree(measured, dir, rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
-            curY += measured.bound.h + gapY * 2;
+    let layoutLanes = [];
+    if (direction === 'right' || direction === 'auto') {
+        layoutLanes = layoutSectionedTree(forest, collapsed, hiddenKeys, gapX, gapY).lanes;
+    } else {
+        const treesToStack = connected.length ? connected : forest;
+        let curY = 0;
+        for (const tree of treesToStack) {
+            if (direction === 'balance' && tree.children.length >= 2) {
+                const leftKids = [];
+                const rightKids = [];
+                tree.children.forEach((child, i) => (i % 2 === 0 ? rightKids : leftKids).push(child));
+                const leftMeasured = measureTree(tree, collapsed, 0, leftKids);
+                const rightMeasured = measureTree(tree, collapsed, 0, rightKids);
+                const blockH = Math.max(leftMeasured.bound.h, rightMeasured.bound.h);
+                const rootX = leftMeasured.bound.w - leftMeasured.w;
+                const rootY = curY + (blockH - leftMeasured.h) / 2;
+                placeSubtree(leftMeasured, 'left', rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
+                placeSubtree(rightMeasured, 'right', rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
+                curY += blockH + gapY * 2;
+            } else {
+                const measured = measureTree(tree, collapsed, 0);
+                const dir = direction === 'left' ? 'left' : 'right';
+                const rootX = dir === 'left' ? measured.bound.w - measured.w : 0;
+                const rootY = curY + (measured.bound.h - measured.h) / 2;
+                placeSubtree(measured, dir, rootX, rootY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
+                curY += measured.bound.h + gapY * 2;
+            }
         }
-    }
-
-    if (connected.length && detached.length) {
-        const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(detached.length * 1.4))));
-        const stepX = 200 + 48;
-        let rowY = curY + 24;
-        for (let i = 0; i < detached.length; i += cols) {
-            const slice = detached.slice(i, i + cols);
-            let rowH = 0;
-            slice.forEach((tree, col) => {
-                const n = tree.node;
-                n.x = col * stepX;
-                n.y = rowY;
-                n.w = nodeWidth(n);
-                n.h = nodeHeight(n);
-                rowH = Math.max(rowH, n.h);
-            });
-            rowY += rowH + gapY;
+        if (connected.length && detached.length) {
+            const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(detached.length * 1.4))));
+            const stepX = 200 + 48;
+            let rowY = curY + 24;
+            for (let i = 0; i < detached.length; i += cols) {
+                const slice = detached.slice(i, i + cols);
+                let rowH = 0;
+                slice.forEach((tree, col) => {
+                    const n = tree.node;
+                    n.x = col * stepX;
+                    n.y = rowY;
+                    n.w = nodeWidth(n);
+                    n.cardH = nodeBaseHeight(n);
+                    n.noteH = nodeNoteHeight(n);
+                    n.h = nodeHeight(n);
+                    rowH = Math.max(rowH, n.h);
+                });
+                rowY += rowH + gapY;
+            }
         }
     }
 
@@ -242,6 +397,10 @@ export function layoutSitemapTree(model, { direction = 'right', collapsed = new 
         minX = Math.min(minX, n.x);
         minY = Math.min(minY, n.y);
     }
+    for (const lane of layoutLanes) {
+        minX = Math.min(minX, lane.x);
+        minY = Math.min(minY, lane.y);
+    }
     if (Number.isFinite(minX) && Number.isFinite(minY)) {
         const shiftX = minX < 0 ? -minX : 0;
         const shiftY = minY < 0 ? -minY : 0;
@@ -251,10 +410,16 @@ export function layoutSitemapTree(model, { direction = 'right', collapsed = new 
             maxX = Math.max(maxX, n.x + n.w);
             maxY = Math.max(maxY, n.y + n.h);
         }
+        for (const lane of layoutLanes) {
+            lane.x += shiftX;
+            lane.y += shiftY;
+            maxX = Math.max(maxX, lane.x + lane.w);
+            maxY = Math.max(maxY, lane.y + lane.h);
+        }
     }
 
     return {
-        lanes: [],
+        lanes: layoutLanes,
         width: Math.max(200, maxX),
         height: Math.max(168, maxY),
         cols: 0,

@@ -41,7 +41,7 @@ test('bad JSON is ignored with an error, never thrown', () => {
     assert.equal(F.readSidecar(PAGE, 'wire').error, '');
 });
 test('absent metadata: empty nodes, content unchanged; empty nodes removes the line', () => {
-    assert.deepEqual(F.readSidecar(PAGE, 'wire'), { nodes: {}, frames: [], body: PAGE, error: '' });
+    assert.deepEqual(F.readSidecar(PAGE, 'wire'), { nodes: {}, frames: [], portals: [], body: PAGE, error: '' });
     const out = F.writeSidecar(PAGE, 'wire', { customers: { shape: 'square' } });
     assert.equal(F.writeSidecar(out, 'wire', {}), PAGE);
     assert.equal(F.updateNodeMeta(out, 'wire', { key: 'customers', patch: { shape: 'page' } }).content, PAGE);   // page = default

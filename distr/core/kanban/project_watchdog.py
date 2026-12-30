@@ -26,11 +26,34 @@ _IN_PROGRESS_NAMES = {"in progress", "in_progress", "doing", "active", "working"
 _QA_NAMES = {"qa", "review", "in review", "testing", "verification"}
 _ACTIVE_EXECUTIONS = ("initializing", "queued", "running", "waiting", "paused")
 WATCHDOG_SOURCE = "project_watchdog"
-MAX_ACTIVE_TICKETS = 3
+MAX_ACTIVE_TICKETS = 12
 
 
-def _capacity(max_concurrent: int) -> int:
-    return max(1, min(int(max_concurrent or MAX_ACTIVE_TICKETS), MAX_ACTIVE_TICKETS))
+def _workflow_ticket_limit(db, workflow_id: int | None) -> int | None:
+    """Resolve a workflow's own concurrency limit (1 for sequential, up to 12 for parallel)."""
+    if not workflow_id:
+        return None
+    try:
+        from distr.core.db.workflow import AutoWorkflow
+        from distr.core.workflow.dispatcher.packet_quality import _workflow_run_settings
+
+        workflow = db.query(AutoWorkflow).filter(AutoWorkflow.id == int(workflow_id)).first()
+        if not workflow:
+            return None
+        settings = _workflow_run_settings(workflow)
+        if settings.get("execution_mode") == "parallel":
+            return max(1, min(int(settings.get("max_parallel_tickets") or 1), MAX_ACTIVE_TICKETS))
+        return 1
+    except Exception:
+        return None
+
+
+def _capacity(max_concurrent: int | None, *, workflow_limit: int | None = None) -> int:
+    if workflow_limit is not None:
+        return max(1, min(int(workflow_limit), MAX_ACTIVE_TICKETS))
+    if max_concurrent is None:
+        return 1
+    return max(1, min(int(max_concurrent or 1), MAX_ACTIVE_TICKETS))
 
 
 def active_ticket_ids(db, board_id: int | None = None) -> set[int]:
@@ -80,7 +103,9 @@ def watchdog_dispatch_error(db, *, ticket_id, board_id, workflow_id, project_id,
     if not isinstance(scope, dict) or not ticket_id or not board_id or not project_id:
         return "The watchdog launch is missing its ticket, board, or project scope."
     try:
-        cap = _capacity(scope.get("max_concurrent", 3))
+        wf_limit = _workflow_ticket_limit(db, workflow_id)
+        scope_max = scope.get("max_concurrent")
+        cap = _capacity(scope_max, workflow_limit=wf_limit if scope_max is None else None)
     except (TypeError, ValueError):
         return "The watchdog launch has an invalid ticket limit."
     ticket = db.get(KanbanTicket, ticket_id, with_for_update=True)
@@ -110,11 +135,12 @@ def _find_lane(lanes: list[KanbanLane], names: set[str]) -> KanbanLane | None:
     return None
 
 
-def watchdog_status(board_id: int, max_concurrent: int = 3) -> dict[str, Any]:
+def watchdog_status(board_id: int, max_concurrent: int | None = None) -> dict[str, Any]:
     """Return current Backlog / In Progress / QA counts for a board."""
-    cap = _capacity(max_concurrent)
     with get_session() as db:
         board = db.get(KanbanBoard, int(board_id))
+        wf_limit = _workflow_ticket_limit(db, getattr(board, "default_workflow_id", None)) if board else None
+        cap = _capacity(max_concurrent, workflow_limit=wf_limit if max_concurrent is None else None)
         if not board:
             raise LookupError(f"Board {board_id} not found.")
         lanes = (
@@ -184,12 +210,12 @@ def watchdog_status(board_id: int, max_concurrent: int = 3) -> dict[str, Any]:
         }
 
 
-def watchdog_tick(board_id: int, max_concurrent: int = 3) -> dict[str, Any]:
+def watchdog_tick(board_id: int, max_concurrent: int | None = None) -> dict[str, Any]:
     """Run one bounded watchdog cycle:
     1. Move In Progress tickets with completed sessions and verified evidence -> QA.
     2. Admit Backlog tickets while this board has execution slots available.
     """
-    cap = _capacity(max_concurrent)
+    cap = _capacity(max_concurrent) if max_concurrent is not None else 1
     moved_to_qa: list[dict[str, Any]] = []
     qa_blocked: list[dict[str, Any]] = []
     admitted: list[dict[str, Any]] = []
@@ -204,6 +230,9 @@ def watchdog_tick(board_id: int, max_concurrent: int = 3) -> dict[str, Any]:
             raise LookupError(f"Board {board_id} not found.")
         if board.archived:
             raise ValueError("The board is archived.")
+        if max_concurrent is None:
+            wf_limit = _workflow_ticket_limit(db, getattr(board, "default_workflow_id", None))
+            cap = _capacity(None, workflow_limit=wf_limit)
         lanes = (
             db.query(KanbanLane)
             .filter(KanbanLane.board_id == int(board_id))

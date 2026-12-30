@@ -258,6 +258,66 @@
       "tests": [
         "tests/properties/test_dev_pipeline_threads_swarms_e2e_machine.py::test_property_subagent_spawn_wait_stop_delete_leaves_no_orphans"
       ]
+    },
+    {
+      "id": "SWARM-M1",
+      "slice": "swarm",
+      "file": "distr/core/workflow/board_scheduler.py",
+      "find": "if set(graph[key]) <= done and not any(conflicts(resources[key], resources[k]) for k in wave):",
+      "replace": "if set(graph[key]) <= done:",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_a_parallel_slices_never_share_files_or_write_leases"
+      ]
+    },
+    {
+      "id": "SWARM-M2",
+      "slice": "swarm",
+      "file": "distr/core/workflow/board_scheduler.py",
+      "find": "        if error:\n            if blocked is not None:\n                blocked[key] = error\n            del remaining[key]\n        else:\n            resources[key] = claims(ticket, Path(root).resolve() if root else None)\n    waves = []\n    while remaining:\n        wave = []\n        for key in remaining:\n            if set(graph[key]) <= done and not any(conflicts(resources[key], resources[k]) for k in wave):",
+      "replace": "        resources[key] = claims(ticket, Path(root).resolve() if root else None)\n    waves = []\n    while remaining:\n        wave = []\n        for key in remaining:\n            if not any(conflicts(resources[key], resources[k]) for k in wave):",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_e_wave_plan_is_always_acyclic_and_rejects_cycles"
+      ]
+    },
+    {
+      "id": "SWARM-M3",
+      "slice": "swarm",
+      "file": "distr/core/workflow/subagent_runtime.py",
+      "find": "    if not backend and resolved_backend in _DISALLOWED_DELEGATION_TARGETS:",
+      "replace": "    if False and not backend and resolved_backend in _DISALLOWED_DELEGATION_TARGETS:",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_d_high_complexity_never_downgrades_or_falls_back_to_local"
+      ]
+    },
+    {
+      "id": "SWARM-M4",
+      "slice": "swarm",
+      "file": "distr/core/workflow/subagent_runtime.py",
+      "find": "            merge_back=bool(sub_ok and not read_only),",
+      "replace": "            merge_back=False,",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_f_subagent_edits_merge_into_ticket_copy_and_keep_on_conflict"
+      ]
+    },
+    {
+      "id": "SWARM-M5",
+      "slice": "swarm",
+      "file": "distr/core/workflow/dispatcher/step_dispatcher.py",
+      "find": "                            if newest_status in _NON_RUNNING_AUDIT_STATUSES:\n                                duplicate = False",
+      "replace": "                            if newest_status in _NON_RUNNING_AUDIT_STATUSES:\n                                duplicate = run.status == \"running\"",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_g1_continue_after_non_running_step_never_deduped"
+      ]
+    },
+    {
+      "id": "SWARM-M6",
+      "slice": "swarm",
+      "file": "distr/core/workflow/router.py",
+      "find": "    protected = _extract_protected_targets(ticket_context)\n    if not protected:\n        return []",
+      "replace": "    protected = _extract_protected_targets(ticket_context)\n    if 'video/audio' in str(result or '').lower():\n        return [{'target': 'video/', 'proposal': 'false positive on video/audio'}]\n    if not protected:\n        return []",
+      "tests": [
+        "tests/properties/test_swarm_execution_strategy.py::test_prop_g2_prose_never_trips_protected_scope_but_real_touch_does"
+      ]
     }
   ]
 }

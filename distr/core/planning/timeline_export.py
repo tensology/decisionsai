@@ -685,6 +685,42 @@ def _collect_timed_overlays(
                     "path": resized, "start": start, "end": end, "x": ox, "y": oy,
                     **_overlay_anim_meta(layer, start=start, end=end, width=width),
                 })
+        elif kind == "video":
+            vid_path = _safe_media_path(project_folder, layer.get("media_path") or layer.get("url"))
+            if vid_path and vid_path.suffix.lower() in VIDEO_EXTS:
+                idx += 1
+                box_anchor = layer.get("width_pct") is None and (layer.get("w") is not None or layer.get("h") is not None)
+                x_val = float(layer.get("x") if layer.get("x") is not None else (4.0 if box_anchor else 50.0))
+                y_val = float(layer.get("y") if layer.get("y") is not None else (6.0 if box_anchor else 50.0))
+                ow = max(16, int(round(width * max(3.0, min(100.0, float(layer.get("width_pct") or layer.get("w") or 38.0))) / 100.0)))
+                ow = ow if ow % 2 == 0 else ow + 1
+                info: dict[str, Any] = {}
+                try:
+                    from distr.core.planning.tutorial_import import probe_video_info
+
+                    info = probe_video_info(vid_path) or {}
+                except Exception:
+                    info = {}
+                if box_anchor and layer.get("h") is not None:
+                    oh = max(16, int(round(height * max(8.0, min(100.0, float(layer["h"]))) / 100.0)))
+                else:
+                    oh = max(16, int(round(ow * float(info.get("height") or 720) / max(1.0, float(info.get("width") or 1280)))))
+                oh = min(height, oh if oh % 2 == 0 else oh + 1)
+                ow = min(width, ow)
+                if box_anchor:
+                    ox = max(0, min(width - ow, int(round(width * max(0.0, min(95.0, x_val)) / 100.0))))
+                    oy = max(0, min(height - oh, int(round(height * max(0.0, min(95.0, y_val)) / 100.0))))
+                else:
+                    ox = max(0, min(width - ow, int(round(width * max(0.0, min(100.0, x_val)) / 100.0 - ow / 2.0))))
+                    oy = max(0, min(height - oh, int(round(height * max(0.0, min(100.0, y_val)) / 100.0 - oh / 2.0))))
+                overlays.append({
+                    "path": vid_path, "start": start, "end": end, "x": ox, "y": oy,
+                    "animated": True,
+                    "in_offset": max(0.0, float(layer.get("source_start") or layer.get("in_offset") or 0.0)),
+                    "scale_w": ow, "scale_h": oh,
+                    "opacity": max(0.05, min(1.0, float(layer.get("opacity") if layer.get("opacity") is not None else 1.0))),
+                    **_overlay_anim_meta(layer, start=start, end=end, width=width),
+                })
 
     if browser_el_queue:
         try:

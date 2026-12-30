@@ -22,13 +22,19 @@ _WHATSAPP_MEDIA = re.compile(r"\b(whatsapp_media/[\w./-]+\.\w{1,8})\b", re.IGNOR
 
 
 def truncate_step_result(text: str) -> str:
-    """Trim prior-step text to PRIOR_STEP_RESULT_MAX_CHARS."""
+    """Trim prior-step text to PRIOR_STEP_RESULT_MAX_CHARS, preserving both head and tail."""
     if not text:
         return ""
     s = text.strip()
     if len(s) <= PRIOR_STEP_RESULT_MAX_CHARS:
         return s
-    return s[:PRIOR_STEP_RESULT_MAX_CHARS]
+    marker = chr(10) + "[... truncated ...]" + chr(10)
+    budget = max(0, PRIOR_STEP_RESULT_MAX_CHARS - len(marker))
+    head_len = budget // 2
+    tail_len = budget - head_len
+    if tail_len <= 0:
+        return s[:PRIOR_STEP_RESULT_MAX_CHARS]
+    return s[:head_len] + marker + s[-tail_len:]
 
 
 def truncate_step_summary(text: str, status: str) -> str:

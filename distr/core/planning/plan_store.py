@@ -174,6 +174,71 @@ def place_widget(workspace_id: int, page_name: str, entry: Any) -> dict[str, Any
     return {**saved, "page": wanted}
 
 
+FLOW_EDGE_KINDS = {"navigation", "journey", "form", "auth", "redirect", "success", "failure"}
+
+
+def _clean_flow_edge(edge: Any, *, valid_ids: set[str] | None = None) -> dict[str, str] | None:
+    if not isinstance(edge, dict):
+        return None
+    source = str(edge.get("from") or "")
+    target = str(edge.get("to") or "")
+    kind = str(edge.get("kind") or "")
+    if not source or not target or source == target or kind not in FLOW_EDGE_KINDS:
+        return None
+    if valid_ids is not None and (source not in valid_ids or target not in valid_ids):
+        return None
+    return {"from": source, "to": target, "kind": kind, "label": str(edge.get("label") or "").strip()[:60]}
+
+
+def stored_flow_map(root: str | Path) -> list[dict[str, str]]:
+    """Typed flow edges saved beside the project's planning files, if any."""
+    base = Path(str(root or "")).expanduser()
+    if not str(root or "").strip():
+        return []
+    text = ""
+    for folder in (base / "planning", base / ".planning", base):
+        if folder.is_dir() and not folder.is_symlink():
+            text = _read_text(folder / SITEMAP_JSON)
+            if text:
+                break
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except (ValueError, UnicodeError):
+        return []
+    rows = data.get("edges") if isinstance(data, dict) else None
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows if isinstance(rows, list) else []:
+        edge = _clean_flow_edge(row)
+        if not edge:
+            continue
+        key = (edge["from"], edge["to"], edge["kind"])
+        if key not in seen:
+            seen.add(key)
+            out.append(edge)
+    return out
+
+
+def merge_flow_map(
+    stored: Any,
+    captured: Any,
+    *,
+    valid_ids: set[str] | None = None,
+    limit: int = 600,
+) -> list[dict[str, str]]:
+    """Merge stored and freshly captured flow edges; fresh labels win, no duplicates."""
+    merged: dict[tuple[str, str, str], dict[str, str]] = {}
+    for bucket in (stored, captured):
+        for row in bucket if isinstance(bucket, list) else []:
+            edge = _clean_flow_edge(row, valid_ids=valid_ids)
+            if not edge:
+                continue
+            merged[(edge["from"], edge["to"], edge["kind"])] = edge
+    return list(merged.values())[:limit]
+
+
 def _save_flows(item: dict[str, Any], content: str) -> dict[str, Any]:
     try:
         from distr.core.planning.service import update_item

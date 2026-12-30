@@ -105,6 +105,7 @@ distr/core/agent/models/
 # --- Dev scratch & utility scripts (local only) ---
 playground/
 scripts/*
+!scripts/check_image_edit_live.py
 !scripts/page_inventory.py
 !scripts/inventory_cards.mjs
 !scripts/inventory_staff_fixture.py
@@ -155,6 +156,7 @@ db/whatsapp_media/
 
 # --- Docs (local notes only; tracked canonical docs are allowlisted) ---
 docs/*
+!docs/image-edit-contract.md
 !docs/orchestrator.md
 !docs/cutroom-tutorial-acceptance.md
 !docs/local-harness-preflight.md

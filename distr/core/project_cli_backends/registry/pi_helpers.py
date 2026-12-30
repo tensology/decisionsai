@@ -220,6 +220,20 @@ def _pi_print_command(pi_path: str, task: ProjectTask) -> list[str]:
             "(for example \"100% done.\" only when the step is finished), then say the result "
             "in complete conversational sentences: no preamble, restated request, raw logs, or closing offers."
         )
+    if not task.adapter_options.get('disable_tools'):
+        system_prompt += (
+            "\nTests: run pytest with exactly `" + _reg().worker_test_command(task.folder) + "`. "
+            "The project virtualenv is on PATH (VIRTUAL_ENV is set), so `python -m pytest` and `pytest` use it. "
+            "Never search /Users or the home directory for pytest, python or virtualenvs."
+        )
+    if not task.adapter_options.get('disable_tools') and task.adapter_options.get('read_only_expected'):
+        system_prompt += (
+            "\nRead-only verification boundary: you cannot start servers, run Playwright, or edit files in this step. "
+            "Do not stop with Status: needs_input merely because live browser or Playwright screenshots cannot be captured here. "
+            "Inspect the diff, run allowlisted read-only checks (pytest, node --check, git diff), record browser_evidence as "
+            "N/A (deferred to live Playwright verification) unless fresh screenshots already exist in the workspace, and issue "
+            "your ship_verdict from the code and test evidence."
+        )
     if not task.adapter_options.get('disable_tools') and not task.adapter_options.get('read_only_expected'):
         # Pi restores the last tool declarations when resuming a session. An
         # earlier assessment must not leave a later repair without coding tools.
@@ -310,11 +324,12 @@ async def _finalize_pi_workflow_session(
             "\nThe completion_manifest label must be ONE line of JSON: completion_manifest: "
             '{"objective": "...", "inventory": [{"id": "...", "status": "verified|excluded|blocked", '
             '"evidence": ["..."]}], "negative_space_checks": [{"passed": true, "evidence": "..."}], '
-            '"journeys": [{"verified": true, "evidence": "..."}], "exclusions": [], "blockers": [], '
+            '"journeys": [{"verified": true, "evidence": "..."}], "exclusions": [{"item": "...", "approved": true, "reason": "..."}], "blockers": [], '
             '"independent_audit": {"passed": true, "reviewed_against_original": true, "findings": []}, '
-            '"verdict": "complete|incomplete"}. Use verdict incomplete with blockers when work remains.'
+            '"verdict": "complete|incomplete"}. Use "exclusions": [] when none; each exclusion must use {"item", "approved": true, "reason"} (never {"id", "reason"}). Every inventory item whose status is not "verified" (excluded or blocked) needs its own "reason" and a matching exclusions entry whose "item" is exactly that inventory "id", with "approved": true and a reason; a differently worded exclusion does not count. Use verdict incomplete with blockers when work remains.'
         )
-    if str(prior_error or "").strip():
+    prior_error = str(prior_error or "").strip() or str(task.adapter_options.get("prior_manifest_error") or "").strip() or str(task.adapter_options.get("prior_error") or "").strip()
+    if prior_error:
         instruction += "\nThe previous report was rejected: " + str(prior_error).strip()[:600]
     if expected_outputs:
         instruction += "\nExpected output labels:\n" + "\n".join(
@@ -363,6 +378,7 @@ async def _finalize_pi_workflow_session(
     finalization_deadline = time.monotonic() + finalization_timeout
     try:
         pi_env = dict(_reg()._enriched_cli_env())
+        _reg().apply_project_venv(pi_env, task.folder)
         pi_env.setdefault("PI_CACHE_RETENTION", "long")
         process = await _reg().asyncio.create_subprocess_exec(
             *command,
@@ -704,8 +720,11 @@ _READ_ONLY_SNAPSHOT_IGNORES = {
     "build",
     "__pycache__",
     ".pytest_cache",
+    ".hypothesis",
     ".mypy_cache",
     ".ruff_cache",
+    ".coverage",
+    "htmlcov",
 }
 
 
@@ -804,8 +823,14 @@ async def _cli_progress_watch(task, started_at):
     from distr.core.project_cli_backends.progress_watch import ProgressWatch
     from distr.core.workflow.run_limits import run_limits_for_scope
 
-    limits = await asyncio.to_thread(run_limits_for_scope, chat_id=task.chat_id,
-                                     ticket_id=task.ticket_id, run_id=task.run_id)
+    limits = await asyncio.to_thread(
+        run_limits_for_scope,
+        chat_id=task.chat_id,
+        ticket_id=task.ticket_id,
+        run_id=task.run_id,
+        step_id=task.step_id,
+        step_role=task.adapter_options.get("step_role"),
+    )
     if task.execution_session_id:
         from dataclasses import asdict
         from distr.core.kanban.project_execution import append_execution_event

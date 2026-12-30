@@ -173,9 +173,14 @@ def dispatch_work_item(
                 if ticket_id is not None:
                     from distr.core.work_intake.service import ticket_execution_precondition_error
                     resumed_from = queue_metadata.get("resumed_from_run_id")
+                    if not resumed_from and source_type == "ticket_group":
+                        # An explicit ticket-group launch is a deliberate retry request:
+                        # if the ticket's newest run ended failed or cancelled, release it.
+                        from distr.core.work_intake.service import latest_stopped_ticket_run_id
+                        resumed_from = latest_stopped_ticket_run_id(db, ticket_id)
                     if resumed_from and not queued and source_type not in {"automation", "initiative"}:
-                        # An explicit resume/retry in the thread after the last run
-                        # was cancelled starts a fresh run instead of being refused.
+                        # An explicit resume/retry in the thread (or ticket group) after the
+                        # last run was cancelled or failed starts a fresh run instead of being refused.
                         from distr.core.work_intake.service import prepare_cancelled_ticket_retry
                         if prepare_cancelled_ticket_retry(db, ticket_id, resumed_from):
                             db.commit()

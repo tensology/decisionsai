@@ -186,6 +186,39 @@ def test_append_helpers_keep_indentation():
     assert plan_store._slug("Locale / Something!") == "locale-something"
 
 
+# ------------------------------------------------------------------ stored flow map
+
+def test_stored_flow_map_reads_saved_typed_edges_and_drops_bad_ones(tmp_path):
+    import json
+
+    folder = tmp_path / "planning"
+    folder.mkdir()
+    (folder / "sitemap.json").write_text(json.dumps({"edges": [
+        {"from": "home", "to": "locale", "kind": "navigation", "label": "Locale"},
+        {"from": "home", "to": "home", "kind": "form", "label": "self"},
+        {"from": "home", "to": "identity", "kind": "parent", "label": "hierarchy"},
+        "junk",
+    ]}), encoding="utf-8")
+    assert plan_store.stored_flow_map(tmp_path) == [
+        {"from": "home", "to": "locale", "kind": "navigation", "label": "Locale"},
+    ]
+    assert plan_store.stored_flow_map(tmp_path / "missing") == []
+
+
+def test_merge_flow_map_dedupes_and_keeps_fresh_labels_for_real_ids():
+    stored = [
+        {"from": "home", "to": "locale", "kind": "form", "label": "old label"},
+        {"from": "home", "to": "locale", "kind": "navigation", "label": "Locale"},
+        {"from": "home", "to": "gone", "kind": "navigation", "label": "stale"},
+    ]
+    fresh = [{"from": "home", "to": "locale", "kind": "form", "label": "POST Sign in"}]
+    merged = plan_store.merge_flow_map(stored, fresh, valid_ids={"home", "locale"})
+    assert merged == [
+        {"from": "home", "to": "locale", "kind": "form", "label": "POST Sign in"},
+        {"from": "home", "to": "locale", "kind": "navigation", "label": "Locale"},
+    ]
+
+
 # ------------------------------------------------------------------ tickets
 
 def test_tickets_are_written_into_the_planning_folder(tmp_path, monkeypatch):

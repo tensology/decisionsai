@@ -166,11 +166,10 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                         "cancelled": getattr(run, "status", "") == "cancelled",
                         "message": "Run is terminal; step dispatch was suppressed.",
                     }
-                isolated_dispatch = bool(isinstance(run_scope, dict) and run_scope.get("worktree_isolated"))
-                duplicate = bool(step and run and run.current_step_id == step_id and step.status == "running")
-                if isolated_dispatch:
-                    # Step definitions are shared by all runs of a workflow.
-                    # Only deduplicate against this run's own execution.
+                # Step definitions are shared by all runs of a workflow.
+                # Always deduplicate against this run's own execution state,
+                # never the shared AutoWorkflowStep.status column.
+                if True:
                     from distr.core.db.kanban import KanbanTicketAuditEntry, ProjectExecutionSession
 
                     duplicate = False
@@ -185,17 +184,52 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                             .order_by(KanbanTicketAuditEntry.id.desc())
                             .all()
                         )
-                        for entry in latest:
-                            if entry.details == f"Step {step_id} entered running state.":
-                                duplicate = run.status == "running"
-                                break
-                            if entry.status in {"passed", "failed", "waiting", "cancelled", "skipped", "completed"}:
-                                break
+                        _NON_RUNNING_AUDIT_STATUSES = {
+                            "passed",
+                            "failed",
+                            "waiting",
+                            "blocked",
+                            "needs_input",
+                            "needs-input",
+                            "paused",
+                            "cancelled",
+                            "skipped",
+                            "completed",
+                            "stopped",
+                            "error",
+                            "timed_out",
+                        }
+                        if latest:
+                            newest = latest[0]
+                            newest_status = str(newest.status or "").strip().lower()
+                            if newest_status in _NON_RUNNING_AUDIT_STATUSES:
+                                duplicate = False
+                            elif newest.details == f"Step {step_id} entered running state.":
+                                latest_sess = (
+                                    db.query(ProjectExecutionSession)
+                                    .filter(
+                                        ProjectExecutionSession.run_id == int(run.id),
+                                        ProjectExecutionSession.step_id == int(step_id),
+                                    )
+                                    .order_by(ProjectExecutionSession.id.desc())
+                                    .first()
+                                )
+                                if latest_sess is not None and latest_sess.completed_at is not None:
+                                    duplicate = False
+                                else:
+                                    duplicate = run.status == "running"
+                            elif newest_status == "running":
+                                # Run-start / worktree-created lifecycle audits are logged
+                                # against the first step before it ever ran (e.g. while the
+                                # run waits at run_briefing). They are not evidence that the
+                                # step is executing; only an active session for this
+                                # run+step (checked below) means it is already running.
+                                duplicate = False
                     if not duplicate:
                         duplicate = db.query(ProjectExecutionSession.id).filter(
                             ProjectExecutionSession.run_id == int(run.id),
                             ProjectExecutionSession.step_id == int(step_id),
-                            ProjectExecutionSession.status.in_(("initializing", "running")),
+                            ProjectExecutionSession.status.in_(("initializing", "starting", "running")),
                             ProjectExecutionSession.completed_at.is_(None),
                         ).first() is not None
                 if duplicate:

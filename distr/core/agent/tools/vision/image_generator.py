@@ -10,7 +10,9 @@ Handles file saving to desktop or default location.
 import logging
 import os
 import base64
+import hashlib
 import json
+from dataclasses import dataclass, field
 from typing import Optional, List
 from pathlib import Path
 from datetime import datetime
@@ -24,6 +26,85 @@ from distr.core.agent.tools.vision.turn_image import (
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+# Structured image-generation contract shared with docs/image-edit-contract.md.
+# Billing codes terminate the current provider attempt immediately: no retry and
+# no secondary endpoint call for the same provider.
+TERMINATING_BILLING_CODES = frozenset({402})
+MAX_PROVIDER_ATTEMPTS = 2
+MAX_TOTAL_PROVIDER_ATTEMPTS = 4
+MAX_IMAGE_COST_USD = 5.0
+
+
+@dataclass
+class ImageEditRequest:
+    """Normalized request passed to one image provider attempt."""
+
+    prompt: str
+    provider: str
+    model: str
+    reference_images: List[str] = field(default_factory=list)
+    output_path: Optional[str] = None
+    style: Optional[str] = None
+    mode: str = "generate"
+    max_attempts: int = MAX_PROVIDER_ATTEMPTS
+    max_cost_usd: float = MAX_IMAGE_COST_USD
+
+    @property
+    def is_edit(self) -> bool:
+        return bool(self.reference_images)
+
+
+@dataclass
+class ImageEditResult:
+    """Normalized outcome of one image generation/edit run."""
+
+    success: bool
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    image_base64: Optional[str] = None
+    status_code: Optional[int] = None
+    error: Optional[str] = None
+    error_code: Optional[str] = None
+    retryable: bool = False
+    billing_blocked: bool = False
+    attempts: int = 0
+    cost_usd: Optional[float] = None
+    output_path: Optional[str] = None
+
+
+def is_terminating_billing_code(code) -> bool:
+    """True for provider billing codes that must stop the current attempt at once."""
+    try:
+        return int(code) in TERMINATING_BILLING_CODES
+    except (TypeError, ValueError):
+        return False
+
+
+def is_retryable_provider_failure(status_code=None, error: Optional[str] = None) -> bool:
+    """Classify a provider failure for bounded retry handling."""
+    if is_terminating_billing_code(status_code):
+        return False
+    if status_code is not None:
+        try:
+            code = int(status_code)
+        except (TypeError, ValueError):
+            code = None
+        if code is not None:
+            if code in (400, 401, 403, 404, 413, 422):
+                return False
+            return code in (408, 429) or code >= 500
+    text = (error or "").lower()
+    if any(token in text for token in (
+        "balance below", "payment required", "insufficient", "http 402",
+        "code 402", "(402)", "billing limit", "unauthorized", "not found",
+        "bad request", "payload too large",
+    )):
+        return False
+    return any(token in text for token in (
+        "timeout", "timed out", "network error", "connection reset",
+        "connection error", "rate limit", "http 429", "http 5",
+    ))
 
 
 class ImageGeneratorInput(BaseModel):
@@ -253,6 +334,9 @@ class ImageGeneratorTool(BaseTool):
             event_queue = getattr(llm_service, "event_queue", None)
         self._event_queue = event_queue
         self._last_error = None  # Store last error message for user-friendly reporting
+        self._last_status_code = None
+        self._last_cost_usd = None
+        self._last_result = None
 
     def _record_code_error(self, exc):
         if isinstance(exc, CODE_ERRORS):
@@ -378,6 +462,12 @@ class ImageGeneratorTool(BaseTool):
             return None
         except Exception as e:
             logger.error(f"Error generating image with OpenAI: {e}")
+            status = getattr(e, "status_code", None) or getattr(
+                getattr(e, "response", None), "status_code", None
+            )
+            if status is not None:
+                self._last_status_code = status
+            self._last_error = str(e)
             self._record_code_error(e)
             return None
     
@@ -478,9 +568,39 @@ class ImageGeneratorTool(BaseTool):
                 timeout=120,
             )
             if resp.status_code != 200:
-                logger.debug("OpenRouter /api/v1/images returned HTTP %s for %s", resp.status_code, model)
+                self._last_status_code = resp.status_code
+                if is_terminating_billing_code(resp.status_code):
+                    self._last_error = "OpenRouter balance below $1 for image output"
+                    logger.warning(
+                        "OpenRouter /api/v1/images billing code %s for %s; not retrying",
+                        resp.status_code,
+                        model,
+                    )
+                    return None
+                detail = ""
+                try:
+                    body = resp.json()
+                    err = body.get("error") if isinstance(body, dict) else None
+                    if isinstance(err, dict):
+                        detail = str(err.get("message") or "")
+                    elif err:
+                        detail = str(err)
+                except Exception:
+                    detail = (getattr(resp, "text", "") or "")[:200]
+                self._last_error = f"OpenRouter /api/v1/images HTTP {resp.status_code}"
+                if detail:
+                    self._last_error += f": {detail}"
+                logger.debug(
+                    "OpenRouter /api/v1/images returned HTTP %s for %s: %s",
+                    resp.status_code,
+                    model,
+                    detail,
+                )
                 return None
             data = resp.json()
+            usage = data.get("usage") if isinstance(data, dict) else None
+            if isinstance(usage, dict) and isinstance(usage.get("cost"), (int, float)):
+                self._last_cost_usd = float(usage["cost"])
             items = data.get("data") or data.get("images") or []
             if isinstance(items, list) and items:
                 first = items[0]
@@ -493,6 +613,7 @@ class ImageGeneratorTool(BaseTool):
             return None
         except Exception as exc:
             logger.debug("OpenRouter /api/v1/images fallback failed for %s: %s", model, exc)
+            self._last_error = f"OpenRouter /api/v1/images request failed: {exc}"
             self._record_code_error(exc)
             return None
 
@@ -559,15 +680,28 @@ class ImageGeneratorTool(BaseTool):
                     "image_size": "1K"
                 }
             
-            # Log payload size for debugging
+            # Log payload size and image fingerprints for debugging (never the image bytes)
             payload_json = json.dumps(payload)
             payload_size = len(payload_json)
             has_images = isinstance(message_content, list) and any(p.get('type') == 'image_url' for p in message_content)
+            sent_image_sha256 = []
+            if isinstance(message_content, list):
+                for part in message_content:
+                    if not isinstance(part, dict) or part.get('type') != 'image_url':
+                        continue
+                    url = (part.get('image_url') or {}).get('url') or ''
+                    if ';base64,' in url:
+                        b64 = url.split(';base64,', 1)[1]
+                        sent_image_sha256.append(hashlib.sha256(b64.encode('utf-8')).hexdigest())
+            image_hash_log = ','.join(sent_image_sha256) if sent_image_sha256 else 'none'
             
             logger.info(f"IMAGE: Calling OpenRouter chat/completions")
             logger.info(f"IMAGE: Model: {model}")
             logger.info(f"IMAGE: Payload size: {payload_size} bytes, Has reference images: {has_images}")
-            logger.info(f"OpenRouter request: model={model}, payload_size={payload_size}, has_images={has_images}")
+            logger.info(
+                f"OpenRouter request: model={model}, payload_size={payload_size}, "
+                f"has_images={has_images}, image_sha256={image_hash_log}"
+            )
             
             response = requests.post(
                 "https://openrouter.ai/api/v1/chat/completions",  # Correct endpoint
@@ -597,7 +731,11 @@ class ImageGeneratorTool(BaseTool):
                             # Extract base64 from data URL (data:image/png;base64,...)
                             if ';base64,' in image_url:
                                 base64_data = image_url.split(';base64,')[1]
-                                logger.info(f"OpenRouter image generation successful: model={model}")
+                                usage = result.get('usage') if isinstance(result, dict) else None
+                                cost = usage.get('cost') if isinstance(usage, dict) else None
+                                if isinstance(cost, (int, float)):
+                                    self._last_cost_usd = float(cost)
+                                logger.info(f"OpenRouter image generation successful: model={model}, cost={cost}")
                                 return base64_data
                             else:
                                 logger.error(f"OpenRouter: Unexpected image URL format: {image_url[:100]}")
@@ -621,6 +759,15 @@ class ImageGeneratorTool(BaseTool):
                     return fallback_b64
                 return None
             else:
+                self._last_status_code = response.status_code
+                if is_terminating_billing_code(response.status_code):
+                    self._last_error = "OpenRouter balance below $1 for image output"
+                    logger.warning(
+                        "OpenRouter chat/completions billing code %s for %s; not retrying or falling back to /api/v1/images",
+                        response.status_code,
+                        model,
+                    )
+                    return None
                 if response.status_code in (400, 404, 422):
                     fallback_b64 = self._generate_with_openrouter_images_endpoint(
                         enhanced_prompt, model, openrouter_key, reference_images=reference_images
@@ -706,6 +853,9 @@ class ImageGeneratorTool(BaseTool):
             return base64.b64encode(data).decode("utf-8")
         except Exception as e:
             logger.error("Error generating image with Pixazo: %s", e)
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is not None:
+                self._last_status_code = status
             self._last_error = str(e)
             self._record_code_error(e)
             return None
@@ -792,7 +942,16 @@ class ImageGeneratorTool(BaseTool):
                 create.raise_for_status()
                 body = create.json()
                 if body.get("code") != 200:
-                    self._last_error = f"Kie.ai edit failed: {body.get('msg') or body.get('code')}"
+                    code = body.get("code")
+                    if is_terminating_billing_code(code):
+                        self._last_status_code = 402
+                        self._last_error = (
+                            "Kie.ai edit failed: billing limit (code 402): "
+                            f"{body.get('msg') or 'insufficient balance'}"
+                        )
+                        logger.warning("Kie.ai createTask business code 402 for %s; not retrying", model)
+                        return None
+                    self._last_error = f"Kie.ai edit failed: {body.get('msg') or code}"
                     return None
                 task_id = str((body.get("data") or {}).get("taskId") or "").strip()
                 if not task_id:
@@ -810,7 +969,16 @@ class ImageGeneratorTool(BaseTool):
                     poll.raise_for_status()
                     pdata = poll.json()
                     if pdata.get("code") != 200:
-                        self._last_error = f"Kie.ai edit failed: {pdata.get('msg') or pdata.get('code')}"
+                        code = pdata.get("code")
+                        if is_terminating_billing_code(code):
+                            self._last_status_code = 402
+                            self._last_error = (
+                                "Kie.ai edit failed: billing limit (code 402): "
+                                f"{pdata.get('msg') or 'insufficient balance'}"
+                            )
+                            logger.warning("Kie.ai recordInfo business code 402 for %s; not retrying", model)
+                            return None
+                        self._last_error = f"Kie.ai edit failed: {pdata.get('msg') or code}"
                         return None
                     info = pdata.get("data") or {}
                     state = str(info.get("state") or "").strip().lower()
@@ -831,13 +999,33 @@ class ImageGeneratorTool(BaseTool):
                     self._last_error = self._last_error or "Kie.ai edit failed: timed out or returned no image"
                     return None
             else:
-                url = kie_generate_media_url(api_key, model, enhanced, kind="image", timeout_sec=240)
+                try:
+                    url = kie_generate_media_url(api_key, model, enhanced, kind="image", timeout_sec=240)
+                except Exception as kie_exc:
+                    message = str(kie_exc)
+                    lowered = message.lower()
+                    if (
+                        "402" in message
+                        or "insufficient balance" in lowered
+                        or "balance below" in lowered
+                    ):
+                        self._last_status_code = 402
+                        self._last_error = f"Kie.ai billing limit: {message}"
+                        logger.warning("Kie.ai business code 402 for %s; not retrying", model)
+                        return None
+                    raise
             resp = requests.get(url, timeout=120)
             resp.raise_for_status()
             return base64.b64encode(resp.content).decode("utf-8")
         except Exception as e:
             logger.error("Error generating image with Kie.ai: %s", e)
-            self._last_error = f"Kie.ai edit failed: {e}" if reference_images else str(e)
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is not None:
+                self._last_status_code = status
+            if is_terminating_billing_code(status):
+                self._last_error = f"Kie.ai billing limit (HTTP {status}): {e}"
+            else:
+                self._last_error = f"Kie.ai edit failed: {e}" if reference_images else str(e)
             self._record_code_error(e)
             return None
 
@@ -853,6 +1041,12 @@ class ImageGeneratorTool(BaseTool):
             style: Optional style for the image
             **kwargs: Additional arguments
         """
+        # Never expose a previous run's outcome when this run exits before a provider attempt.
+        self._last_error = None
+        self._last_status_code = None
+        self._last_cost_usd = None
+        self._last_result = None
+
         if not prompt:
             return "Error: No prompt provided. Please describe what image you want to generate."
 
@@ -1024,8 +1218,21 @@ class ImageGeneratorTool(BaseTool):
         edit_request = bool(valid_ref_images)
         failures: List[str] = []
         attempted_edit = False
+        total_attempts = 0
+        total_cost = 0.0
+        last_retryable = False
+        attempted_targets = set()
+        billing_blocked_providers = set()
+        billing_code = None
         for cand_provider, cand_model in candidates:
             cand_key = provider_slug(cand_provider)
+            if cand_key in billing_blocked_providers:
+                logger.info(
+                    "ImageGenerator: Skipping %s/%s; provider already returned a terminating billing code",
+                    cand_provider,
+                    cand_model,
+                )
+                continue
             if edit_request:
                 # An edit may only use a provider that actually receives the reference image.
                 if cand_key == "kie" and not self._kie_model_accepts_reference(cand_model):
@@ -1045,32 +1252,108 @@ class ImageGeneratorTool(BaseTool):
             elif cand_key == "pixazo" and valid_ref_images:
                 # Pixazo text-to-image does not support reference images; try other candidates first
                 continue
-            image_provider, image_model, provider_key = cand_provider, cand_model, cand_key
-            self._last_error = None
-            if cand_key == "openai":
-                image_b64 = self._generate_with_openai(prompt, cand_model, valid_ref_images, style)
-            elif cand_key == "ollama":
-                image_b64 = self._generate_with_ollama(prompt, cand_model, valid_ref_images, style)
-            elif cand_key == "openrouter":
-                image_b64 = self._generate_with_openrouter(prompt, cand_model, valid_ref_images, style)
-            elif cand_key == "pixazo":
-                image_b64 = self._generate_with_pixazo(prompt, cand_model, style)
-            elif cand_key == "kie":
-                image_b64 = self._generate_with_kie(
-                    prompt,
-                    cand_model,
-                    style,
-                    reference_images=valid_ref_images if edit_request else None,
-                )
-            elif cand_key == "anthropic":
+            if cand_key == "anthropic":
                 continue
+            if (cand_key, cand_model) in attempted_targets:
+                continue
+            attempted_targets.add((cand_key, cand_model))
+            image_provider, image_model, provider_key = cand_provider, cand_model, cand_key
+            candidate_attempts = 0
+            reason = ""
+            while (
+                candidate_attempts < MAX_PROVIDER_ATTEMPTS
+                and total_attempts < MAX_TOTAL_PROVIDER_ATTEMPTS
+                and total_cost < MAX_IMAGE_COST_USD
+            ):
+                candidate_attempts += 1
+                total_attempts += 1
+                self._last_error = None
+                self._last_status_code = None
+                self._last_cost_usd = None
+                request = ImageEditRequest(
+                    prompt=prompt,
+                    provider=cand_provider,
+                    model=cand_model,
+                    reference_images=list(valid_ref_images),
+                    output_path=output_path,
+                    style=style,
+                    mode="edit" if edit_request else "generate",
+                    max_attempts=MAX_PROVIDER_ATTEMPTS,
+                    max_cost_usd=MAX_IMAGE_COST_USD,
+                )
+                if cand_key == "openai":
+                    image_b64 = self._generate_with_openai(request.prompt, request.model, request.reference_images, request.style)
+                elif cand_key == "ollama":
+                    image_b64 = self._generate_with_ollama(request.prompt, request.model, request.reference_images, request.style)
+                elif cand_key == "openrouter":
+                    image_b64 = self._generate_with_openrouter(request.prompt, request.model, request.reference_images, request.style)
+                elif cand_key == "pixazo":
+                    image_b64 = self._generate_with_pixazo(request.prompt, request.model, request.style)
+                elif cand_key == "kie":
+                    image_b64 = self._generate_with_kie(
+                        request.prompt,
+                        request.model,
+                        request.style,
+                        reference_images=request.reference_images if request.is_edit else None,
+                    )
+                if image_b64:
+                    break
+                reason = (getattr(self, "_last_error", None) or "").strip()
+                if not reason:
+                    reason = f"{cand_provider}/{cand_model} failed"
+                cost = getattr(self, "_last_cost_usd", None)
+                if isinstance(cost, (int, float)):
+                    total_cost += float(cost)
+                status_code = getattr(self, "_last_status_code", None)
+                retryable = is_retryable_provider_failure(status_code, reason)
+                if is_terminating_billing_code(status_code):
+                    retryable = False
+                    billing_blocked_providers.add(cand_key)
+                    if billing_code is None:
+                        billing_code = status_code
+                last_retryable = retryable
+                if (
+                    retryable
+                    and candidate_attempts < MAX_PROVIDER_ATTEMPTS
+                    and total_attempts < MAX_TOTAL_PROVIDER_ATTEMPTS
+                    and total_cost < MAX_IMAGE_COST_USD
+                ):
+                    logger.warning(
+                        "ImageGenerator: Retrying %s/%s after transient failure (%d/%d): %s",
+                        cand_provider,
+                        cand_model,
+                        candidate_attempts,
+                        MAX_PROVIDER_ATTEMPTS,
+                        reason,
+                    )
+                    continue
+                break
             if image_b64:
+                self._last_result = ImageEditResult(
+                    success=True,
+                    provider=cand_provider,
+                    model=cand_model,
+                    image_base64=image_b64,
+                    status_code=200,
+                    attempts=total_attempts,
+                    cost_usd=getattr(self, "_last_cost_usd", None),
+                )
                 logger.info("ImageGenerator: Image produced by %s/%s", cand_provider, cand_model)
                 break
-            reason = (getattr(self, "_last_error", None) or "").strip()
-            if not reason:
-                reason = f"{cand_provider}/{cand_model} failed"
             failures.append(reason)
+            if total_cost >= MAX_IMAGE_COST_USD:
+                logger.warning(
+                    "ImageGenerator: Cost limit reached (%.4f >= %.4f USD); stopping provider fallback",
+                    total_cost,
+                    MAX_IMAGE_COST_USD,
+                )
+                break
+            if total_attempts >= MAX_TOTAL_PROVIDER_ATTEMPTS:
+                logger.warning(
+                    "ImageGenerator: Attempt limit reached (%d); stopping provider fallback",
+                    MAX_TOTAL_PROVIDER_ATTEMPTS,
+                )
+                break
             logger.warning(
                 "ImageGenerator: Candidate %s/%s failed; trying next configured provider if available",
                 cand_provider,
@@ -1078,6 +1361,20 @@ class ImageGeneratorTool(BaseTool):
             )
         
         if not image_b64:
+            last_status = getattr(self, "_last_status_code", None)
+            billing_blocked = billing_code is not None or is_terminating_billing_code(last_status)
+            self._last_result = ImageEditResult(
+                success=False,
+                provider=image_provider,
+                model=image_model,
+                status_code=last_status if last_status is not None else billing_code,
+                error="; ".join(failures) if failures else (getattr(self, "_last_error", None) or None),
+                error_code="billing_limit" if billing_blocked else None,
+                billing_blocked=billing_blocked,
+                retryable=last_retryable,
+                attempts=total_attempts,
+                cost_usd=total_cost if total_attempts else None,
+            )
             # Log detailed error for debugging
             logger.error(f"ImageGenerator: Failed to generate image with {image_provider} (model: {image_model}). Check logs above for detailed error information.")
 
@@ -1184,6 +1481,10 @@ class ImageGeneratorTool(BaseTool):
                         logger.error(f"Error moving file: {e}")
                         result_message += f"\n\n⚠️  Could not move file: {str(e)}"
             
+            if self._last_result is not None:
+                self._last_result.output_path = final_output_path
             return result_message
         else:
+            if self._last_result is not None:
+                self._last_result.error = f"Image was generated but failed to save to {final_output_path}"
             return f"Error: Image was generated but failed to save to {final_output_path}. Please check file permissions."

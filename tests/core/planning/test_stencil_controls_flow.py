@@ -102,6 +102,47 @@ def test_controls_markdown_lists_behaviour_and_mapping():
     assert "sign-in" in gated and "/login" in gated
 
 
+def test_sitemap_edges_resolve_real_screens_and_reject_bad_edges():
+    chrome = [{"text": "Home", "kind": "route", "to": "/", "in": "header"}]
+    pages = {
+        "/": {"controls": {"links": [
+            *chrome,
+            {"text": "Phone", "kind": "route", "to": "/p/phone", "in": "body"},
+            {"text": "Phone again", "kind": "route", "to": "/p/phone", "in": "header"},
+            {"text": "Ghost", "kind": "route", "to": "/ghost", "in": "body"},
+        ], "forms": [], "nav": {"requested": "/", "final": "/", "redirected": False}}, "style": {}},
+        "/p/phone": {"controls": {"links": [], "forms": [
+            {"method": "POST", "action": "/p/phone", "kind": "route", "submit": ["Self post"]},
+        ], "nav": {"requested": "/p/phone", "final": "/p/phone", "redirected": False}}, "style": {}},
+        "/cart": {"controls": {"links": [], "forms": [
+            {"method": "POST", "action": "/cart/add", "kind": "route", "submit": ["Add to cart"]},
+        ], "nav": {"requested": "/cart", "final": "/cart", "redirected": False}}, "style": {}},
+    }
+    screens = [
+        {"id": "home", "route": "/"},
+        {"id": "phone", "route": "/p/phone"},
+        {"id": "cart", "route": "/cart"},
+    ]
+    edges = flow_map.sitemap_edges(pages, screens)
+    assert not any(e["to"] == "/ghost" for e in edges), "unknown route must not resolve"
+    nav = [e for e in edges if e["from"] == "home" and e["to"] == "phone"]
+    assert len(nav) == 1 and nav[0]["kind"] == "navigation" and nav[0]["label"] == "Phone"
+    assert not any(e["from"] == "phone" and e["to"] == "phone" for e in edges), "self edge rejected"
+    # /cart/add is not a screen; the valid home -> phone edge still survives.
+    assert len(edges) == 1
+
+
+def test_sitemap_edges_keep_form_kind_and_short_label():
+    pages = {
+        "/p/phone": {"controls": {"links": [], "forms": [
+            {"method": "POST", "action": "/cart", "kind": "route", "submit": ["Add to cart " + "x" * 80]},
+        ], "nav": {"requested": "/p/phone", "final": "/p/phone", "redirected": False}}, "style": {}},
+        "/cart": {"controls": {"links": [], "forms": [], "nav": {"requested": "/cart", "final": "/cart", "redirected": False}}, "style": {}},
+    }
+    edges = flow_map.sitemap_edges(pages, {"/p/phone": "phone", "/cart": "cart"})
+    assert edges == [{"from": "phone", "to": "cart", "kind": "form", "label": ("POST Add to cart " + "x" * 80)[:60]}]
+
+
 def test_captured_pages_reads_scratch_metas_only(tmp_path):
     folder = tmp_path / "planning"
     folder.mkdir()

@@ -281,7 +281,7 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
     for (const n of graph.nodes) {
         const screen = n.screenId ? byScreen.get(n.screenId) : null;
         if (screen) used.add(String(screen.id));
-        add({ key: `s:${n.id}`, sitemapId: n.id, label: n.label, route: n.route, template: n.template, view: n.view, status: n.status, auth: n.auth,
+        add({ key: `s:${n.id}`, sitemapId: n.id, label: n.label, route: n.route, template: n.template, view: n.view, status: n.status, auth: n.auth, section: n.section || '',
             authZone: n.authZone, reality: n.reality, sourceFile: n.sourceFile, sourceLine: n.sourceLine, sampleRoute: n.sampleRoute, actions: n.actions }, screen);
     }
     for (const screen of screens) {
@@ -302,12 +302,24 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
     const byScreenKey = new Map(nodes.filter((n) => n.screenKey).map((n) => [n.screenKey, n]));
     const edges = [];
     const seenEdges = new Map();
+    // Hierarchy parents are structural only; typed flow edges always outrank them.
+    const FLOW_RANK = { parent: 0, navigation: 1, link: 1, journey: 2, redirect: 3, auth: 4, success: 5, failure: 6, form: 7 };
     const addEdge = (from, to, kind, label, journey = false) => {
         if (!from || !to || from === to) return;
         const key = `${from}>${to}`;
         const existing = seenEdges.get(key);
         if (existing) {
-            if (journey && !existing.journey) Object.assign(existing, { kind, label, journey });
+            if (existing.kind === 'parent' && kind !== 'parent') {
+                // Keep the hierarchy link for tree layout while the typed flow edge drives rendering.
+                Object.assign(existing, { kind, label: label || existing.label, journey, hierarchyParent: true });
+                return;
+            }
+            if (existing.kind !== 'parent' && kind === 'parent') {
+                existing.hierarchyParent = true;
+                return;
+            }
+            const priorRank = FLOW_RANK[existing.kind] ?? 1, nextRank = FLOW_RANK[kind] ?? 1;
+            if (nextRank > priorRank || (journey && !existing.journey && nextRank === priorRank)) Object.assign(existing, { kind, label, journey });
             return;
         }
         const edge = { from, to, kind, label: label || '', journey };
@@ -346,17 +358,8 @@ const a = bySitemap.get(e.from), b = bySitemap.get(e.to);
         walkLinks(screen, found);
         for (const link of found) addEdge(from.key, link.target?.key, 'link', link.label, link.journey);
     }
-    for (const n of nodes) {
-        if (!n.route || n.route === '/' || n.lane === 'guidance' || isJourneyMap(n.label, n.route, n.lane)) continue;
-        const parts = n.route.split('/').filter(Boolean);
-        let parent = null;
-        while (parts.length && !parent) {
-            parts.pop();
-            parent = byRoute.get(parts.length ? `/${parts.join('/')}` : '/') || null;
-            if (parent && (parent.key === n.key || parent.lane === 'guidance' || parent.route === '/')) parent = null;
-        }
-        if (parent) addEdge(parent.key, n.key, 'parent', 'URL hierarchy');
-    }
+    // Hierarchy parent edges arrive from the scan's navigation and journey analysis.
+    // No URL-prefix parents are invented here.
     markChromeEdges(nodes, edges);
     const states = pageStates(source, meta);
     for (const node of nodes) node.state = states.get(node.screenKey) || states.get(node.key) || 'normal';
@@ -779,12 +782,11 @@ export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false, m
     const hasHomeRoot = (model.nodes || []).some((n) => n.route === '/');
     const autoUseTree = mode === 'auto' && hasHomeRoot && (model.nodes || []).length >= 6;
     if (mode === 'tree' || autoUseTree) {
-        for (const n of model.nodes || []) n.pinned = false;
         const treeRes = layoutSitemapTree(model, {
             direction: treeDirection,
             collapsed: collapsed instanceof Set ? collapsed : new Set(collapsed || []),
         });
-        return mode === 'tree' ? treeRes : applyPinned(model, treeRes, pinned);
+        return applyPinned(model, treeRes, pinned);
     }
     const large = model.nodes.length > MAX_RADIAL_PAGES;
     const hub = mode === 'lanes'
@@ -939,6 +941,54 @@ function applyPinned(model, layout, pinned) {
     }
     for (const lane of layout.lanes || []) lane.w = layout.width + 28;
     return layout;
+}
+
+// ---- sticky notes ---------------------------------------------------------------------------
+export const NOTE = { w: 184, maxText: 2000, maxCount: 200 };
+const NOTE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function cleanNotes(notes) {
+    if (!Array.isArray(notes) || notes.length > NOTE.maxCount * 2) return [];
+    const out = [];
+    const seen = new Set();
+    for (const value of notes) {
+        if (!value || typeof value !== 'object' || out.length >= NOTE.maxCount) continue;
+        const id = String(value.id || '');
+        const text = String(value.text ?? '').replace(/\r\n?/g, '\n').trim().slice(0, NOTE.maxText);
+        if (!NOTE_ID.test(id) || !text || seen.has(id)) continue;
+        const x = Number(value.x), y = Number(value.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) >= 100_000 || Math.abs(y) >= 100_000) continue;
+        seen.add(id);
+        out.push({ id, text, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+    }
+    return out;
+}
+
+// Layout PUT payload: nodes for card pins and notes for sticky notes travel together.
+export function buildLayoutPayload(nodes, notes) {
+    return { nodes: nodes && typeof nodes === 'object' ? nodes : {}, notes: cleanNotes(notes) };
+}
+
+// Topmost item under a point, ignoring the dragged note so it can never mask its drop target.
+export function noteDropTarget(boxes, point, excludeId = null) {
+    if (!Array.isArray(boxes) || !point) return null;
+    const px = Number(point.x), py = Number(point.y);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
+    let found = null;
+    for (const box of boxes) {
+        if (!box || box.id === excludeId) continue;
+        const x = Number(box.x), y = Number(box.y), w = Number(box.w), h = Number(box.h);
+        if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+        if (px >= x && px <= x + w && py >= y && py <= y + h) found = box.id;
+    }
+    return found;
+}
+
+// Notes are annotations, never pages: a note-shaped entry never changes the page total.
+export function countSitemapPages(nodes) {
+    if (!Array.isArray(nodes)) return 0;
+    return nodes.filter((node) => node && node.kind !== 'endpoint' && node.lane !== 'guidance'
+        && node.kind !== 'note' && node.__note !== true).length;
 }
 
 // Stable page id for a new screen (same rule as flow-meta slugId: letters first, 64 max).

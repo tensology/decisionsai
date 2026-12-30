@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from distr.core.agent.services.llm.tool_execution_policy import (
     is_mutating_tool_call,
     no_action_requested,
@@ -38,6 +40,47 @@ def test_explicit_no_action_blocks_mutation_but_allows_read() -> None:
 def test_positive_dont_forget_request_is_not_treated_as_no_action() -> None:
     text = "Don't forget to create the calendar event."
     assert not no_action_requested(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Edit the image: change the background to a beach at sunset, don't change anything else.",
+        "Change the ceramic vase from cobalt blue to terracotta, keep the rest unchanged.",
+        "Preserve the rest. Edit the image to add a hat, don't touch anything else.",
+        "Change the shirt to red. Change nothing else, don't touch anything else.",
+        "Update the title, don't change anything else.",
+        "Keep the layout, change the background to blue, don't change anything else.",
+        "Don't change any other elements, change the background to blue.",
+    ],
+)
+def test_image_edit_preservation_clauses_do_not_block(text: str) -> None:
+    assert not no_action_requested(text)
+    assert tool_execution_block_reason(
+        _owner(text),
+        "image_generator",
+        {"action": "edit", "prompt": "edit the image preserving the rest"},
+        text,
+    ) == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Change nothing, don't touch anything else.",
+        "Don't change anything.",
+        "Don't touch anything.",
+        "Don't delete the ticket.",
+    ],
+)
+def test_genuine_no_action_freeze_still_blocks(text: str) -> None:
+    assert no_action_requested(text)
+    assert tool_execution_block_reason(
+        _owner(text),
+        "image_generator",
+        {"action": "edit", "prompt": "edit the image"},
+        text,
+    ).startswith("Blocked mutation")
 
 
 def test_mailshot_delete_requires_a_user_request_and_blocks_keyboard_delete():

@@ -55,6 +55,8 @@ function _replaceSkinsUrl(nextSkinFolder) {
     else params.delete('skin');
     var nextSearch = params.toString();
     var nextUrl = window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash;
+    var currentUrl = window.location.pathname + window.location.search + window.location.hash;
+    if (nextUrl === currentUrl) return;
     window.history.replaceState({}, '', nextUrl);
 }
 

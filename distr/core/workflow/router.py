@@ -133,7 +133,8 @@ _EXPECTED_OUTPUT_ALIASES = {
     ),
     "browser_evidence": ("browser evidence", "ui assessment"),
     "visual_claim_verdicts": ("visual claim verdict", "ui assessment"),
-    "check_results": ("tests run", "checks run"),
+    "check_results": ("tests run", "checks run", "commands run"),
+    "completion_gaps": ("blockers", "remaining gaps", "open gaps"),
     "security_audit": ("security",),
     "final_fixes": ("final fixes", "self corrections", "self-corrections", "files changed"),
     "final_check_results": ("tests run", "checks run", "test results", "verification"),
@@ -178,16 +179,70 @@ def _has_expected_output(result: str, label: str) -> bool:
     return False
 
 
+_OPTIONAL_ADVISORY_OUTPUTS = frozenset({
+    "coverage_ledger_audit",
+    "negative_space_audit",
+    "end_to_end_journeys",
+    "end_to_end_evidence",
+    "completion_gaps",
+    "check_results",
+})
+
+
 def _missing_expected_outputs(result: str, expected_outputs: list[Any]) -> list[str]:
     """Return named handoff fields absent from a worker's compact report."""
+    text = str(result or "")
+    terminal_completed = bool(re.search(r"(?im)^\s*status\s*:\s*completed\b", text))
+    blocker_free = bool(
+        re.search(
+            r"(?im)^\s*blockers?\s*:\s*(?:none|n\s*/?\s*a|not\s+applicable|0|zero|no\s+(?:ticket[- ]?)?blockers?)\b",
+            text,
+        )
+    )
     missing: list[str] = []
     for raw in expected_outputs or []:
         label = str(raw or "").strip()
         if not label:
             continue
+        low = label.lower()
+        if low.endswith("_if_applicable"):
+            continue
+        if terminal_completed and blocker_free and low in _OPTIONAL_ADVISORY_OUTPUTS:
+            continue
         if not _has_expected_output(result, label):
             missing.append(label)
     return missing
+
+
+_CLEAR_NONE_RE = re.compile(
+    r"(?i)^(?:"
+    r"(?:none|n\s*/?\s*a|not\s+applicable|0|zero|\[\s*\])"
+    r"(?:\s+(?:blocking|remaining|found|gaps?|blockers?|for\s+[^.;:\n]{1,48}|in\s+[^.;:\n]{1,48}|\([^)\n]{1,80}\)))?"
+    r"\s*(?:[.;:—-]|$)"
+    r"|no\s+(?:ticket[- ]?)?(?:completion\s+)?(?:blocking\s+)?(?:gaps?|blockers?|issues?|findings?)\b"
+    r")"
+)
+
+_UI_FILE_EXTENSIONS = frozenset({
+    ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
+    ".vue", ".svelte", ".jinja", ".jinja2", ".hbs",
+})
+
+
+def _touches_ui_files(touched_files: list[str] | None) -> bool:
+    """Return True when any touched path is a user-facing UI/frontend file."""
+    for raw in touched_files or []:
+        path = str(raw or "").strip().replace("\\", "/").lower()
+        if not path:
+            continue
+        if "pi_extensions/" in path:
+            continue
+        if "/templates/" in path or "/static/" in path or path.startswith(("templates/", "static/")):
+            return True
+        if any(path.endswith(ext) for ext in _UI_FILE_EXTENSIONS):
+            return True
+    return False
 
 
 _COMPLETION_GAP_CUE_RE = re.compile(
@@ -197,7 +252,12 @@ _COMPLETION_GAP_CUE_RE = re.compile(
 )
 
 
-def _release_hold_findings(result: str, step_config: dict[str, Any]) -> list[str]:
+def _release_hold_findings(
+    result: str,
+    step_config: dict[str, Any],
+    *,
+    touched_files: list[str] | None = None,
+) -> list[str]:
     """Reject a final audit that names its fields but says the work cannot ship.
 
     Expected-output checks prove that a worker returned the requested headings;
@@ -230,10 +290,7 @@ def _release_hold_findings(result: str, step_config: dict[str, Any]) -> list[str
         if not gaps:
             following = plain[match.end():].lstrip("\n").splitlines()
             gaps = following[0].strip(" -*\t") if following else ""
-        if not gaps or re.match(
-            r"(?i)^(?:none|n\s*/?\s*a|no\s+(?:completion\s+)?gaps?|not\s+applicable|\[\s*\])\s*(?:[.;—-]|$)",
-            gaps,
-        ):
+        if not gaps or _CLEAR_NONE_RE.match(gaps):
             continue
         # Only a value that actually describes missing/failed work is a gap;
         # "completion_gaps: all criteria covered" must not block a release.
@@ -248,10 +305,7 @@ def _release_hold_findings(result: str, step_config: dict[str, Any]) -> list[str
         findings.append(f"Final audit status is {terminal.group(1)}.")
     for match in re.finditer(r"(?im)^\s*(?:[-*]\s*)?blockers?\s*:\s*(.+)$", plain):
         blocker = match.group(1).strip()
-        if re.match(
-            r"(?i)^(?:none|n\s*/?\s*a|no\s+blockers?|not\s+applicable)\s*(?:[.;]|$)",
-            blocker,
-        ):
+        if _CLEAR_NONE_RE.match(blocker):
             continue
         normalized = re.sub(r"[^a-z0-9]+", " ", blocker.lower()).strip()
         if normalized and normalized not in {"none", "n a", "no blockers", "not applicable"}:
@@ -260,12 +314,28 @@ def _release_hold_findings(result: str, step_config: dict[str, Any]) -> list[str
     # says its browser proof was blocked/not executed is not release evidence.
     # Scrub product-feature phrasing like "blocked script" (e.g. ad-blocked
     # reCAPTCHA) so it cannot false-positive as missing browser proof — run 181.
-    browser_audit_text = re.sub(r"(?i)\bblocked\s+scripts?\b", "unavailable scripts", plain)
-    if re.search(
-        r"(?is)\b(?:browser|playwright|chromium)\b.{0,160}"
-        r"\b(?:blocked|not\s+(?:run|executed)|could\s+not\s+(?:run|launch)|"
-        r"unable\s+to\s+(?:run|launch)|stale|predate[sd]?)\b",
-        browser_audit_text,
+    # Only require browser evidence when the change touches UI files (or when
+    # touched files are unknown). Backend-only diffs must not hold for missing
+    # browser captures.
+    require_browser_evidence = (not touched_files) or _touches_ui_files(touched_files)
+    browser_audit_lines = []
+    if require_browser_evidence:
+        for raw_line in plain.splitlines():
+            line = re.sub(r"(?i)\bblocked\s+scripts?\b", "unavailable scripts", raw_line)
+            if re.match(
+                r"(?i)^\s*(?:[-*]\s*)?(?:browser\s+evidence|final\s+browser\s+evidence|ui\s+assessment|visual\s+claim\s+verdicts?)\s*:\s*(?:n\s*/?\s*a|not\s+applicable)\b",
+                line,
+            ):
+                continue
+            browser_audit_lines.append(line)
+    if browser_audit_lines and any(
+        re.search(
+            r"(?i)\b(?:browser|playwright|chromium)\b[^\n]{0,160}"
+            r"\b(?:blocked|not\s+(?:run|executed)|could\s+not\s+(?:run|launch)|"
+            r"unable\s+to\s+(?:run|launch)|stale|predate[sd]?)\b",
+            line,
+        )
+        for line in browser_audit_lines
     ):
         findings.append("Fresh browser evidence was not produced.")
     return list(dict.fromkeys(findings))
@@ -285,34 +355,119 @@ _PROTECTED_SCOPE_RE = re.compile(
 _PATH_TOKEN_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]*")
 
 
-def _protected_scope_conflicts(ticket_context: str, result: str) -> list[dict[str, str]]:
-    """Detect a worker proposing destructive work the ticket explicitly forbids.
+_CONCRETE_DESTRUCTIVE_CMD_RE = re.compile(
+    r"""(?i)(?:^|[\s;&|\x60'"\(])(?:rm\s+-[a-z]*[rf][a-z]*|git\s+rm|mv\s+|unlink\s+|rmdir\s+)"""
+)
+_JSON_METADATA_LINE_RE = re.compile(
+    r'^\s*(?:\{.*\}|"[^"]+"\s*:|source_request\b|ticket_metadata\b)',
+    re.IGNORECASE,
+)
 
-    LLM validation is useful for judgment but must not approve an execution
-    contract that reverses an explicit preserve/do-not-delete instruction.
-    Path-shaped targets keep this deterministic and avoid guessing about prose.
+
+def _normalize_protected_target(raw_token: str) -> str:
+    token = raw_token.strip(chr(96) + chr(39) + chr(34) + ",;:()[]{}<>").lower()
+    while token.startswith("./"):
+        token = token[2:]
+    return token
+
+
+def _extract_protected_targets(ticket_context: str) -> set[str]:
+    """Extract explicit path targets governed by a preserve/do-not-touch instruction.
+
+    Skips serialized JSON / metadata lines and unrelated reference paths such as
+    ../references/... so prose or reference links never fabricate targets.
     """
     protected: set[str] = set()
     for line in str(ticket_context or "").splitlines():
-        if not _PROTECTED_SCOPE_RE.search(line):
+        stripped = line.strip()
+        if not stripped or _JSON_METADATA_LINE_RE.match(stripped):
             continue
-        for match in _PATH_TOKEN_RE.finditer(line):
-            token = match.group(0).strip("`'\"").lower()
-            if token:
+        for clause in re.split(r"[.;]+", stripped):
+            if not _PROTECTED_SCOPE_RE.search(clause):
+                continue
+            if "{" in clause and "}" in clause and '":' in clause:
+                continue
+            for match in _PATH_TOKEN_RE.finditer(clause):
+                end_idx = match.end()
+                if end_idx < len(clause) and clause[end_idx] == ",":
+                    continue
+                token = _normalize_protected_target(match.group(0))
+                if not token or token.startswith("../"):
+                    continue
+                if "references/" in token and not re.search(
+                    r"(?i)\b(?:do not|don't|must not|never|preserve|retain)\b[^,.;]{0,60}references/",
+                    clause,
+                ):
+                    continue
                 protected.add(token)
-                parts = [part for part in token.split("/") if part]
-                if parts:
-                    protected.add(parts[-1] + "/")
+    return protected
+
+
+def _path_matches_protected(file_path: str, target: str) -> bool:
+    norm_file = _normalize_protected_target(file_path).lstrip("/")
+    norm_target = _normalize_protected_target(target).lstrip("/")
+    if not norm_file or not norm_target:
+        return False
+    if norm_target.endswith("/"):
+        return norm_file.startswith(norm_target) or f"/{norm_target}" in f"/{norm_file}"
+    return (
+        norm_file == norm_target
+        or norm_file.startswith(norm_target + "/")
+        or f"/{norm_target}/" in f"/{norm_file}/"
+    )
+
+
+def _protected_scope_conflicts(
+    ticket_context: str,
+    result: str,
+    *,
+    touched_files: list[str] | tuple[str, ...] | None = None,
+    diff_text: str = "",
+) -> list[dict[str, str]]:
+    """Detect a worker modifying/deleting or proposing destructive work on a protected path.
+
+    Plain prose words such as video/audio or move/delete never trigger a conflict.
+    """
+    protected = _extract_protected_targets(ticket_context)
+    if not protected:
+        return []
 
     conflicts: list[dict[str, str]] = []
+    seen_targets: set[str] = set()
+
+    changed_paths: list[str] = [str(p).strip() for p in (touched_files or ()) if str(p).strip()]
+    if diff_text:
+        for m in re.finditer(r"^(?:\+\+\+|---)\s+[ab]/(.+)$", str(diff_text), re.MULTILINE):
+            path_val = m.group(1).strip()
+            if path_val and path_val != "/dev/null":
+                changed_paths.append(path_val)
+    for file_path in changed_paths:
+        for target in sorted(protected, key=len, reverse=True):
+            if _path_matches_protected(file_path, target):
+                key = f"file:{target}:{file_path}"
+                if key not in seen_targets:
+                    seen_targets.add(key)
+                    conflicts.append({
+                        "target": target,
+                        "proposal": f"Modified or deleted protected file: {file_path}"[:500],
+                    })
+                break
+
     for clause in re.split(r"[.;\n]+", str(result or "")):
         lowered = clause.lower()
-        if not _DESTRUCTIVE_SCOPE_RE.search(lowered):
+        prose_clean = re.sub(r"\b[a-z]+/[a-z]+\b", " ", lowered)
+        has_cmd = bool(_CONCRETE_DESTRUCTIVE_CMD_RE.search(lowered))
+        has_verb = bool(_DESTRUCTIVE_SCOPE_RE.search(prose_clean))
+        if not (has_cmd or has_verb):
             continue
         for target in sorted(protected, key=len, reverse=True):
-            if target not in lowered:
-                continue
             escaped = re.escape(target)
+            if target.endswith("/"):
+                target_pat = rf"""(?:^|[\s\x60'"\(])(?:\./)?{escaped}(?:[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)?(?=$|[\s\x60'"\),:;])"""
+            else:
+                target_pat = rf"""(?:^|[\s\x60'"\(])(?:\./)?{escaped}(?:/[A-Za-z0-9_.-]+)*(?=$|[\s\x60'"\),:;])"""
+            if not re.search(target_pat, lowered):
+                continue
             explicitly_safe = bool(
                 re.search(rf"\b(?:do not|don't|must not|never)\b[^.;]{{0,100}}{escaped}", lowered)
                 or re.search(rf"{escaped}[^.;]{{0,100}}\b(?:without|must not|do not|don't|never)\b", lowered)
@@ -323,7 +478,6 @@ def _protected_scope_conflicts(ticket_context: str, result: str) -> list[dict[st
             conflicts.append({"target": target, "proposal": clause.strip()[:500]})
             break
     return conflicts[:10]
-
 
 def _inspection_budget_violation(
     step_config: dict[str, Any], observed_tool_calls: int, *, complexity: str = "medium"
@@ -381,6 +535,9 @@ def _effective_wait_prompt(
     from distr.core.workflow.run_prompts import wait_prompt
     return wait_prompt("checkpoint", "the step paused for review", label=label, detail=str(result or "")[:280])
 
+
+
+_VALIDATION_CORRECTION_FEEDBACK_PREFIX = "The previous result failed deterministic validation."
 
 class StepRouter:
     """Decide what happens after a step completes.
@@ -673,8 +830,60 @@ class StepRouter:
                 ticket_context,
                 project_id=verify_project_id,
             )
-            protected_scope_conflicts = _protected_scope_conflicts(ticket_context, result)
-            release_hold_findings = _release_hold_findings(result, step_config)
+            touched_files_for_scope: list[str] = []
+            try:
+                exec_for_scope = latest_execution
+                if exec_for_scope is None and run_id is not None and step_id is not None:
+                    from distr.core.db.kanban import ProjectExecutionSession
+
+                    exec_for_scope = (
+                        db.query(ProjectExecutionSession)
+                        .filter(ProjectExecutionSession.run_id == int(run_id))
+                        .filter(ProjectExecutionSession.step_id == int(step_id))
+                        .order_by(ProjectExecutionSession.started_at.desc(), ProjectExecutionSession.id.desc())
+                        .first()
+                    )
+                if exec_for_scope is not None:
+                    pkt = json.loads(exec_for_scope.output_packet or "{}") or {}
+                    delta = pkt.get("workspace_state_delta") if isinstance(pkt, dict) else None
+                    if isinstance(delta, dict):
+                        for k in ("added", "modified", "deleted", "removed", "changed_files"):
+                            vals = delta.get(k)
+                            if isinstance(vals, list):
+                                touched_files_for_scope.extend(str(v) for v in vals if v)
+            except Exception:
+                logger.debug("Could not inspect touched files for protected scope check", exc_info=True)
+            protected_scope_conflicts = _protected_scope_conflicts(
+                ticket_context,
+                result,
+                touched_files=touched_files_for_scope,
+            )
+            run_touched_files = list(touched_files_for_scope)
+            if not run_touched_files and run_id is not None:
+                try:
+                    from distr.core.db.kanban import ProjectExecutionSession
+
+                    for sess in (
+                        db.query(ProjectExecutionSession)
+                        .filter(ProjectExecutionSession.run_id == int(run_id))
+                        .order_by(ProjectExecutionSession.id.desc())
+                        .limit(8)
+                        .all()
+                    ):
+                        pkt = json.loads(sess.output_packet or "{}") or {}
+                        delta = pkt.get("workspace_state_delta") if isinstance(pkt, dict) else None
+                        if isinstance(delta, dict):
+                            for k in ("added", "modified", "deleted", "removed", "changed_files"):
+                                vals = delta.get(k)
+                                if isinstance(vals, list):
+                                    run_touched_files.extend(str(v) for v in vals if v)
+                except Exception:
+                    logger.debug("Could not inspect run touched files for UI evidence check", exc_info=True)
+            release_hold_findings = _release_hold_findings(
+                result,
+                step_config,
+                touched_files=run_touched_files or None,
+            )
             host_browser_validation: dict[str, Any] = {}
             if release_hold_findings:
                 recovery_context = result
@@ -1246,7 +1455,21 @@ class StepRouter:
             step = db.query(AutoWorkflowStep).filter(
                 AutoWorkflowStep.id == step_id,
             ).first()
-            if not step or step.status != "waiting":
+            # AutoWorkflowStep rows are shared across parallel runs of the same
+            # workflow, so another run can overwrite step.status while this run
+            # is still legitimately waiting on step_id. Trust run.status and
+            # run.current_step_id when they agree.
+            step_matches_waiting_run = (
+                step is not None
+                and (
+                    step.status == "waiting"
+                    or (
+                        run.current_step_id is not None
+                        and int(run.current_step_id) == int(step_id)
+                    )
+                )
+            )
+            if not step_matches_waiting_run:
                 return {"action": "end_run", "status": "failed",
                         "error": "No waiting step found"}
 
@@ -1396,6 +1619,32 @@ class StepRouter:
             )
             return self._end_run(run, status="failed", warning="Infinite loop prevented")
 
+        # Per-run cycle and bounce guards: cap repeated step visits (4) and edge bounces (3).
+        try:
+            loop_data = json.loads(run.run_data or "{}") or {}
+        except Exception:
+            loop_data = {}
+        if not isinstance(loop_data, dict):
+            loop_data = {}
+        max_visits = int(loop_data.get("max_step_visits") or 4)
+        max_bounces = int(loop_data.get("max_edge_bounces") or 3)
+        step_visits = dict(loop_data.get("step_visit_counts") or {})
+        edge_bounces = dict(loop_data.get("edge_bounce_counts") or {})
+        next_key = str(next_step.id)
+        edge_key = f"{step.id}->{next_step.id}"
+        step_visits[next_key] = int(step_visits.get(next_key) or 0) + 1
+        edge_bounces[edge_key] = int(edge_bounces.get(edge_key) or 0) + 1
+        loop_data["step_visit_counts"] = step_visits
+        loop_data["edge_bounce_counts"] = edge_bounces
+        run.run_data = json.dumps(loop_data)
+        if step_visits[next_key] > max_visits or edge_bounces[edge_key] > max_bounces:
+            reason = (
+                f"Workflow loop/cycle cap reached: step {next_step.id} visited {step_visits[next_key]}x "
+                f"(cap {max_visits}), edge {edge_key} traversed {edge_bounces[edge_key]}x (cap {max_bounces})."
+            )
+            logger.warning("Run %s terminated: %s", run.id, reason)
+            return self._end_run(run, status="failed", warning=reason)
+
         # Advance
         run.current_step_id = next_step.id
         return {
@@ -1435,6 +1684,13 @@ class StepRouter:
                     and int(correction.get("step_id") or 0) == int(step.id)
                 ):
                     run_data.pop("last_validation_correction", None)
+                    # The correction text was stored as run feedback for the retry of
+                    # THIS step only. Leaving it behind made later steps (e.g. the
+                    # implementation step) treat "return a replacement report; do not
+                    # repeat the repository scan" as their instruction.
+                    stale_feedback = str(run_data.get("feedback") or "")
+                    if stale_feedback.startswith(_VALIDATION_CORRECTION_FEEDBACK_PREFIX):
+                        run_data.pop("feedback", None)
                 run.run_data = json.dumps(run_data)
             return None
         max_retries = max(0, int(getattr(step, "max_retries", 0) or 0))

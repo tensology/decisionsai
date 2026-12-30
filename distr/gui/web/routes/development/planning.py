@@ -378,7 +378,7 @@ def register_routes(router, templates):
     @router.put("/workflows/studio/plan-workspaces/{workspace_id}/interface-layout")
     async def plan_interface_layout_save(workspace_id: int, data: PlanInterfaceLayoutRequest):
         from distr.core.planning.iface_shots import save_interface_layout
-        return await _plan_call(save_interface_layout, workspace_id, nodes=data.nodes)
+        return await _plan_call(save_interface_layout, workspace_id, nodes=data.nodes, notes=data.notes)
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/capture-config")
     async def plan_capture_config_get(workspace_id: int):

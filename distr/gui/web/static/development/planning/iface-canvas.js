@@ -1,5 +1,5 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261227-altitude-p1';
+import { SHAPE_KIND, layoutIface, storyboardOrder, NODE, NOTE, cleanNotes, noteDropTarget } from './iface-model.js?v=20270111-notes1';
 import { shapeGlyph } from './flow-nodes.js?v=20261212-still-fades';
 import { esc, availableBottom, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { Bound } from './canvas-gfx/bound.js?v=20261213-affine-canvas';
@@ -19,6 +19,30 @@ import { findSpatialNeighbor } from './sitemap-tree-layout.js?v=20261213-affine-
 const MIN_ZOOM = 0.05, MAX_ZOOM = 2;
 const STAR_PATH = 'M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z';
 const icon = (d) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+// Flow arrows are labelled by type. Site-wide menu links (chrome, or "nav" links from the flow map) stay hidden
+// until the show-all toggle is on, so the default view is readable.
+export const FLOW_LABELS_PUBLIC = { navigation: 'navigation', form: 'form submit', redirect: 'redirect', auth: 'auth gate', success: 'success', failure: 'failure' };
+export const FLOW_TYPES = ['navigation', 'form', 'redirect', 'auth', 'success', 'failure'];
+export function classifyFlowEdge(e) {
+    if (!e || e.kind === 'parent' || e.kind === 'sequence' || e.derived) return '';
+    const kind = String(e.kind || '').toLowerCase();
+    const label = String(e.label || '').trim();
+    if (kind === 'auth' || kind === 'gate' || /\bauth\b/i.test(label) || /sign-in required|authentication boundary/i.test(label)) return 'auth';
+    if (kind === 'success' || /^success\b/i.test(label)) return 'success';
+    if (kind === 'failure' || kind === 'error' || /^(failure|error)\b/i.test(label)) return 'failure';
+    if (kind === 'redirect' || /^redirect\b/i.test(label) || /^(HTTP\s*\d{3}|client redirect)\b/i.test(label)) return 'redirect';
+    if (kind === 'form' || /^form\b/i.test(label) || /^(POST|PUT|PATCH|DELETE)\b/.test(label)) return 'form';
+    return 'navigation';
+}
+export function flowEdgeLabel(e, flow = classifyFlowEdge(e)) {
+    const label = String(e?.label || '').trim();
+    if (!flow) return label;
+    if (flow === 'form' && label) return label.slice(0, 40);
+    if (!label) return FLOW_LABELS_PUBLIC[flow];
+    if (flow === 'navigation') return label.slice(0, 40);
+    return `${FLOW_LABELS_PUBLIC[flow]} · ${label}`.slice(0, 48);
+}
 
 // Storyboard shot cards (isStoryboard boards only) also take: onReorder(orderedKeys), onOpenShot(node),
 // focusKey. Each returns a promise; a rejection rolls the card back (the host shows the error).
@@ -41,6 +65,8 @@ export function createIfaceCanvas(opts) {
     const collapsedKeys = new Set(opts.collapsed || []);
     let frames = Array.isArray(opts.frames) ? opts.frames.map((f) => ({ ...f })) : [];
     let selectedFrameId = null;
+    const notesEnabled = !stripMode && !isStoryboard && typeof opts.onNotesChange === 'function';
+    let notes = notesEnabled ? cleanNotes(opts.notes) : [];
     let presentState = null; // { index, order }
     const readPref = (k, fallback = false) => { try { const v = localStorage.getItem(k); return v == null ? fallback : v === '1'; } catch { return fallback; } };
     const writePref = (k, val) => { try { localStorage.setItem(k, val ? '1' : '0'); } catch {} };
@@ -58,7 +84,7 @@ export function createIfaceCanvas(opts) {
     el.dataset.altitude = altitude;
     el.innerHTML = `<div class="erd-body">
         <div class="erd-viewport iface-viewport" tabindex="0" role="application" aria-label="${isStoryboard ? 'Storyboard' : 'Interfaces'} canvas: arrow keys pan, plus and minus zoom, Tab to the ${itemNoun}s${layout.large ? ', then use arrow keys to browse' : ''}">
-            <div class="erd-stage"><div class="iface-frames" aria-label="${isStoryboard ? 'Scenes' : 'Journey frames'}"></div><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="${isStoryboard ? 'Shots' : 'Pages'}"></div><svg class="iface-guides" aria-hidden="true"></svg><div class="iface-ghost-layer" aria-hidden="true"></div><div class="iface-marquee" hidden aria-hidden="true"></div></div>
+            <div class="erd-stage"><div class="iface-frames" aria-label="${isStoryboard ? 'Scenes' : 'Journey frames'}"></div><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="${isStoryboard ? 'Shots' : 'Pages'}"></div><div class="iface-notes" aria-label="Sticky notes"></div><svg class="iface-guides" aria-hidden="true"></svg><div class="iface-ghost-layer" aria-hidden="true"></div><div class="iface-marquee" hidden aria-hidden="true"></div></div>
         </div>
         ${stripMode ? `<button type="button" class="iface-strip-arrow iface-strip-prev" data-strip="-1" aria-label="Scroll frames left" title="Scroll frames left" hidden>${icon('M10 3 5 8l5 5')}</button><button type="button" class="iface-strip-arrow iface-strip-next" data-strip="1" aria-label="Scroll frames right" title="Scroll frames right" hidden>${icon('M6 3l5 5-5 5')}</button>` : ''}
         <div class="iface-multi-bar" role="toolbar" aria-label="Multi-selection actions" hidden>
@@ -108,6 +134,7 @@ export function createIfaceCanvas(opts) {
             ${stripMode ? '' : `<button type="button" class="erd-dock-button" data-iface="export-png" aria-label="Export full sitemap PNG" title="Export full sitemap as PNG">${icon('M8 2.5v8M5 7.5l3 3 3-3M3 12.5h10')}</button>`}
             <span data-iface="advanced-slot"></span>
             ${stripMode ? '' : `<button type="button" class="erd-dock-button erd-dock-wide iface-orphans-btn" data-iface="orphans" aria-haspopup="dialog" title="Inspect, restore, or prune stale and orphan screens"${(model.orphans || []).length ? '' : ' hidden'}><span class="iface-orphan-dot" aria-hidden="true"></span><span class="erd-dock-label erd-dock-label-keep" data-orphans-label>${(model.orphans || []).length} stale/orphan</span></button>`}
+            ${notesEnabled ? `<button type="button" class="erd-dock-button erd-dock-wide" data-iface="add-note" aria-label="Add sticky note" title="Add a sticky note">${icon('M3 3h10v10H3zM6 3v10')}<span class="erd-dock-label">Note</span></button>` : ''}
             <span class="erd-dock-divider" data-iface="count-divider" hidden aria-hidden="true"></span>
             <span class="iface-map-status" data-iface="page-count" hidden></span>
         </div>
@@ -130,6 +157,7 @@ export function createIfaceCanvas(opts) {
     const $ = (s) => el.querySelector(s);
     const viewport = $('.erd-viewport'), stage = $('.erd-stage'), nodesEl = $('.iface-nodes'), lanesEl = $('.iface-lanes'), lines = $('.iface-lines'), panel = $('.iface-panel');
     const framesEl = $('.iface-frames'), guidesEl = $('.iface-guides'), ghostLayer = $('.iface-ghost-layer'), marqueeEl = $('.iface-marquee');
+    const notesEl = $('.iface-notes');
     const multiBar = $('.iface-multi-bar'), presentBar = $('.iface-present-bar');
     const groupTabsEl = $('.iface-group-tabs');
     const quickAddEl = $('.iface-quick-add');
@@ -217,7 +245,7 @@ export function createIfaceCanvas(opts) {
     nodesEl.innerHTML = orderedNodes.map((n) => {
         const part = n.lane === 'ajax' || n.kind === 'endpoint';
         const isFrameCard = isFrame(n);
-        const comment = !isFrameCard && n.note && n.kind !== 'endpoint' ? `<small class="iface-note" title="${esc(n.note)}">${esc(n.note)}</small>` : '';
+        const comment = !isFrameCard && n.note && n.kind !== 'endpoint' ? `<div class="iface-card-note" data-note-for="${esc(n.key)}"><small class="iface-note" title="${esc(n.note)}">${esc(n.note)}</small></div>` : '';
         const thumb = part || n.quiet || n.lane === 'guidance' ? '' : miniStencilHtml(n);
         const method = part && n.method ? `<span class="iface-part-method">${esc(n.method)}</span>` : '';
         const route = esc(n.route || (n.lane === 'guidance' ? 'guidance' : 'no route'));
@@ -247,12 +275,159 @@ export function createIfaceCanvas(opts) {
             ${isFrame(n) ? ` title="${esc(frameLabel(n))}"` : ''} aria-label="${isFrame(n) ? esc(frameLabel(n)) : esc(`${n.label}${n.method ? `, ${n.method}` : ''}${n.route ? `, ${n.route}` : ''}${n.note ? `. ${n.note}` : ''}. ${kind}${accessOpen ? ', open' : ', needs a login'}${n.screenId ? '' : ', no page outline yet'}. Enter opens.`)}"
             style="transform: translate(${n.x}px, ${n.y}px); width: ${n.w}px; height: ${n.h}px">
             ${isFrameCard ? '' : `<header class="erd-table-head iface-node-head">${healthDot}<span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>`}
-            ${endpoint ? '' : method}${thumb}${comment}${isFrameCard ? '' : `<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : `<span class="iface-route-path">${route}</span>${sourceTag}`}</small>`}
+            ${endpoint ? '' : method}${thumb}${isFrameCard ? '' : `<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : `<span class="iface-route-path">${route}</span>${sourceTag}`}</small>`}${comment}
             ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Drag to link from ${esc(n.label)}" title="Drag to link to another page">+</button>` : ''}
             ${collapseBtn}${branchHandles}
         </div>`;
     }).join('');
     const byKeyEl = new Map([...nodesEl.querySelectorAll('[data-node]')].map((n) => [n.dataset.node, n]));
+
+    // ---- sticky notes: free annotations kept out of page counts -------------------------------------
+    const noteEls = new Map();
+    const noteSaveTimers = new Map();
+    const placeNote = (note) => {
+        const card = noteEls.get(note.id);
+        if (!card) return;
+        card.style.transform = `translate(${note.x}px, ${note.y}px)`;
+        card.style.width = `${NOTE.w}px`;
+    };
+    const growNoteText = (ta) => {
+        if (!ta) return;
+        ta.style.height = 'auto';
+        ta.style.height = `${Math.max(44, Math.min(150, ta.scrollHeight))}px`;
+    };
+    function persistNotes() {
+        if (!notesEnabled) return;
+        // Keep in-memory drafts (including a still-empty note just dragged) so typing later
+        // enriches the same object instead of an orphaned clone the next save would drop.
+        opts.onNotesChange?.(cleanNotes(notes));
+    }
+    function scheduleNoteSave(id) {
+        clearTimeout(noteSaveTimers.get(id));
+        noteSaveTimers.set(id, setTimeout(() => { noteSaveTimers.delete(id); persistNotes(); }, 450));
+    }
+    function removeNote(note) {
+        clearTimeout(noteSaveTimers.get(note.id));
+        noteSaveTimers.delete(note.id);
+        notes = notes.filter((item) => item.id !== note.id);
+        const card = noteEls.get(note.id);
+        if (card) card.remove();
+        noteEls.delete(note.id);
+        persistNotes();
+    }
+    function startNoteDrag(event, note, card) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const zoom = view?.zoom || 1;
+        const startX = event.clientX, startY = event.clientY;
+        const originX = note.x, originY = note.y;
+        let moved = false;
+        const onMove = (ev) => {
+            const dx = ev.clientX - startX, dy = ev.clientY - startY;
+            if (!moved && Math.hypot(dx, dy) < 3) return;
+            moved = true;
+            note.x = Math.round((originX + dx / zoom) * 100) / 100;
+            note.y = Math.round((originY + dy / zoom) * 100) / 100;
+            placeNote(note);
+        };
+        const finish = (ev) => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            card.style.pointerEvents = '';
+            card.classList.remove('iface-note-dragging');
+            if (!moved) return;
+            // Hit-test rendered boxes with the dragged note excluded and pointer-events off, so
+            // the note itself can never mask the page card it is dropped onto.
+            const boxes = [];
+            byKeyEl.forEach((nodeEl, key) => {
+                if (nodeEl.hidden) return;
+                const r = nodeEl.getBoundingClientRect();
+                boxes.push({ id: key, x: r.left, y: r.top, w: r.width, h: r.height });
+            });
+            noteEls.forEach((noteEl, id) => {
+                if (id === note.id || !noteEl.isConnected) return;
+                const r = noteEl.getBoundingClientRect();
+                boxes.push({ id: `note:${id}`, x: r.left, y: r.top, w: r.width, h: r.height });
+            });
+            const target = noteDropTarget(boxes, { x: ev.clientX, y: ev.clientY }, note.id);
+            const targetNode = target && !String(target).startsWith('note:') ? model.byKey.get(target) : null;
+            if (targetNode) {
+                note.x = Math.round(targetNode.x + targetNode.w + 16);
+                note.y = Math.round(targetNode.y);
+                placeNote(note);
+            }
+            persistNotes();
+        };
+        card.style.pointerEvents = 'none';
+        card.classList.add('iface-note-dragging');
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+    }
+    function appendNote(note) {
+        const card = document.createElement('article');
+        card.className = 'iface-sticky-note';
+        card.dataset.noteId = note.id;
+        card.setAttribute('aria-label', 'Sticky note');
+        card.innerHTML = `<header class="iface-note-head" data-note-drag><span class="iface-note-grip" aria-hidden="true">⋮⋮</span><span class="iface-note-title">Note</span><button type="button" class="iface-note-del" data-note-delete aria-label="Delete note" title="Delete note">×</button></header><textarea class="iface-note-text" rows="2" maxlength="${NOTE.maxText}" placeholder="Write a note…" aria-label="Sticky note text"></textarea>`;
+        const ta = card.querySelector('.iface-note-text');
+        ta.value = note.text;
+        card.querySelector('[data-note-drag]').addEventListener('pointerdown', (ev) => {
+            if (ev.target.closest('[data-note-delete]')) return;
+            startNoteDrag(ev, note, card);
+        });
+        card.querySelector('[data-note-delete]').addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            removeNote(note);
+        });
+        card.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        ta.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        ta.addEventListener('keydown', (ev) => ev.stopPropagation());
+        ta.addEventListener('input', () => {
+            note.text = ta.value;
+            growNoteText(ta);
+            scheduleNoteSave(note.id);
+        });
+        ta.addEventListener('blur', () => {
+            clearTimeout(noteSaveTimers.get(note.id));
+            noteSaveTimers.delete(note.id);
+            if (!ta.value.trim()) { removeNote(note); return; }
+            note.text = ta.value.trim();
+            ta.value = note.text;
+            growNoteText(ta);
+            persistNotes();
+        });
+        notesEl.append(card);
+        noteEls.set(note.id, card);
+        placeNote(note);
+        requestAnimationFrame(() => growNoteText(ta));
+        return card;
+    }
+    function renderNotes() {
+        if (!notesEl) return;
+        notesEl.replaceChildren();
+        noteEls.clear();
+        if (!notesEnabled) return;
+        for (const note of notes) appendNote(note);
+    }
+    function addNoteAt(x, y) {
+        if (!notesEnabled) return;
+        const cascade = (notes.length % 5) * 22;
+        const note = {
+            id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            text: '',
+            x: Math.round(x + cascade),
+            y: Math.round(y + cascade),
+        };
+        notes = [...notes, note];
+        const card = appendNote(note);
+        requestAnimationFrame(() => card.querySelector('textarea')?.focus());
+    }
+    renderNotes();
+
     function rebuildSpatialGrid() {
         spatialGrid.clear();
         const hidden = layout.hiddenKeys || new Set();
@@ -367,15 +542,8 @@ export function createIfaceCanvas(opts) {
     }
     // Flow arrows are labelled by type. Site-wide menu links (chrome, or "nav" links from the flow map) stay hidden
     // until the show-all toggle is on, so the default view is readable.
-    const FLOW_LABELS = { navigation: 'navigation', form: 'form submit', redirect: 'redirect', auth: 'auth gate' };
-    function flowType(e) {
-        if (e.kind === 'parent' || e.kind === 'sequence' || e.derived) return '';
-        const label = String(e.label || '');
-        if (e.kind === 'auth' || /\bauth/i.test(label)) return 'auth';
-        if (e.kind === 'redirect' || /^redirect\b/i.test(label)) return 'redirect';
-        if (/^form\b/i.test(label)) return 'form';
-        return 'navigation';
-    }
+    const FLOW_LABELS = FLOW_LABELS_PUBLIC;
+    function flowType(e) { return classifyFlowEdge(e); }
     const isGuidanceLink = (e) => [e.from, e.to].some((k) => model.byKey.get(k)?.lane === 'guidance');
     const isMenuLink = (e) => e.kind !== 'parent' && (Boolean(e.chrome) || /^nav\b/i.test(String(e.label || '')));
     function drawEdges() {
@@ -386,7 +554,7 @@ export function createIfaceCanvas(opts) {
         lines.setAttribute('height', String(layout.height + 80));
         edgeMidpoints.clear();
         const allEdges = [...model.edges, ...derived];
-        lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker>${['navigation', 'form', 'redirect', 'auth'].map((t) => `<marker id="iface-arrow-${t}" class="iface-arrow-${t}" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L10,5.5 L1,10 L3.2,5.5 z"/></marker>`).join('')}</defs>` +
+        lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker>${FLOW_TYPES.map((t) => `<marker id="iface-arrow-${t}" class="iface-arrow-${t}" markerWidth="11" markerHeight="11" refX="9" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1,1 L10,5.5 L1,10 L3.2,5.5 z"/></marker>`).join('')}</defs>` +
             allEdges.map((e, idx) => {
                 const a = model.byKey.get(e.from), b = model.byKey.get(e.to);
                 if (!a || !b || hidden.has(a.key) || hidden.has(b.key)) return '';
@@ -424,7 +592,7 @@ export function createIfaceCanvas(opts) {
                 }
                 const isSelected = selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to;
                 const flow = flowType(e);
-                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" ${flow ? `data-flow="${flow}" ` : ''}${isMenuLink(e) || isGuidanceLink(e) ? 'data-menu="yes" ' : ''}${e.derived ? '' : `data-edge-index="${idx}" `}${joined.has(e) ? 'data-seq="true" ' : ''}data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}" data-mid-x="${mid[0]}" data-mid-y="${mid[1]}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="${flow ? `url(#iface-arrow-${flow})` : 'url(#iface-arrow)'}"/>${flow ? `<text class="iface-edge-type" x="${mid[0]}" y="${mid[1] - 6}">${FLOW_LABELS[flow]}</text>` : e.label ? `<text x="${mid[0]}" y="${mid[1] - 6}">${esc(e.label)}</text>` : ''}</g>`;
+                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" ${flow ? `data-flow="${flow}" ` : ''}${isMenuLink(e) || isGuidanceLink(e) ? 'data-menu="yes" ' : ''}${e.derived ? '' : `data-edge-index="${idx}" `}${joined.has(e) ? 'data-seq="true" ' : ''}data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}" data-mid-x="${mid[0]}" data-mid-y="${mid[1]}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="${flow ? `url(#iface-arrow-${flow})` : 'url(#iface-arrow)'}"/>${flow ? `<text class="iface-edge-type" x="${mid[0]}" y="${mid[1] - 6}">${esc(flowEdgeLabel(e, flow))}</text>` : e.label ? `<text x="${mid[0]}" y="${mid[1] - 6}">${esc(e.label)}</text>` : ''}</g>`;
             }).join('');
         labelsPlaced = false;
         const els = [...lines.querySelectorAll('.iface-edge')];
@@ -650,6 +818,7 @@ export function createIfaceCanvas(opts) {
         };
         const hidden = layout.hiddenKeys || new Set();
         for (const node of model.nodes || []) if (!hidden.has(node.key)) include(node.x, node.y, node.w, node.h);
+        for (const note of notes) include(note.x, note.y, NOTE.w, 84);
         if (!Number.isFinite(minX)) return { x: -14, y: -4, w: (layout.width || 0) + 28, h: (layout.height || 0) + 18 };
         return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
     }
@@ -1995,6 +2164,14 @@ export function createIfaceCanvas(opts) {
 
     const act = {
         'add-page': () => opts.onAddPage?.($('[data-iface="add-page"]')),
+        'add-note': () => {
+            if (!notesEnabled) return;
+            const zoom = view?.zoom || 1;
+            const vw = viewport.clientWidth || 800, vh = viewport.clientHeight || 500;
+            const x = ((vw / 2) - (view?.x || 0)) / zoom - NOTE.w / 2;
+            const y = ((vh / 2) - (view?.y || 0)) / zoom - 40;
+            addNoteAt(x, y);
+        },
         'add-assets': () => opts.onAddAssets?.(),
         'add-endpoint': () => opts.onAddEndpoint?.($('[data-iface="add-endpoint"]')),
         orphans: () => openOrphansDrawer($('[data-iface="orphans"]')),
@@ -2300,6 +2477,6 @@ export function createIfaceCanvas(opts) {
             const focusNode = opts.focusKey && byKeyEl.get(opts.focusKey);
             if (focusNode) { setActivePage(opts.focusKey); quietFocus = true; focusNode.focus({ preventScroll: true }); quietFocus = false; }
         },
-        destroy() { resizeObserver?.disconnect(); window.removeEventListener('resize', onResize); cancelAnimationFrame(frame); cancelAnimationFrame(raf); cancelAnimationFrame(viewAnim); hydrateVisibleMiniStencils.cancel(); clearTimeout(clickTimer); el.remove(); },
+        destroy() { resizeObserver?.disconnect(); window.removeEventListener('resize', onResize); cancelAnimationFrame(frame); cancelAnimationFrame(raf); cancelAnimationFrame(viewAnim); hydrateVisibleMiniStencils.cancel(); clearTimeout(clickTimer); const hadPendingNotes = noteSaveTimers.size > 0; for (const timer of noteSaveTimers.values()) clearTimeout(timer); noteSaveTimers.clear(); if (hadPendingNotes) persistNotes(); el.remove(); },
     };
 }

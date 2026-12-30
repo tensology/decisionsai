@@ -139,6 +139,18 @@ def _handle_run_briefing_response(
             run.run_data = json.dumps(run_data)
             db.commit()
 
+    try:
+        from distr.core.workflow.interactions import record_run_briefing_confirmation
+
+        record_run_briefing_confirmation(
+            run_id,
+            source="continue_api",
+            response_text=(optional_input or "").strip() or "confirmed",
+            resolver_id="workflow_continue",
+        )
+    except Exception:
+        _d().logger.warning("Could not record run_briefing confirmation for run %s", run_id, exc_info=True)
+
     os.environ["DECISIONS_WORKFLOW_ID"] = str(workflow_id)
     _d().record_workflow_chat_event(
         run_id,
@@ -277,7 +289,7 @@ def _resume_worker_needs_input(run_id: int, feedback: str, *, expected_checkpoin
         if not run or run.status != "waiting" or not run.current_step_id:
             return {"error": "No worker question is waiting", "status_code": 409}
         step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == int(run.current_step_id)).first()
-        if not step or step.status != "waiting":
+        if not step:
             return {"error": "No waiting step found", "status_code": 409}
         try:
             run_data = json.loads(run.run_data or "{}") or {}
@@ -392,6 +404,32 @@ def restart_resume_block_reason(db, run, data) -> str:
         return "The previous checkpoint decision could not be confirmed. Review the run history."
     if data.get('pending_route_approval'):
         return 'The interrupted step was already waiting for route approval. Review the run history.'
+    # A start approval (run_briefing) that was never confirmed must not be
+    # skipped by restart recovery, even if the run row says running (for
+    # example a run interrupted before its first step). Confirmed briefings
+    # are recorded with resolved_action on their interaction.
+    try:
+        from sqlalchemy import text as _sql_text
+
+        briefing_rows = db.execute(
+            _sql_text(
+                "SELECT resolved_action FROM workflow_interactions "
+                "WHERE run_id=:run_id AND kind='run_briefing'"
+            ),
+            {"run_id": int(run.id)},
+        ).fetchall()
+    except Exception:
+        briefing_rows = []
+    if briefing_rows and not any(
+        str(row[0] or "").strip().lower() in {"confirm", "approve", "continue"} for row in briefing_rows
+    ):
+        started_any = (
+            db.query(ProjectExecutionSession.id)
+            .filter(ProjectExecutionSession.run_id == run.id)
+            .first()
+        )
+        if not started_any:
+            return "The start approval (run briefing) was never confirmed. Review and confirm it before the run starts."
     if (recovery.get("interrupted_waiting_kind") not in (None, "", "restart_recovery")
             or data.get("human_intervention_state") == "needs_human_input"):
         return "The interrupted step was already waiting for a decision. Review the run history."
@@ -497,7 +535,7 @@ def continue_waiting_step(
             if not run or run.status != "waiting" or not run.current_step_id:
                 return {"error": "No approval is waiting", "status_code": 409}
             step = db.get(AutoWorkflowStep, run.current_step_id)
-            if not step or step.status != "waiting":
+            if not step:
                 return {"error": "No waiting step found", "status_code": 409}
             try:
                 run_data = json.loads(run.run_data or "{}")
@@ -710,7 +748,7 @@ def continue_waiting_step(
         step = db.query(AutoWorkflowStep).filter(
             AutoWorkflowStep.id == run.current_step_id,
         ).first()
-        if not step or step.status != "waiting":
+        if not step or run.status != "waiting":
             return {"error": "No waiting step found", "status_code": 409}
         step_id = step.id
 
@@ -1197,6 +1235,18 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 updated_packet["summary"] = str(run_data["terminal_warning"])
             run_data["result_packet"] = updated_packet
             run.run_data = json.dumps(run_data)
+        if status in ("completed", "failed", "cancelled"):
+            try:
+                from distr.core.db.orchestrator import OrchestratorCorrectionAttempt
+                _cancel_ts = _d().utc_now_naive()
+                for _oca in db.query(OrchestratorCorrectionAttempt).filter(
+                    OrchestratorCorrectionAttempt.run_id == int(run_id),
+                    OrchestratorCorrectionAttempt.status == "queued",
+                ).all():
+                    _oca.status = "cancelled"
+                    _oca.completed_at = _cancel_ts
+            except Exception:
+                pass
         # Publish terminal run state and its human-visible ticket lifecycle in
         # one transaction.  Previously the run became ``completed`` first and
         # the ticket moved to QA later in ``_finalize_terminal_run``. Pollers
@@ -1291,6 +1341,14 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                             if has_canonical_contract(ticket):
                                 raise ValidationBlocked("P0: The linked worker did not move the ticket to In Progress.")
                             move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
+                        _record_workflow_qa_evidence_packet(
+                            db,
+                            ticket,
+                            run,
+                            run_data,
+                            board_id=board_id,
+                            project_id=run_data.get("project_id"),
+                        )
                         move_ticket_to_delivery_lane(
                             db, int(ticket_id), "QA", raise_on_validation_failure=True,
                         )
@@ -1488,3 +1546,218 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
     _d()._finalize_terminal_run(run_id, workflow_id, status)
     _d()._clear_workflow_env()
     return True
+
+
+def _verify_independent_qa_evidence(db, run, run_data: dict[str, Any]) -> dict[str, Any] | None:
+    """Independently verify that the run's review cleared and tests passed.
+
+    Returns a structured evidence dict to attach to ``workflow_qa_evidence``
+    only when durable DB records prove BOTH:
+      1. The latest independent review step result passed with no hold findings
+         and no failing orchestrator validation verdict.
+      2. Concrete passing test/check evidence was recorded and no subsequent
+         execution session failed.
+    Returns ``None`` (fail-closed) otherwise so no QA receipt is written and
+    G1 holds.
+    """
+    import re
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflowStep, AutoWorkflowStepResult
+    from distr.core.workflow.router import _release_hold_findings
+
+    steps = (
+        db.query(AutoWorkflowStep)
+        .filter(AutoWorkflowStep.workflow_id == int(run.workflow_id))
+        .all()
+        if run.workflow_id
+        else []
+    )
+    review_step_ids: set[int] = set()
+    for s in steps:
+        cfg = {}
+        try:
+            cfg = json.loads(s.config or "{}") if isinstance(s.config, str) else (s.config or {})
+        except Exception:
+            cfg = {}
+        role = str((cfg if isinstance(cfg, dict) else {}).get("step_role") or "").strip().lower()
+        name_low = str(s.name or "").strip().lower()
+        if role in {"review", "validation"} or "independently review" in name_low or "review and validate" in name_low:
+            review_step_ids.add(int(s.id))
+    if not review_step_ids:
+        return None
+
+    latest_review = (
+        db.query(AutoWorkflowStepResult)
+        .filter(
+            AutoWorkflowStepResult.run_id == int(run.id),
+            AutoWorkflowStepResult.step_id.in_(review_step_ids),
+        )
+        .order_by(AutoWorkflowStepResult.id.desc())
+        .first()
+    )
+    if latest_review is None or str(latest_review.status or "").strip().lower() != "passed":
+        return None
+
+    review_text = str(latest_review.agent_response or "").strip()
+    if not review_text:
+        return None
+    if _release_hold_findings(review_text, {"step_role": "review"}):
+        return None
+
+    # If an orchestrator validation record exists for this review step, it must pass.
+    try:
+        from distr.core.db.orchestrator import OrchestratorValidationRecord
+
+        val_rec = (
+            db.query(OrchestratorValidationRecord)
+            .filter(
+                OrchestratorValidationRecord.run_id == int(run.id),
+                OrchestratorValidationRecord.step_id == int(latest_review.step_id),
+            )
+            .order_by(OrchestratorValidationRecord.id.desc())
+            .first()
+        )
+        if val_rec is not None and str(val_rec.verdict or "").strip().lower() != "pass":
+            return None
+    except Exception:
+        pass
+
+    # Check latest execution session for the review step and overall run tail.
+    review_session = (
+        db.query(ProjectExecutionSession)
+        .filter(
+            ProjectExecutionSession.run_id == int(run.id),
+            ProjectExecutionSession.step_id == int(latest_review.step_id),
+        )
+        .order_by(ProjectExecutionSession.id.desc())
+        .first()
+    )
+    if review_session is not None and (
+        str(review_session.status or "").strip().lower() != "completed" or bool(str(review_session.error or "").strip())
+    ):
+        return None
+
+    latest_session = (
+        db.query(ProjectExecutionSession)
+        .filter(ProjectExecutionSession.run_id == int(run.id))
+        .order_by(ProjectExecutionSession.id.desc())
+        .first()
+    )
+    if latest_session is not None and str(latest_session.status or "").strip().lower() in {
+        "failed", "blocked", "error", "timed_out",
+    }:
+        return None
+
+    # Require concrete passing test/check evidence in the passed review (or polish) output
+    # and reject explicit failing test results in ticket scope.
+    evidence_texts = [review_text]
+    if review_session is not None and review_session.output_packet:
+        evidence_texts.append(str(review_session.output_packet))
+    combined = "\n".join(evidence_texts)
+
+    # Reject if tests explicitly failed without being marked pre-existing/out-of-scope.
+    for line in review_text.splitlines():
+        low = line.lower()
+        if re.search(r"\b[1-9]\d*\s+failed\b|\btests?\s+failed\b|\bpytest\s+failed\b", low):
+            if not any(tok in low for tok in ("pre-existing", "preexisting", "out-of-scope", "out of scope", "unrelated")):
+                return None
+
+    passed_matches = [
+        line.strip()[:220]
+        for line in review_text.splitlines()
+        if re.search(r"(?i)\b(?:[1-9]\d*\s+passed|tests?\s+passed|all\s+\d+\s+.*passed|checks?\s+passed)\b", line)
+    ]
+    if not passed_matches:
+        return None
+
+    return {
+        "review_step_id": int(latest_review.step_id),
+        "review_step_result_id": int(latest_review.id),
+        "review_session_id": int(review_session.id) if review_session is not None else None,
+        "review_status": "passed",
+        "test_evidence": passed_matches[:5],
+    }
+
+
+def _record_workflow_qa_evidence_packet(
+    db,
+    ticket,
+    run,
+    run_data: dict[str, Any],
+    *,
+    board_id: int | None,
+    project_id: int | None,
+) -> dict[str, Any] | None:
+    """Write a signed QA evidence receipt ONLY after independent review + test checks pass.
+
+    Fail-closed: if the run has no passed independent review, has open blockers,
+    or lacks passing test evidence (or has failed ticket tests), no receipt is
+    written and G1 holds.
+    """
+    import subprocess
+    from distr.core.db.kanban import KanbanBoard, KanbanTicket
+    from distr.core.db.projects import Project
+    from distr.core.kanban.canonical_launch import has_canonical_contract
+    from distr.core.kanban.released_evidence import record_verified_release
+    from distr.core.kanban.validation import inspect_ticket_validation
+
+    if not isinstance(ticket, KanbanTicket) or has_canonical_contract(ticket):
+        return None
+    resolved_board_id = board_id or (ticket.lane.board_id if ticket.lane else None)
+    board = db.get(KanbanBoard, int(resolved_board_id)) if resolved_board_id else None
+    resolved_project_id = (
+        project_id
+        or ticket.linked_project_id
+        or (board.default_project_id if board else None)
+        or run_data.get("project_id")
+    )
+    if not resolved_board_id or not resolved_project_id:
+        return None
+    if inspect_ticket_validation(ticket.id, board_id=int(resolved_board_id), project_id=int(resolved_project_id)) is not None:
+        return None
+
+    verified = _verify_independent_qa_evidence(db, run, run_data)
+    if verified is None:
+        return None
+
+    project = db.get(Project, int(resolved_project_id))
+    if project is None or not project.folder_location:
+        return None
+    rev_proc = subprocess.run(
+        ["git", "-C", str(project.folder_location), "rev-parse", "HEAD"],
+        capture_output=True, text=True, timeout=8, check=False,
+    )
+    revision = (rev_proc.stdout or "").strip()
+    if rev_proc.returncode != 0 or len(revision) != 40:
+        return None
+    try:
+        notes = json.loads(ticket.context_notes or "{}")
+    except (TypeError, ValueError):
+        notes = {}
+    if not isinstance(notes, dict):
+        notes = {}
+    summary = str(
+        (run_data.get("result_packet") or {}).get("summary")
+        or run_data.get("step_review_result")
+        or f"Workflow run {run.id} passed independent review and tests."
+    ).strip()[:1200]
+    notes["workflow_qa_evidence"] = {
+        "run_id": int(run.id),
+        "workflow_id": int(run.workflow_id) if run.workflow_id else None,
+        "revision": revision,
+        "worktree_status": str(run_data.get("worktree_status") or ""),
+        "summary": summary,
+        **verified,
+    }
+    ticket.context_notes = json.dumps(notes)
+    db.flush()
+    return record_verified_release(
+        ticket,
+        project,
+        board_id=int(resolved_board_id),
+        revision=revision,
+        target="qa",
+        note_keys=["workflow_qa_evidence"],
+        review=summary or f"Workflow run {run.id} cleared independent review and tests.",
+        owner_request=f"Ticket #{ticket.id}: {ticket.title or 'Workflow execution'}",
+    )

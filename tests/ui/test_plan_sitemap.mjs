@@ -104,7 +104,7 @@ test('layout places linked pages in route order and points edges from page to pa
     assert.equal(list.clickable, true);
 });
 
-test('pages without an explicit journey inherit a directional URL hierarchy', () => {
+test('pages without an explicit journey do not invent URL-prefix parents', () => {
     const graph = connectedSitemap({
         nodes: [
             {id: 'home', kind: 'page', label: 'Home', route: '/', status: 'verified'},
@@ -117,10 +117,7 @@ test('pages without an explicit journey inherit a directional URL hierarchy', ()
         {id: 'wf-account', attrs: {route: '/account'}},
         {id: 'wf-orders', attrs: {route: '/account/orders'}},
     ]);
-    assert.deepEqual(graph.edges.map(edge => [edge.from, edge.to, edge.kind]), [
-        ['home', 'account', 'parent'],
-        ['account', 'orders', 'parent'],
-    ]);
+    assert.deepEqual(graph.edges, []);
 });
 
 test('duplicate routes prefer the stencil whose label matches the page', () => {
