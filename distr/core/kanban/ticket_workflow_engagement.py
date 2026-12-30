@@ -696,6 +696,40 @@ def notify_ticket_workflow_progress(
         and str(run_data.get("source_type") or "").lower() in {"whatsapp", "gmail", "email"}
     )
     requested_delivery = bool(audible or requires_response)
+    # Apply the Project Communication Conductor 3-tier interrupt gate so
+    # routine step transitions and route selections never enter voice/Telegram.
+    if requested_delivery and not requires_response:
+        try:
+            from distr.core.project_comms_conductor import (
+                classify_workflow_event,
+                get_project_comms_mode,
+            )
+
+            fp = str(state_fingerprint or "").strip().lower()
+            if fp.startswith("step_start:"):
+                ev_kind = "step_start"
+            elif fp.startswith("step_done:"):
+                ev_kind = "step_done"
+            elif fp.startswith("route_"):
+                ev_kind = "route_selection"
+            elif fp.startswith("run_done:"):
+                ev_kind = "run_done"
+            else:
+                ev_kind = "progress"
+            ev_status = "failed" if (priority == "high" and "fail" in fp) else ""
+            pid = run_data.get("project_id")
+            mode, _ = get_project_comms_mode(pid)
+            if ev_kind in {"step_start", "step_done", "route_selection", "run_done"}:
+                tier = classify_workflow_event(
+                    event_kind=ev_kind,
+                    requires_response=False,
+                    status=ev_status,
+                    mode=mode,
+                )
+                if tier == "silent_log":
+                    requested_delivery = False
+        except Exception:
+            logger.debug("project_comms_conductor gate check failed", exc_info=True)
     if linked_intake_text:
         allow_voice = False
     audible = bool(requested_delivery and allow_voice)
@@ -990,19 +1024,48 @@ def record_ticket_workflow_elapsed(
             db.refresh(ticket)
 
         elapsed_label = format_time_tracking_seconds(elapsed_seconds)
+        norm_status = (status or (run.status or "")).strip().lower()
+        title_text = ticket.title or run_data.get("ticket_title") or ""
+        single_body = build_run_done_message(
+            ticket_title=title_text,
+            status=norm_status,
+            warning=warning,
+            elapsed_label=elapsed_label,
+        )
         try:
-            notify_ticket_workflow_progress(
+            from distr.core.project_comms_conductor import record_project_outcome
+
+            outcome_action = record_project_outcome(
+                project_id=run_data.get("project_id"),
+                board_id=getattr(run, "board_id", None),
                 run_id=run_id,
-                body=build_run_done_message(
-                    ticket_title=(ticket.title or run_data.get("ticket_title") or ""),
-                    status=status or (run.status or ""),
-                    warning=warning,
-                    elapsed_label=elapsed_label,
-                ),
-                state_fingerprint=f"run_done:{run_id}:{status}:{warning}",
-                priority="high" if (status or "").strip().lower() == "failed" else "normal",
-                audible=True,
+                ticket_id=ticket_id,
+                ticket_title=title_text,
+                project_name=str(run_data.get("project_name") or ""),
+                outcome=norm_status or "completed",
+                summary_line=single_body,
             )
+            if outcome_action.action == "deliver_now":
+                delivery_body = (
+                    outcome_action.brief_text
+                    if outcome_action.item_count > 1 and outcome_action.brief_text
+                    else single_body
+                )
+                notify_ticket_workflow_progress(
+                    run_id=run_id,
+                    body=delivery_body,
+                    state_fingerprint=f"run_done:{run_id}:{status}:{warning}",
+                    priority="high" if norm_status == "failed" else "normal",
+                    audible=True,
+                )
+            else:
+                notify_ticket_workflow_progress(
+                    run_id=run_id,
+                    body=single_body,
+                    state_fingerprint=f"run_done:{run_id}:{status}:{warning}",
+                    priority="normal",
+                    audible=False,
+                )
         except Exception:
             logger.debug("run-done engagement failed", exc_info=True)
         return ticket.time_spent
@@ -1048,8 +1111,8 @@ def notify_ticket_workflow_step_started(run_id: int, step_id: int) -> None:
         step_id=step_id,
         body=body,
         state_fingerprint=f"step_start:{step_id}",
-        priority="high",
-        audible=not run_start_announced,
+        priority="normal",
+        audible=False,
     )
 
 

@@ -753,9 +753,16 @@ def announce_route_choice(
             logger.debug("route announcement notice failed", exc_info=True)
         if speak:
             try:
-                from distr.core.signals import speak_text_directly_event_queue
+                from distr.core.project_comms_conductor import (
+                    classify_workflow_event,
+                    get_project_comms_mode,
+                )
 
-                speak_text_directly_event_queue(announcement)
+                mode, _ = get_project_comms_mode(None)
+                if classify_workflow_event(event_kind="route_selection", mode=mode) == "immediate_interrupt":
+                    from distr.core.signals import speak_text_directly_event_queue
+
+                    speak_text_directly_event_queue(announcement)
             except Exception:
                 logger.debug("route announcement speech failed", exc_info=True)
     return plan

@@ -642,14 +642,9 @@ class PostExecutionMixin:
             ))
             db.commit()
         increment_workflow_updated()
-        # Notify main agent via TTS
-        try:
-            from distr.core.signals import speak_text_directly_event_queue
-            from distr.core.kanban.ticket_workflow_engagement import prepare_workflow_voice_text
-
-            speak_text_directly_event_queue(prepare_workflow_voice_text(handoff["tts"]))
-        except Exception as e:
-            logger.debug("Could not speak wait notification: %s", e)
+        # Wait-state notifications are delivered through notify_ticket_workflow_progress
+        # (single interrupt gate) rather than speaking directly here, preventing
+        # duplicate spoken chatter on waiting transitions.
         # Queue report for the main agent
         try:
             from distr.core.workflow_engine.agent_bridge import WorkflowAgentBridge
