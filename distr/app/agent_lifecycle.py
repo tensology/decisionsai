@@ -4,45 +4,30 @@ import sys
 Handles starting, stopping, reloading, health-checking, and communicating
 with the agent subprocess.
 """
-
 import gc
 import logging
 import os
 import threading
 import time
-
 from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Signal, Slot
-
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
 from distr.core.utils import load_settings_from_db, save_settings_to_db
-
-# Import the headless worker at call time so spawned children never initialize Qt GUI state.
-
 logger = logging.getLogger(__name__)
-
-
 class _MainThreadInvoker(QObject):
     """Queued hop onto the Qt main thread (same signal pattern the app uses elsewhere)."""
-
     invoke = Signal(object)
-
     def __init__(self):
         super().__init__()
         self.invoke.connect(self._run)
-
     @Slot(object)
     def _run(self, fn):
         try:
             fn()
         except Exception:
             logger.error("Main-thread agent lifecycle callback failed", exc_info=True)
-
-
 _INVOKER = None
 _INVOKER_LOCK = threading.Lock()
-
-
 def _run_on_main_thread(fn) -> None:
     """Run ``fn`` on the Qt main thread (now if already there; queued otherwise)."""
     global _INVOKER
@@ -58,33 +43,21 @@ def _run_on_main_thread(fn) -> None:
             _INVOKER = _MainThreadInvoker()
             _INVOKER.moveToThread(app.thread())
     _INVOKER.invoke.emit(fn)
-
-
 class AgentLifecycleMixin:
     """Manages the agent subprocess lifecycle and command queue."""
-
     _AGENT_HEALTH_PROBE_TIMEOUT_SECONDS = 45.0
-    # A starting agent (constructor still running: imports, models, tools) is not
-    # probed; it gets this grace before it counts as a failed start.
     _AGENT_STARTUP_GRACE_SECONDS = 300.0
-    # Automatic restarts (dead / unresponsive / failed start) share one rolling cap.
     _AGENT_MAX_AUTO_RESTARTS = 3
     _AGENT_RESTART_WINDOW_SECONDS = 600.0
-    # Delay before automatic restart attempt 1, 2, 3 (first is immediate = legacy behaviour).
     _AGENT_RESTART_BACKOFF_SECONDS = (0.0, 20.0, 60.0)
-    # After the cap is hit, one slow retry (cancelled by any manual reload).
     _AGENT_SLOW_RETRY_SECONDS = 1800.0
-    # Commands sent while the agent is (re)starting wait for 'agent_ready' this long.
     _AGENT_PENDING_COMMAND_WAIT_SECONDS = 300.0 + 60.0 + 30.0
-
-    # ------------------------------------------------------------------ restart policy
     @staticmethod
     def _agent_restart_log_path() -> str:
         override = (os.environ.get("DECISIONS_AGENT_RESTART_LOG") or "").strip()
         if override:
             return override
         return os.path.join(os.path.expanduser("~/.decisions/logs"), "agent_death.log")
-
     def _append_agent_restart_log(self, line: str) -> None:
         try:
             path = self._agent_restart_log_path()
@@ -93,11 +66,9 @@ class AgentLifecycleMixin:
                 f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
         except Exception as e:
             logger.debug("Could not write agent restart log: %s", e)
-
     def _agent_uptime_seconds(self, now: float):
         started = getattr(self, "_agent_started_at", None)
         return round(now - started, 1) if started is not None else None
-
     def _schedule_agent_restart(self, delay: float, callback) -> None:
         """Run ``callback`` on the Qt main thread after ``delay`` seconds.
 
@@ -114,11 +85,9 @@ class AgentLifecycleMixin:
             timer.start()
             return
         _run_on_main_thread(lambda: QTimer.singleShot(int(delay * 1000), callback))
-
     def _bump_agent_restart_generation(self) -> int:
         self._agent_restart_generation = getattr(self, "_agent_restart_generation", 0) + 1
         return self._agent_restart_generation
-
     def _reset_agent_restart_budget(self) -> None:
         self._bump_agent_restart_generation()  # invalidates any scheduled restart / slow retry
         self._agent_auto_restart_times = []
@@ -127,7 +96,6 @@ class AgentLifecycleMixin:
         self._agent_auto_restart_inflight = None
         self._agent_ready_since_restart = True
         self._agent_slow_retry_used = False
-
     def _on_manual_agent_reload(self) -> None:
         """A user/settings-driven reload: cancel pending auto restarts and reset the budget."""
         if getattr(self, "_agent_restart_halted", False) or getattr(self, "_agent_auto_restart_times", None) \
@@ -136,7 +104,6 @@ class AgentLifecycleMixin:
                                            f"{self._agent_uptime_seconds(time.monotonic())}")
         self._reset_agent_restart_budget()
         self._agent_restart_error = None
-
     def _on_agent_process_start_result(self, started: bool) -> None:
         """Count an automatic restart attempt once its process start actually happened.
 
@@ -157,7 +124,6 @@ class AgentLifecycleMixin:
             line = f"agent_restart reason=start_failed attempt={inflight.get('attempt')}/{self._AGENT_MAX_AUTO_RESTARTS}"
             logger.error("[HEALTH CHECK] %s", line)
             self._append_agent_restart_log(line)
-
     def _request_agent_auto_restart(self, reason: str, now: float = None, exitcode=None) -> bool:
         """Route an automatic restart through the rolling cap + backoff.
 
@@ -173,8 +139,6 @@ class AgentLifecycleMixin:
             return False
         window = self._AGENT_RESTART_WINDOW_SECONDS
         times = list(getattr(self, "_agent_auto_restart_times", None) or [])
-        # Old attempts only age out of the rolling window once an agent actually reached
-        # 'ready' since the last automatic restart; consecutive failed starts keep counting.
         if getattr(self, "_agent_ready_since_restart", True):
             times = [t for t in times if now - t < window]
         uptime = self._agent_uptime_seconds(now)
@@ -211,9 +175,7 @@ class AgentLifecycleMixin:
         self._append_agent_restart_log(line)
         append_runtime_event("agent_restart_scheduled", source="agent_health_check", reason=reason,
                              exitcode=exitcode, attempt=attempt, backoff_seconds=backoff, uptime_seconds=uptime)
-
         generation = self._bump_agent_restart_generation()
-
         def _do_restart():
             if getattr(self, "_quitting", False):
                 logger.debug("Skipping scheduled agent restart during shutdown (%s)", reason)
@@ -230,14 +192,11 @@ class AgentLifecycleMixin:
                 self.reload_agent_session(skip_welcome=False)
             finally:
                 self._agent_auto_restart_active = False
-
         self._agent_auto_restart_pending = True
         self._schedule_agent_restart(backoff, _do_restart)
         return True
-
     def _schedule_agent_slow_retry(self) -> None:
         generation = getattr(self, "_agent_restart_generation", 0)
-
         def _slow_retry():
             if getattr(self, "_agent_restart_generation", 0) != generation or not getattr(self, "_agent_restart_halted", False):
                 return
@@ -246,7 +205,6 @@ class AgentLifecycleMixin:
             self._agent_restart_halted = False
             self._agent_slow_retry_used = True
             self._request_agent_auto_restart("slow_retry")
-
         self._schedule_agent_restart(self._AGENT_SLOW_RETRY_SECONDS, _slow_retry)
 
     def check_agent_health(self):

@@ -856,11 +856,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     # integrations/
     "GoogleWorkspaceTool": (
         "Interact with Google Workspace: Gmail, Google Calendar (create_calendar_event with recurrence and reminders, "
-        "update_calendar_event, delete_calendar_event with delete_series, delete_calendar_events_batch, "
+        "update_calendar_event, update_calendar_events_batch, delete_calendar_event with delete_series, delete_calendar_events_batch, "
         "delete_calendar_events_matching for bulk filtered deletes with optional dry_run, "
         "create_calendar_events_batch, get_calendar_event, get_calendar_events with query/summary_prefix/summary_contains/single_events, "
         "get_schedule_tomorrow, get_schedule_this_week), Google Drive, Google Docs. "
-        "Use create_calendar_events_batch for multi-day protocols and delete_calendar_events_matching for bulk removal."
+        "Use create_calendar_events_batch for multi-day protocols, update_calendar_events_batch to shift/edit multiple events in one call, and delete_calendar_events_matching for bulk removal."
     ),
     "TensologyWorkspaceTool": (
         "Use the configured Tensology API to read or draft Mailshot email or move one email to Bin "

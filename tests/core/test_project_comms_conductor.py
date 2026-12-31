@@ -212,3 +212,33 @@ def test_step_start_never_speaks_via_engagement_layer():
 def test_post_execution_has_no_direct_tts_bypass():
     src = Path("distr/core/workflow/post_execution.py").read_text(encoding="utf-8")
     assert "speak_text_directly_event_queue(prepare_workflow_voice_text" not in src
+
+
+def test_implement_and_correct_steps_get_80_round_budget():
+    from distr.core.workflow.run_limits import run_limits_for_scope
+
+    assert run_limits_for_scope(step_role="implement").tool_rounds == 80
+    assert run_limits_for_scope(step_role="correct").tool_rounds == 80
+    assert run_limits_for_scope(step_role="review").tool_rounds == 80
+
+
+def test_execution_nudges_skips_workflow_step_sessions():
+    src = Path("distr/core/initiative/service/execution_nudges.py").read_text(encoding="utf-8")
+    assert 'getattr(row, "run_id", None) or getattr(row, "workflow_id", None)' in src
+
+
+def test_initiative_voice_records_spoken_text_in_reply_context():
+    import distr.core.initiative.outcome_flow as outcome_flow
+
+    with (
+        patch.object(outcome_flow, "own_channel_choice", return_value="voice"),
+        patch.object(outcome_flow, "_speak", return_value=True),
+        patch.object(outcome_flow, "audit"),
+        patch("distr.core.human_engagement.record_remote_reply_context") as rec_mock,
+    ):
+        res = outcome_flow.notify_owner("DecisionsAI update: Phase 8 finished.", settings={}, kind="own_progress")
+
+    assert res["delivered"] is True
+    rec_mock.assert_called_once()
+    assert "Phase 8 finished" in rec_mock.call_args.kwargs["outbound_text"]
+

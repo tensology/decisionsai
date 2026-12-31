@@ -1,4 +1,5 @@
 const metadataLine = /^<!-- stencil-comparison: (.+) -->$/m;
+const COMPARE_TIMEOUT_MS = 12000;
 const views = [
     ['desktop', 'themed', 'Desktop · Themed'],
     ['phone', 'themed', 'Phone · Themed'],
@@ -6,7 +7,53 @@ const views = [
     ['phone', 'scored', 'Phone · Scored outline'],
 ];
 
-export function mountStencilComparison(toolbar, description, workspaceId, root) {
+function abortError() {
+    const error = new Error('Aborted');
+    error.name = 'AbortError';
+    return error;
+}
+
+// Wait for one capture image with a hard deadline so a missing or stalled
+// attachment can never leave the comparison dialog blank.
+export function loadCaptureImage(image, url, { timeoutMs = COMPARE_TIMEOUT_MS, signal } = {}) {
+    return new Promise((resolve, reject) => {
+        const error = new Error('Capture unavailable.');
+        if (signal?.aborted) return reject(abortError());
+        if (!url) return reject(error);
+        const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : COMPARE_TIMEOUT_MS;
+        let settled = false;
+        const cleanup = () => {
+            clearTimeout(timer);
+            image.removeEventListener('load', onLoad);
+            image.removeEventListener('error', onError);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            fn(value);
+        };
+        const onLoad = () => finish(resolve);
+        const onError = () => finish(reject, error);
+        const onAbort = () => finish(reject, abortError());
+        const timer = setTimeout(() => {
+            const timedOut = new Error('Capture timed out.');
+            timedOut.name = 'TimeoutError';
+            finish(reject, timedOut);
+        }, ms);
+        image.addEventListener('load', onLoad);
+        image.addEventListener('error', onError);
+        signal?.addEventListener('abort', onAbort, { once: true });
+        try {
+            image.src = url;
+        } catch (err) {
+            finish(reject, err);
+        }
+    });
+}
+
+export function mountStencilComparison(toolbar, description, workspaceId, root, options = {}) {
     const match = metadataLine.exec(description);
     if (!match) return;
 
@@ -17,6 +64,7 @@ export function mountStencilComparison(toolbar, description, workspaceId, root) 
         return;
     }
 
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : COMPARE_TIMEOUT_MS;
     const captures = views.flatMap(([viewport, variant, label]) => {
         const id = evidence?.[viewport]?.[variant];
         if (!Number.isSafeInteger(id) || id < 1) return [];
@@ -56,8 +104,11 @@ export function mountStencilComparison(toolbar, description, workspaceId, root) 
                 ? [`${viewport === 'desktop' ? 'Desktop' : 'Phone'} ${(score * 100).toFixed(1)}%`] : [];
         });
         dialog.querySelector('[data-scores]').textContent = scores.length ? `Scored outline layout match · ${scores.join(' · ')}` : '';
-        image.addEventListener('error', () => { image.hidden = true; imageError.hidden = false; });
+        let closed = false;
+        let activeLoad = null;
+        let loadGeneration = 0;
         function showCapture() {
+            if (closed) return;
             const { variant, label, url } = captures[Number(chooser.value)];
             const outline = variant === 'themed' ? 'Themed stencil' : 'Scored outline';
             dialog.querySelector('[data-outline]').textContent = outline;
@@ -65,11 +116,29 @@ export function mountStencilComparison(toolbar, description, workspaceId, root) 
             image.hidden = false;
             imageError.hidden = true;
             image.alt = `${label}. Rendered page on the left and ${outline.toLowerCase()} on the right.`;
-            image.src = url;
             imageBox.scrollTop = 0;
+            activeLoad?.abort();
+            const controller = new AbortController();
+            activeLoad = controller;
+            const generation = ++loadGeneration;
+            loadCaptureImage(image, url, { timeoutMs, signal: controller.signal }).then(() => {
+                if (closed || generation !== loadGeneration) return;
+                image.hidden = false;
+                imageError.hidden = true;
+            }).catch((error) => {
+                if (closed || generation !== loadGeneration || error?.name === 'AbortError') return;
+                image.hidden = true;
+                imageError.hidden = false;
+                image.removeAttribute?.('src');
+            });
         }
         chooser.addEventListener('change', showCapture);
         dialog.addEventListener('close', () => {
+            closed = true;
+            loadGeneration += 1;
+            activeLoad?.abort();
+            activeLoad = null;
+            image.removeAttribute?.('src');
             dialog.remove();
             if (compare.isConnected) compare.focus();
             else root.querySelector('[data-compare-captures]')?.focus();

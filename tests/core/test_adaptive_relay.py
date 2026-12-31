@@ -9,7 +9,7 @@ import pytest
 from distr.core.trust.relay_budget import BudgetExceeded, RelayBudget
 from distr.core.workflow.durable_scheduler import DurableScheduler
 from distr.core.workflow.execution_router import RelayRoute, select_relay_route
-from distr.core.workflow.relay_adapters import local_ollama_route, whitespace_route
+from tests._support.relay_adapters import local_ollama_route, whitespace_route
 from distr.core.workflow.relay_engine import (
     AdaptivePolicy, RelayPlan, RelayShard, relay_approval, run_adaptive_relay,
 )

@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from distr.core.planning import base_style, control_map, controls, flow_map, page_render, render_score
+from distr.core.planning import base_style, control_map, controls, flow_map, render_score
+from tests._support import page_render
 
 
 # ---------------------------------------------------------------- controls
@@ -279,3 +281,124 @@ def test_independent_scoring_modes(tmp_path):
     assert render_score.score(real, same, original, modified, True, mode="structure-only") == {
         "structure_only": combined["structure"],
     }
+
+
+# ---------------------------------------------------------------- deterministic renderer (ticket 529)
+
+def test_deterministic_render_composes_style_template_and_project_theme(tmp_path):
+    project = tmp_path / "shop"
+    project.mkdir()
+    (project / "tokens.css").write_text(":root { --accent: #0a7f5a; --text: #102030; }\n", encoding="utf-8")
+    style = {"font": "Inter", "size": 16, "button": {"bg": "#d50032", "radius": 5}}
+    dsl = ['screen "Shop" device=desktop route=/shop layout=v2 vw=1440 ph=900 bg=white',
+           '  stack pad="24 32" gap=16',
+           '    heading "Overview" fs=32 fw=650 lh=40 at768="fs:24;fw:600;lh:32"',
+           '    row gap=12',
+           '      text "Menu" show=desktop',
+           '      link "Basket" route=/cart',
+           '      button "Buy" variant=primary route=/checkout']
+    first = page_render.render_stencil_html(route="/shop", name="Shop", stencil=dsl, style=style, project_folder=project)
+    second = page_render.render_stencil_html(route="/shop", name="Shop", stencil=dsl, style=style, project_folder=project)
+    assert first == second
+    for expected in ("--wf-color-accent: #0a7f5a", "--wf-color-ink: #102030", "#d50032", "Overview",
+                     'href="/cart"', 'href="/checkout"', "@media(max-width:768px)", "justify-content"):
+        assert expected in first
+    assert "script-src" not in first and "<script" not in first.lower()
+
+
+def test_render_page_never_calls_the_model_and_escapes_hostile_input(tmp_path, monkeypatch):
+    from distr.core.planning import runtime
+    monkeypatch.setattr(runtime, "create_stream", lambda *a, **k: (_ for _ in ()).throw(AssertionError("LLM called")))
+    dsl = ['screen "Shop" layout=v2 vw=1440 ph=900',
+           '  heading "<script>alert(1)</script>"',
+           '  link "Evil" route="javascript:alert(1)"']
+    result = page_render.render_page(route="/", name="Shop", stencil=dsl,
+                                     style={"font": "Inter", "size": 16}, out_dir=tmp_path / "scratch")
+    html = (tmp_path / "scratch" / "shop.html").read_text(encoding="utf-8")
+    assert result["deterministic"] is True and result["chars"] == len(html)
+    assert "<script>alert" not in html and "javascript:" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert 'href="#"' in html
+
+
+def test_render_keeps_mobile_content_and_applies_at768_typography():
+    dsl = ['screen "Shop" layout=v2 vw=1440 ph=900 bg=white',
+           '  heading "Overview" fs=32 fw=650 lh=40 at768="fs:24;fw:600;lh:32"',
+           '  text "Mobile only" show=mobile',
+           '  link "Terms" route=/terms fs=16 at768="fs:14;ta:center"']
+    html = page_render.render_stencil_html(route="/shop", name="Shop", stencil=dsl)
+    assert "Mobile only" in html
+    assert "@media(min-width:769px){.d2{display:none!important}}" in html
+    assert re.search(r"\.d1-t\{[^}]*font-size:32px", html)
+    assert re.search(r"@media\(max-width:768px\)\{\.d1-t\{[^}]*font-size:24px", html)
+    assert re.search(r"@media\(max-width:768px\)\{\.d1-t\{[^}]*line-height:32px", html)
+    assert re.search(r"@media\(max-width:768px\)\{\.d3-t\{[^}]*font-size:14px", html)
+
+
+def test_render_uses_theme_tokens_for_fills_and_rejects_bad_layout_values():
+    dsl = ['screen "Shop" layout=v2 vw=1440 ph=900 bg=white',
+           '  card fill=dark pad="1;color:red" radius=8',
+           '    text "On dark" tone=light']
+    html = page_render.render_stencil_html(route="/shop", name="Shop", stencil=dsl,
+                                           style={"font": "Inter", "button": {"bg": "#d50032"}})
+    assert "var(--wf-color-ink)" in html and "var(--wf-color-accent)" in html
+    assert "color:red" not in html and "pad:1;" not in html
+    assert not re.search(r'background:\s*#0f172a|background:\s*#2563eb|background:\s*#e4e8ee', html)
+    assert ".d1{box-sizing:border-box" in html and "background:var(--wf-color-ink)" in html
+
+
+def test_render_selects_screen_by_page_id_and_reports_project_template(tmp_path):
+    project = tmp_path / "shop"
+    project.mkdir()
+    (project / "tokens.css").write_text(":root { --accent: #0a7f5a; --text: #102030; }\n", encoding="utf-8")
+    dsl = ['screen "Home" id=home layout=v2', '  heading "Home"',
+           'screen "Cart" id=cart layout=v2', '  heading "Cart"']
+    html = page_render.render_stencil_html(route="/cart", name="Cart", stencil=dsl, page_id="cart")
+    assert "Cart" in html and "Home" not in html
+    result = page_render.render_page(route="/cart", name="Cart", stencil=dsl, style={"font": "Inter"},
+                                     out_dir=tmp_path / "scratch", project_folder=project, page_id="cart")
+    assert result["template"] == "shop-base"
+
+
+def test_render_defect_regressions_theme_shell_labels_buttons_and_limits():
+    base = {
+        "theme": {"font": "Inter", "displayFont": "Inter", "background": "#101010", "surface": "#202020",
+                  "ink": "#f0f0f0", "muted": "#999999", "line": "#333333", "accent": "#ff0000",
+                  "accentInk": "#ffffff", "header": "#111111", "headerInk": "#ffffff",
+                  "footer": "#222222", "footerInk": "#ffffff"},
+        "shell": 'header "Acme"\n  nav\n    link "Home" route=/',
+    }
+    dsl = ['screen "Shop" layout=v2 vw=1440 ph=900 bg=white',
+           '  card fill=dark',
+           '    text "Total = $5" tone=light',
+           '  button "Buy" variant=primary route=/buy',
+           '  button "More" variant=secondary',
+           '  list rep=3 items="One|Two|Three"',
+           '    text "One"']
+    html = page_render.render_stencil_html(route="/shop", name="Shop", stencil=dsl, stencil_base=base)
+    # CSP survives sanitise_html.
+    assert '<meta http-equiv="Content-Security-Policy"' in html
+    assert "default-src 'none'" in html
+    # Quoted labels containing "=" are labels, not attributes.
+    assert "Total = $5" in html
+    # Text leaves are transparent, so a dark card + light tone stays readable.
+    assert re.search(r'class="node plain text d\d+"', html)
+    assert re.search(r'\.d\d+-t\{[^}]*color:var\(--wf-color-surface\)', html)
+    # Project theme background overrides the inline canvas background.
+    assert ".stencil-themed .canvas{background:var(--stencil-background)!important" in html
+    # Shell descendants are marked and inherit header/footer ink and nav layout.
+    assert html.count("data-project-shell") >= 3
+    assert ".stencil-themed [data-project-shell] nav{" in html
+    assert ".stencil-themed [data-project-shell] :is(.label,nav,a){color:inherit}" in html
+    # Buttons carry the type class + variant metadata; colour comes from CSS, not inline.
+    assert re.search(r'class="node plain button d\d+"', html)
+    assert 'data-wf-variant="primary"' in html
+    assert "color:var(--wf-color-ink)" not in re.search(r'<button[^>]*style="([^"]*)"', html).group(1)
+    assert ".button[data-wf-variant=secondary]" in html
+    # rep + items render distinct labels.
+    assert ">Two<" in html and ">Three<" in html
+    # Nested repetition and deep nesting fail closed instead of exploding.
+    huge = ['screen "S" layout=v2', '  list rep=50', '    list rep=50', '      list rep=50']
+    assert "too many elements" in page_render.render_stencil_html(route="/", stencil=huge)
+    deep = 'screen "S" layout=v2\n' + "\n".join("  " * i + "stack" for i in range(1, 80))
+    assert "too deep" in page_render.render_stencil_html(route="/", stencil=deep)

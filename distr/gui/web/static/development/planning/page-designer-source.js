@@ -1,4 +1,4 @@
-import { parseWireframe } from './wireframe.js?v=20261207-stencil-v3';
+import { parseWireframe } from './wireframe.js?v=20270114-deterministic1';
 
 export const WIDGETS = {
     row: 'row flow=row gap=12 w=fill change=add',

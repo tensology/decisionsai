@@ -150,6 +150,7 @@ hypothesis>=6.100.0
 pytesseract>=0.3.10
 # OpenCV for UI element detection (contour-based button/icon/input detection)
 opencv-python>=4.8.0
+numba>=0.61.2  # Native 3D avatar depth and material rendering
 # Cron parsing for Step Runner scheduled sessions
 croniter>=2.0.0
 # Coqui TTS (local, VCTK multi-speaker model) — uses the maintained idiap fork

@@ -7,7 +7,7 @@
  * and the canvas stay independent.
  */
 
-import { renderWireframe } from './wireframe.js';
+import { renderWireframe } from './wireframe.js?v=20270114-deterministic1';
 import { mountPlanPreview } from './plan-preview.js';
 
 export const MODES = ['chat', 'library'];

@@ -25,10 +25,31 @@ export function cardState(card, item) {
     return Number(item.revision_count) === Number(card.to_revision) ? 'undoable' : 'changed';
 }
 
+export function isPlanningCard(card) {
+    return Boolean(card) && card.kind === 'planning_tool';
+}
+
+// Planning tool cards persist only compact fields; arguments are shown behind a disclosure.
+export function planningToolCardHtml(card, esc) {
+    let args = '{}';
+    try { args = JSON.stringify(card.arguments ?? {}, null, 2); } catch { args = '{}'; }
+    const ok = card.ok !== false && card.status !== 'error';
+    const hasDuration = card.duration_ms != null && card.duration_ms !== '' && Number.isFinite(Number(card.duration_ms));
+    const duration = hasDuration ? `${Number(card.duration_ms)} ms` : '';
+    const meta = [duration, ok ? '' : 'Failed'].filter(Boolean).join(' · ');
+    const title = card.title || card.tool || 'Planning tool';
+    return `<div class="plan-tool-card plan-planning-card" data-kind="planning_tool" data-state="${ok ? 'ok' : 'error'}" role="group" aria-label="${esc(title)}">
+        <div class="plan-tool-head"><span class="plan-tool-name">${esc(card.tool || 'tool')}</span><strong class="plan-tool-title">${esc(title)}</strong>${meta ? `<small class="plan-tool-rev">${esc(meta)}</small>` : ''}</div>
+        <p class="plan-tool-summary">${esc(card.summary || '')}</p>
+        <details class="plan-tool-args"><summary>Arguments</summary><pre>${esc(args)}</pre></details>
+    </div>`;
+}
+
 export function toolCardsHtml(message, items, esc, dismissed = new Set()) {
     const cards = (message.tool_calls || []).map((card, index) => ({ card, index })).filter(({ index }) => !dismissed.has(`${message.id}:${index}`));
     if (!cards.length) return '';
     return `<div class="plan-tool-cards">${cards.map(({ card, index }) => {
+        if (isPlanningCard(card)) return planningToolCardHtml(card, esc);
         const item = (items || []).find((row) => String(row.id) === String(card.id));
         const state = cardState(card, item);
         const ref = `data-turn="${esc(message.id)}" data-card="${esc(index)}"`;

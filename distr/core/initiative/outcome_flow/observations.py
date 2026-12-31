@@ -269,11 +269,24 @@ def notify_owner(text: str, settings: dict[str, Any] | None = None, *, kind: str
             if not delivered:
                 fallback, channel = "WhatsApp didn't accept the update", fallback_channel
     elif chosen == "voice":
+        spoken_text = _preview(body, 400)
         try:
-            delivered = _speak(_preview(body, 400))
+            delivered = _speak(spoken_text)
         except Exception:
             logger.warning("outcome_flow: spoken update failed", exc_info=True)
             delivered = False
+        if delivered and spoken_text:
+            try:
+                from distr.core.human_engagement import record_remote_reply_context
+
+                record_remote_reply_context(
+                    platform="desktop",
+                    channel="voice",
+                    outbound_text=spoken_text,
+                    metadata={"kind": kind, **{k: v for k, v in meta.items() if isinstance(v, (str, int, float, bool))}},
+                )
+            except Exception:
+                logger.debug("outcome_flow: could not record spoken reply context", exc_info=True)
         if not delivered:
             fallback, channel = "voice isn't available right now", fallback_channel
     if channel == "telegram" and not delivered:

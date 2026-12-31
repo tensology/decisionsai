@@ -260,17 +260,24 @@ class MacOsVpioInputTransport(FrameProcessor):
                 except asyncio.IncompleteReadError:
                     if t._closing:
                         break
+                    if proc is not t._proc:
+                        continue
+                    t._helper_starting = True
                     restarts += 1
                     logger.warning(
                         "MacOS VPIO helper stream ended unexpectedly (restart #%d); restarting",
                         restarts,
                     )
                     await asyncio.sleep(min(2.0, 0.25 * restarts))
-                    await t._restart_helper()
+                    if proc is t._proc:
+                        await t._restart_helper()
                     continue
 
                 restarts = 0
+                if proc is not t._proc:
+                    continue
                 if mtype == _MSG_READY:
+                    t._helper_starting = False
                     logger.info(
                         "MacOS VPIO helper ready: %s",
                         body.decode("utf-8", errors="replace"),
@@ -448,6 +455,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
         t = self._transport
         self._level_tap.discard()
         t._send_flush_sync()
+        t._release_fallback()
         t._buffered_ms = 0.0
         if self._finish_task is not None and not self._finish_task.done():
             self._finish_task.cancel()
@@ -550,7 +558,8 @@ class MacOsVpioOutputTransport(FrameProcessor):
             # Audio with no start marker (or after a safety-net finish): give
             # it its own playback id so the desktop does not treat it as stale.
             t.new_playback_id()
-        await t._send_audio(pcm)
+        if await t._send_audio(pcm) is False:
+            return
         secs = (len(pcm) // 2) / VPIO_SAMPLE_RATE
         self._total_out_secs += secs
         now = time.monotonic()
@@ -604,6 +613,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
             self._total_out_secs = 0.0
             self._play_watermark = 0.0
             self._state = AudioPlaybackState.IDLE
+            self._transport._release_fallback()
             self._level_tap.flush()
             self._emit("playback_finished", {"playback_id": self._transport._playback_id})
         except asyncio.CancelledError:
@@ -648,6 +658,7 @@ class MacOsVpioAudioTransport:
         self._aec_metrics = VpioAecMetrics()
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._start_lock = asyncio.Lock()
+        self._helper_starting = False
         self._closing = False
         # True while Decisions Live owns the mic/speaker: the helper stays released
         # and is not respawned by StartFrame, device changes, or pump restarts.
@@ -686,6 +697,7 @@ class MacOsVpioAudioTransport:
             args.extend(["--input-device", self._input_device_name])
         if self._output_device_name and self._output_device_name.lower() != "system default":
             args.extend(["--output-device", self._output_device_name])
+        self._helper_starting = True
         self._proc = await asyncio.create_subprocess_exec(
             *args,
             stdin=asyncio.subprocess.PIPE,
@@ -770,7 +782,7 @@ class MacOsVpioAudioTransport:
             )
             sink.start()
             self._live_speaker_sink = sink
-            logger.info("Opened speaker-only fallback sink for Agent TTS while Basejump Live is active")
+            logger.info("Opened speaker-only fallback for Agent TTS")
             return sink
         except Exception as exc:
             logger.debug("Live speaker fallback sink unavailable: %s", exc)
@@ -789,26 +801,37 @@ class MacOsVpioAudioTransport:
             except Exception:
                 pass
 
-    async def _send_audio(self, pcm: bytes) -> None:
+    async def _send_audio(self, pcm: bytes) -> bool:
+        if self._closing:
+            return False
         proc = self._proc
-        if proc is None or proc.stdin is None or proc.returncode is not None:
-            if self._live_suspended and not self._closing and pcm:
-                sink = self._ensure_live_speaker_sink()
-                if sink is not None:
-                    try:
-                        vol = float(getattr(self._output, "_volume", 1.0))
-                        if 0.0 <= vol < 0.999:
-                            arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) * vol
-                            pcm = np.clip(arr, -32768, 32767).astype(np.int16).tobytes()
-                        sink.write(pcm)
-                    except Exception as exc:
-                        logger.debug("Live speaker fallback write failed: %s", exc)
-            return
+        # A subprocess with an open pipe may still be failing Core Audio startup.
+        # Keep the entire utterance on one sink when the helper recovers.
+        if (not self._live_suspended and not self._helper_starting
+                and self._live_speaker_sink is None and proc is not None
+                and proc.stdin is not None and proc.returncode is None):
+            try:
+                proc.stdin.write(struct.pack("<BI", _MSG_AUDIO, len(pcm)) + pcm)
+                await proc.stdin.drain()
+                return True
+            except (BrokenPipeError, ConnectionResetError):
+                logger.warning("MacOS VPIO disconnected during speech")
+        sink = self._ensure_live_speaker_sink()
+        if sink is None:
+            return False
         try:
-            proc.stdin.write(struct.pack("<BI", _MSG_AUDIO, len(pcm)) + pcm)
-            await proc.stdin.drain()
+            vol = float(getattr(self._output, "_volume", 1.0))
+            if 0.0 <= vol < 0.999:
+                pcm = (np.frombuffer(pcm, dtype=np.int16).astype(np.float32) * vol).astype(np.int16).tobytes()
+            sink.write(pcm)
+            return True
         except Exception as exc:
-            logger.debug("MacOS VPIO write failed: %s", exc)
+            logger.warning("Speaker fallback write failed: %s", exc)
+            return False
+
+    def _release_fallback(self):
+        if not self._live_suspended and self._live_speaker_sink is not None:
+            self._close_live_speaker_sink()
 
     def _send_flush_sync(self) -> None:
         self._write_packet_sync(_MSG_FLUSH)

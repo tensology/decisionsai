@@ -207,6 +207,8 @@ Open **Settings -> General & Audio -> On Startup**. For Git installations, **Upd
 python -m pytest
 ```
 
+For the focused property/pipeline/ratchet suite and pre-push hook, see [`tests/properties/README.md`](tests/properties/README.md) (`scripts/run_properties.py`, or `scripts/run_properties.py --mutate`).
+
 ## Privacy and safety
 
 - No desktop telemetry is enabled by default.

@@ -381,6 +381,11 @@ class InitiativeNudgeMixin:
                         # on on another provider; that run's result is reported, not this.
                         continue
                     if status in {"completed", "failed"}:
+                        # Internal steps belonging to an AutoWorkflowRun are handled by
+                        # ProjectCommsConductor (quiet wave digests + decision interrupts).
+                        # Never read raw per-step worker packets aloud via execution_terminal.
+                        if getattr(row, "run_id", None) or getattr(row, "workflow_id", None):
+                            continue
                         age_s = self._dt_age_s(row.completed_at or row.updated_at)
                         if age_s is not None and age_s > self._execution_terminal_notice_window_s:
                             continue

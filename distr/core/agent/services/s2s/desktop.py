@@ -5,9 +5,7 @@ Desktop control is strictly opt-in (``allow_desktop_control=True``), gated by
 ``SafetyGate`` and ``desktop_acting_lease``, and immediately cancelled on
 user interruption (barge-in), voice Stop, pinned display loss, or Stop.
 """
-
 from __future__ import annotations
-
 from array import array
 import asyncio
 from collections import deque
@@ -21,7 +19,6 @@ import sys
 import threading
 import time
 from typing import Any
-
 from distr.core.capture.live_frames import DisplayUnavailableError, LiveFrames
 from distr.core.cost_ledger.pricing import estimate_live_socket_cost_usd
 from distr.core.safety.acting_lease import ActingLeaseError, desktop_acting_lease
@@ -29,9 +26,7 @@ from distr.core.safety.commands import Command
 from distr.core.safety.computer_gate import GateVerdict, SafetyGate
 from distr.gui.copilot_overlay import CopilotAnnotationState
 from .gemini_live_duplex import LiveDuplexEvent, ZERO_PCM_100MS
-
 logger = logging.getLogger(__name__)
-
 _VISUAL_ONLY_TOOLS = frozenset({"annotate_screen", "clear_annotations", "find", "check"})
 _MUTATING_DESKTOP_TOOLS = frozenset(
     {"act", "select_browser_tab", "click", "drag", "type_text", "press_keys", "scroll", "launch_app", "focus_window"}
@@ -40,8 +35,6 @@ DEFAULT_SPEECH_RMS_THRESHOLD = 120.0
 _PREROLL_MAX_BYTES = 9600  # 300 ms of 16 kHz mono s16le
 _STRIPPED_WIRE_TREE_KEYS = frozenset({"ax_tree", "raw_tree", "window_tree", "serialized_tree", "elements", "tree_path", "selector_or_tree_path", "grid_bbox"})
 _KEPT_WIRE_VERIFIER_KEYS = frozenset({"state_changed", "goal_verified", "next_step"})
-
-
 def _is_explicit_correction_utterance(text: str) -> bool:
     """Return True only when the user explicitly says stop/cancel/no/wait to abort an active step."""
     clean = " ".join(str(text or "").strip().lower().split())
@@ -54,8 +47,6 @@ def _is_explicit_correction_utterance(text: str) -> bool:
             clean,
         )
     )
-
-
 def _should_barge_in_cancel_action(event: LiveDuplexEvent) -> bool:
     """Only cancel in-flight desktop actions on explicit barge-in, never on ambient/phatic speech onset."""
     data = event.data if isinstance(event.data, Mapping) else {}
@@ -69,8 +60,6 @@ def _should_barge_in_cancel_action(event: LiveDuplexEvent) -> bool:
     }:
         return False
     return True
-
-
 def compact_live_tool_result(result: Any) -> Any:
     """Compact a live desktop tool result for wire transmission without losing gate/verifier signals.
 
@@ -104,8 +93,6 @@ def compact_live_tool_result(result: Any) -> Any:
             continue
         out[ks] = v
     return out
-
-
 def pcm16_rms(pcm: bytes) -> float:
     """Return RMS amplitude of little-endian 16-bit mono PCM audio."""
     n_bytes = len(pcm) - (len(pcm) % 2)
@@ -122,8 +109,6 @@ def pcm16_rms(pcm: bytes) -> float:
     for s in samples:
         sum_sq += s * s
     return math.sqrt(sum_sq / n)
-
-
 def _merge_intervals(intervals: Sequence[tuple[float, float]], clamp_start: float, clamp_end: float) -> float:
     """Return total covered seconds of ``intervals`` clamped to ``[clamp_start, clamp_end]``."""
     if clamp_end <= clamp_start or not intervals:
@@ -148,11 +133,8 @@ def _merge_intervals(intervals: Sequence[tuple[float, float]], clamp_start: floa
             cur_s, cur_e = s, e
     total += cur_e - cur_s
     return total
-
-
 class LiveSocketMetricsTracker:
     """Thread-safe instrumentation of live socket open seconds, active I/O, and idle fraction."""
-
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
@@ -173,15 +155,12 @@ class LiveSocketMetricsTracker:
         self.live_provider_cost_usd: float = 0.0
         self.tool_output_tokens_sent: int = 0
         self.tool_output_Tokens_raw_before_compact: int = 0
-
     def now(self) -> float:
         return float(self._clock())
-
     @property
     def is_socket_open(self) -> bool:
         with self._lock:
             return self._current_open_t is not None
-
     def note_socket_opened(self, *, reason: str = "connect") -> float:
         t = self.now()
         with self._lock:
@@ -191,7 +170,6 @@ class LiveSocketMetricsTracker:
                 self.socket_open_count += 1
                 self.open_reasons[reason] = self.open_reasons.get(reason, 0) + 1
         return t
-
     def note_socket_closed(self, reason: str = "closed") -> float:
         t = self.now()
         with self._lock:
@@ -204,7 +182,6 @@ class LiveSocketMetricsTracker:
                 self._current_intervals = []
                 self.close_reasons[reason] = self.close_reasons.get(reason, 0) + 1
         return t
-
     def note_audio_in(self, byte_len: int, *, sample_rate: int = 16_000) -> None:
         if byte_len <= 0 or sample_rate <= 0:
             return
@@ -215,7 +192,6 @@ class LiveSocketMetricsTracker:
                 return
             self.active_audio_in_seconds += dur
             self._current_intervals.append((max(self._current_open_t, t - dur), t))
-
     def note_model_audio_out(self, byte_len: int, *, sample_rate: int = 24_000) -> None:
         if byte_len <= 0 or sample_rate <= 0:
             return
@@ -226,7 +202,6 @@ class LiveSocketMetricsTracker:
                 return
             self.active_model_output_seconds += dur
             self._current_intervals.append((max(self._current_open_t, t - dur), t))
-
     def note_model_event_out(self, *, window_s: float = 0.15) -> None:
         dur = max(0.02, float(window_s))
         t = self.now()
@@ -235,15 +210,12 @@ class LiveSocketMetricsTracker:
                 return
             self.active_model_output_seconds += dur
             self._current_intervals.append((max(self._current_open_t, t - dur), t))
-
     def note_video_frame_sent(self) -> None:
         with self._lock:
             self.video_frames_sent += 1
-
     def note_video_frame_skipped(self) -> None:
         with self._lock:
             self.video_frames_skipped_unchanged += 1
-
     def note_tool_output_sent(self, wire_payload: Any, *, raw_payload: Any = None) -> None:
         wire_txt = json.dumps(wire_payload, ensure_ascii=False) if not isinstance(wire_payload, str) else wire_payload
         raw_obj = wire_payload if raw_payload is None else raw_payload
@@ -253,7 +225,6 @@ class LiveSocketMetricsTracker:
         with self._lock:
             self.tool_output_tokens_sent += wire_toks
             self.tool_output_Tokens_raw_before_compact += raw_toks
-
     def note_usage(self, usage_data: Mapping[str, Any] | None) -> None:
         if not isinstance(usage_data, Mapping):
             return
@@ -264,7 +235,6 @@ class LiveSocketMetricsTracker:
             c = usage_data.get("cost_usd")
             if isinstance(c, (int, float)) and float(c) > 0:
                 self.live_provider_cost_usd += float(c)
-
     def _totals_unlocked(self, now_t: float) -> tuple[float, float]:
         open_s = self._closed_open_seconds
         active_s = self._closed_active_seconds
@@ -274,28 +244,24 @@ class LiveSocketMetricsTracker:
             open_s += cur_span
             active_s += min(cur_span, cur_act)
         return open_s, min(open_s, active_s)
-
     @property
     def socket_open_seconds(self) -> float:
         t = self.now()
         with self._lock:
             open_s, _ = self._totals_unlocked(t)
             return open_s
-
     @property
     def active_socket_seconds(self) -> float:
         t = self.now()
         with self._lock:
             _, active_s = self._totals_unlocked(t)
             return active_s
-
     @property
     def socket_idle_seconds(self) -> float:
         t = self.now()
         with self._lock:
             open_s, active_s = self._totals_unlocked(t)
             return max(0.0, open_s - active_s)
-
     @property
     def socket_idle_fraction(self) -> float:
         t = self.now()
@@ -304,7 +270,6 @@ class LiveSocketMetricsTracker:
             if open_s <= 0.0:
                 return 0.0
             return max(0.0, min(1.0, (open_s - active_s) / open_s))
-
     def to_dict(self, *, include_video: bool = True) -> dict[str, Any]:
         t = self.now()
         with self._lock:
@@ -332,8 +297,6 @@ class LiveSocketMetricsTracker:
                 "tool_output_tokens_uncompacted": self.tool_output_Tokens_raw_before_compact,
                 "socket_cost_usd": round(sock_cost, 8),
             }
-
-
 def _tool_call_to_command(name: str, args: Mapping[str, Any]) -> Command:
     """Map a live desktop tool call into a SafetyGate Command."""
     tool = (name or "").strip().lower()
@@ -366,15 +329,11 @@ def _tool_call_to_command(name: str, args: Mapping[str, Any]) -> Command:
     if tool == "annotate_screen":
         return Command(verb="highlight", args=dict(args), raw=f"highlight {args.get('text', '')}")
     return Command(verb=tool or "unknown", args=dict(args), raw=tool or "unknown")
-
-
 async def _invoke_maybe_async(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     res = fn(*args, **kwargs)
     if inspect.isawaitable(res):
         return await res
     return res
-
-
 async def run_live_desktop(
     session,
     *,
@@ -433,7 +392,6 @@ async def run_live_desktop(
         raise ValueError("Screen sampling is limited to one frame per second")
     if audio is None and system_audio is None and capture is None:
         raise ValueError("At least one live source must be enabled")
-
     metrics = socket_metrics or LiveSocketMetricsTracker()
     is_turn_scoped = str(socket_lifecycle or "continuous").strip().lower() == "turn_scoped"
     frames = LiveFrames()
@@ -446,7 +404,6 @@ async def run_live_desktop(
     active_action_task: asyncio.Task[None] | None = None
     active_action_name: str = ""
     action_queue: asyncio.Queue[tuple[Any, str, str, Mapping[str, Any]] | None] = asyncio.Queue()
-
     cur_session: Any = session if not is_turn_scoped else None
     initial_session_unused: Any = session if is_turn_scoped else None
     conn_lock = asyncio.Lock()
@@ -467,7 +424,6 @@ async def run_live_desktop(
     last_sent_frame_sig: bytes | None = None
     budget_stop_triggered = False
     video_burst_requested = False
-
     async def _trigger_budget_stop(report: Mapping[str, Any]) -> None:
         nonlocal budget_stop_triggered
         if budget_stop_triggered:
@@ -480,27 +436,22 @@ async def run_live_desktop(
         stop_event.set()
         action_queue.put_nowait(None)
         on_event(LiveDuplexEvent("budget_exceeded", stop_payload))
-
     def _compute_frame_sig(img: Any) -> bytes | None:
         if not deduplicate_static_frames or img is None:
             return None
         try:
             from distr.core.agent.services.live.live_control import WindowControl
-
             return WindowControl.signature_from_image(img)
         except Exception:
             return None
-
     def _frame_is_unchanged(prev_sig: bytes | None, new_sig: bytes | None) -> bool:
         if not deduplicate_static_frames or prev_sig is None or new_sig is None:
             return False
         try:
             from distr.core.agent.services.live.live_control import WindowControl
-
             return not WindowControl.visual_changed(prev_sig, new_sig)
         except Exception:
             return False
-
     def _request_video_burst(sess: Any = None) -> None:
         """Force the model's next frame to deliver the current screen (speech onset / user turn).
 
@@ -519,7 +470,6 @@ async def run_live_desktop(
                     fn()
                 except Exception:
                     pass
-
     async def _await_ready_for_session(s: Any, *, ready_ev: asyncio.Event) -> None:
         if ready_ev.is_set():
             return
@@ -531,7 +481,6 @@ async def run_live_desktop(
             if has_real_ws:
                 raise
             ready_ev.set()
-
     async def _send_frame_to_session(s: Any, image: Any, *, force: bool = False) -> bool:
         sender = getattr(s, "send_video_frame", None)
         if not callable(sender):
@@ -545,21 +494,18 @@ async def run_live_desktop(
             supports_force = False
         res = await (sender(image, force=force) if (force and supports_force) else sender(image))
         return res is not False
-
     async def _send_tool_result_on(s: Any, call_id: str, name: str, result: Any, *, is_error: bool = False) -> None:
         wire_res = compact_live_tool_result(result) if compact_tool_results else result
         metrics.note_tool_output_sent(wire_res, raw_payload=result)
         sender = getattr(s, "send_tool_result", None)
         if callable(sender):
             await sender(call_id, name, wire_res, is_error=is_error)
-
     def _tools_busy() -> bool:
         return (
             active_action_task is not None
             or not action_queue.empty()
             or confirm_in_progress > 0
         )
-
     async def _send_tool_result_for_origin(
         origin_s: Any,
         call_id: str,
@@ -575,7 +521,6 @@ async def run_live_desktop(
             and not getattr(target_sess, "_closed", False)
         ):
             await _send_tool_result_on(target_sess, call_id, name, result, is_error=is_error)
-
     async def _drain_queued_actions() -> None:
         while True:
             try:
@@ -597,7 +542,6 @@ async def run_live_desktop(
             except Exception:
                 pass
             action_queue.task_done()
-
     async def _cancel_active_action(reason: str) -> None:
         nonlocal active_action_task, active_action_name
         await _drain_queued_actions()
@@ -612,7 +556,6 @@ async def run_live_desktop(
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             on_event(LiveDuplexEvent("action_interrupted", {"name": name, "reason": reason}))
-
     async def _listen_turn_connection(s: Any) -> None:
         nonlocal turn_model_responded, turn_complete_seen, last_model_activity_t, last_user_activity_t
         ended_terminally = False
@@ -676,7 +619,6 @@ async def run_live_desktop(
         if not closing_for_turn and s is cur_session and not ended_terminally and not stop_event.is_set():
             stop_event.set()
             action_queue.put_nowait(None)
-
     async def _ensure_socket_open(reason: str) -> Any:
         nonlocal cur_session, initial_session_unused, conn_listen_task, closing_for_turn
         nonlocal turn_model_responded, turn_complete_seen, last_user_activity_t, last_model_activity_t
@@ -706,7 +648,6 @@ async def run_live_desktop(
                         return await asyncio.to_thread(sample)
                     except Exception:
                         return None
-
                 prefetch_task = asyncio.create_task(_prefetch_frame())
             try:
                 await s.connect()
@@ -737,7 +678,6 @@ async def run_live_desktop(
                 )
             )
             return s
-
     async def _close_active_socket(reason: str, *, extra: Mapping[str, Any] | None = None) -> bool:
         nonlocal cur_session, conn_listen_task, closing_for_turn, turn_complete_seen
         async with conn_lock:
@@ -775,7 +715,6 @@ async def run_live_desktop(
                     payload.update(extra)
                 on_event(LiveDuplexEvent(ev_kind, payload))
             return True
-
     def _map_preview_xy(args: Mapping[str, Any]) -> tuple[int, int]:
         nx = max(0.0, min(1.0, float(args.get("norm_x", 0.5))))
         ny = max(0.0, min(1.0, float(args.get("norm_y", 0.5))))
@@ -786,7 +725,6 @@ async def run_live_desktop(
             bh = max(1, int(display_bounds.get("height", 1000)))
             return bx + round(nx * bw), by + round(ny * bh)
         return round(nx * 1000), round(ny * 1000)
-
     def sample():
         if opted_display_ids and display_present is not None:
             missing = [did for did in opted_display_ids if not display_present(did)]
@@ -815,8 +753,6 @@ async def run_live_desktop(
             return None
         prepared = frames.prepare(result, force=video_burst_requested)
         if prepared is not None and badge_preparer is not None:
-            # Set-of-Mark (Pillar B): publish a local ScreenIndex for the clean frame
-            # and return the same frame with numbered badges drawn on it.
             try:
                 badged = badge_preparer(prepared, display_bounds)
                 if badged is not None:
@@ -824,7 +760,6 @@ async def run_live_desktop(
             except Exception:
                 logger.debug("badge_preparer skipped", exc_info=True)
         return prepared
-
     async def _prime_initial_turn_frame(s: Any) -> None:
         """Guarantee Frame #1 is sent on a newly opened turn socket BEFORE speech audio chunks."""
         nonlocal needs_initial_turn_frame, last_sent_frame_sig
@@ -857,13 +792,11 @@ async def run_live_desktop(
                 if await _send_frame_to_session(s, image, force=True):
                     last_sent_frame_sig = new_sig
                     metrics.note_video_frame_sent()
-
     async def _execute_tool_call(origin_session: Any, call_id: str, name: str, args: Mapping[str, Any]) -> None:
         nonlocal confirm_in_progress, budget_stop_triggered, last_sent_frame_sig
         tool = (name or "").strip().lower()
         is_visual = tool in _VISUAL_ONLY_TOOLS
         is_mutating = tool in _MUTATING_DESKTOP_TOOLS
-
         if callable(budget_check_fn):
             pre_budget = budget_check_fn("before_step")
             if isinstance(pre_budget, Mapping) and pre_budget.get("stopped"):
@@ -883,7 +816,6 @@ async def run_live_desktop(
                     action_queue.put_nowait(None)
                     on_event(LiveDuplexEvent("budget_exceeded", dict(pre_budget)))
                 return
-
         if is_visual and not allow_annotations:
             result = {"ok": False, "error": "annotations_disabled", "decision": "deny"}
             on_event(
@@ -894,7 +826,6 @@ async def run_live_desktop(
             )
             await _send_tool_result_for_origin(origin_session, call_id, tool, result, is_error=True)
             return
-
         if not is_visual and not allow_desktop_control:
             result = {"ok": False, "error": "desktop_control_disabled", "decision": "deny"}
             on_event(
@@ -905,7 +836,6 @@ async def run_live_desktop(
             )
             await _send_tool_result_for_origin(origin_session, call_id, tool, result, is_error=True)
             return
-
         if is_mutating and opted_display_ids and display_present is not None:
             missing = [did for did in opted_display_ids if not display_present(did)]
             if missing:
@@ -923,7 +853,6 @@ async def run_live_desktop(
                 stop_event.set()
                 await _send_tool_result_for_origin(origin_session, call_id, tool, result, is_error=True)
                 return
-
         if is_mutating and gate is not None:
             cmd = _tool_call_to_command(tool, args)
             if annotation_state is not None and "norm_x" in args and "norm_y" in args:
@@ -962,16 +891,12 @@ async def run_live_desktop(
                     )
                     await _send_tool_result_for_origin(origin_session, call_id, tool, result, is_error=True)
                     return
-
         executor = tool_executor
         if executor is None:
             from distr.core.agent.services.live.gemini_live_desktop import execute_live_desktop_tool
-
             def _default_exec(t_name: str, t_args: Mapping[str, Any]) -> Any:
                 return execute_live_desktop_tool(t_name, dict(t_args))
-
             executor = _default_exec
-
         lease_token = None
         if is_mutating:
             try:
@@ -982,7 +907,6 @@ async def run_live_desktop(
                 on_event(LiveDuplexEvent("action_blocked", {"name": tool, "reason": "acting_lease_busy", "args": dict(args)}))
                 await _send_tool_result_for_origin(origin_session, call_id, tool, result, is_error=True)
                 return
-
         slow_closer_task: asyncio.Task[None] | None = None
         can_suspend_slow_tool = (
             is_turn_scoped
@@ -996,9 +920,7 @@ async def run_live_desktop(
                 is_ptt_now = bool(ptt_active_fn()) if callable(ptt_active_fn) else False
                 if not is_ptt_now and confirm_in_progress == 0 and not stop_event.is_set():
                     await _close_active_socket("slow_tool_wait", extra={"tool": tool})
-
             slow_closer_task = asyncio.create_task(_slow_wait_closer())
-
         try:
             executor_handles_annotations = bool(getattr(executor, "_handles_annotations", False))
             if is_visual and annotation_state is not None and not executor_handles_annotations:
@@ -1050,10 +972,8 @@ async def run_live_desktop(
                 slow_closer_task.cancel()
                 await asyncio.gather(slow_closer_task, return_exceptions=True)
                 slow_closer_task = None
-
             on_event(LiveDuplexEvent("action_executed", {"name": tool, "args": dict(args), "result": outcome}))
             is_err = not bool((outcome or {}).get("ok", True))
-
             if callable(budget_check_fn):
                 post_budget = budget_check_fn("after_step")
                 if isinstance(post_budget, Mapping) and post_budget.get("stopped"):
@@ -1066,10 +986,8 @@ async def run_live_desktop(
                         action_queue.put_nowait(None)
                         on_event(LiveDuplexEvent("budget_exceeded", dict(post_budget)))
                     return
-
             if stop_event.is_set():
                 return
-
             active_sess = cur_session if is_turn_scoped else session
             same_origin_socket = (
                 active_sess is not None
@@ -1119,8 +1037,6 @@ async def run_live_desktop(
                                         primed_session_ids.add(id(resumed))
                             except DisplayUnavailableError:
                                 pass
-                        # Never send origin_session's function_result call_id onto a different WebSocket
-                        # (Gemini rejects unknown call_ids with invalid_request and terminates the session).
                         has_real_ws = getattr(resumed, "_ws", None) is not None
                         text_sender = getattr(resumed, "send_text_input", None)
                         wire_outcome = compact_live_tool_result(outcome) if compact_tool_results else outcome

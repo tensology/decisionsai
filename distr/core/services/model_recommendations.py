@@ -280,11 +280,14 @@ def _call_ollama(model: str, prompt: str) -> Optional[str]:
     """Call a local Ollama model and return the raw text response."""
     try:
         import ollama
+        # A short background catalogue request otherwise inherits the server's
+        # context (131072 on the desktop), competing with live audio for RAM.
+        # Keep interactive chat and its selected context independent.
         client = ollama.Client()
         response = client.chat(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            options={"temperature": 0.3, "num_predict": 6000},
+            options={"temperature": 0.3, "num_ctx": 8192, "num_predict": 4096},
         )
         content = response.get("message", {}).get("content", "")
         return content.strip() if content else None

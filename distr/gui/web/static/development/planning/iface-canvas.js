@@ -1,5 +1,5 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, storyboardOrder, NODE, NOTE, cleanNotes, noteDropTarget } from './iface-model.js?v=20270111-notes1';
+import { SHAPE_KIND, layoutIface, storyboardOrder, NODE, NOTE, cleanNotes, noteDropTarget } from './iface-model.js?v=20270112-pencil1';
 import { shapeGlyph } from './flow-nodes.js?v=20261212-still-fades';
 import { esc, availableBottom, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { Bound } from './canvas-gfx/bound.js?v=20261213-affine-canvas';
@@ -214,6 +214,9 @@ export function createIfaceCanvas(opts) {
         }
         if (realShotSrc) {
             return `<img class="iface-shot iface-shot-real iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
+        if (n.pencil?.status === 'ready' && n.pencil.src) {
+            return `<div class="iface-pencil-thumb"><img class="iface-shot iface-stencil-thumb iface-pencil-shot" alt="${esc(n.label)} Pencil draft" decoding="async" loading="lazy" draggable="false" src="${esc(n.pencil.src)}"><span class="iface-pencil-label">Pencil draft</span></div>`;
         }
         if (n.shot?.stencil) {
             return `<img class="iface-shot iface-stencil-thumb" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.stencil)}"${n.shot?.captured_at ? ` title="Stencil captured ${esc(n.shot.captured_at)}"` : ''}>`;
@@ -2270,7 +2273,7 @@ export function createIfaceCanvas(opts) {
         const card = byKeyEl.get(key);
         if (!card) return;
         const realShotSrc = shot?.thumb || shot?.image || '';
-        if (node.outline?.status === 'verified' && !isShotNode(node)) return;
+        if (!realShotSrc && (node.outline?.status === 'verified' || node.pencil?.status === 'ready') && !isShotNode(node)) return;
         if (realShotSrc) {
             const cls = isShotNode(node) ? 'iface-shot iface-shot-frame iface-shot-current' : 'iface-shot iface-shot-real iface-shot-current';
             const existing = card.querySelector('img.iface-shot-frame, img.iface-shot-real');
@@ -2287,7 +2290,7 @@ export function createIfaceCanvas(opts) {
             img.dataset.shotSrc = realShotSrc;
             img.src = realShotSrc;
             if (shot?.captured_at) img.title = `${isShotNode(node) ? 'Shot frame' : 'Captured'} ${shot.captured_at}`;
-            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
+            const slot = card.querySelector('.iface-pencil-thumb, .iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
             if (slot) slot.replaceWith(img);
             else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
             return;
@@ -2308,7 +2311,7 @@ export function createIfaceCanvas(opts) {
             img.dataset.shotSrc = shot.stencil;
             img.src = shot.stencil;
             if (shot.captured_at) img.title = `Stencil captured ${shot.captured_at}`;
-            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
+            const slot = card.querySelector('.iface-pencil-thumb, .iface-shot, .iface-mini-stencil, .iface-stencil-mini-wrap, .iface-card-content');
             if (slot) slot.replaceWith(img);
             else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
             return;

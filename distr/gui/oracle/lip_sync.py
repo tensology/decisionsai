@@ -464,6 +464,7 @@ class FaceAnchorTracker:
 
     def __init__(self, max_cache: int = 256) -> None:
         self.nose_only = False
+        self.track_closed_lips = False
         self._max_cache = max_cache
         self._ref_patch: Optional[np.ndarray] = None
         self._ref_origin: Tuple[int, int] = (0, 0)
@@ -506,7 +507,14 @@ class FaceAnchorTracker:
             px0 = max(4, int(round((anchor_x - 0.11) * w)))
             px1 = min(w - 4, int(round((anchor_x + 0.11) * w)))
             # Avoid following blinking eyelids and the baked idle smile.
-            if self.nose_only:
+            if self.track_closed_lips:
+                # Transparent mouth layers leave the neutral lips visible on
+                # the raw plate. Track those directly, excluding blinking eyes.
+                px0 = max(0, round((anchor_x - .078) * w))
+                px1 = min(w, round((anchor_x + .078) * w))
+                py0 = max(0, round((anchor_y - .060) * h))
+                py1 = min(h, round((anchor_y + .034) * h))
+            elif self.nose_only:
                 px0 = int(round((anchor_x - .058) * w))
                 px1 = int(round((anchor_x + .058) * w))
                 py0 = int(round((anchor_y - .105) * h))
@@ -635,6 +643,14 @@ def _isolate_articulation(pm, rest, skin):
     return QPixmap.fromImage(QImage(pose.data, w, h, 4*w, QImage.Format.Format_RGBA8888).copy())
 
 
+# Calibrate the travel of shallow drawings without altering phone timing.
+_JAW_TRAVEL = {
+    "eric": 1.34, "anime-heroine": 1.25, "kung-fu-fighter": 1.40,
+    "layla": 1.45, "potato": 1.45, "rusty": 1.45, "tarzan": 1.33,
+    "superhero": 1.16,
+}
+
+
 class AvatarLipSync:
     """Reusable per-window contiguous motion-graph lip-sync controller."""
 
@@ -647,6 +663,7 @@ class AvatarLipSync:
         self._tracks: Dict[str, List[object]] = {}  # track -> list[QPixmap]
         self._accents = {}
         self._blends = {}
+        self._tracking_clip = ""
         self._idle_clip = False
         self._graph = MouthMotionGraph()
         self._tracker = FaceAnchorTracker()
@@ -682,9 +699,11 @@ class AvatarLipSync:
         self._tracks.clear()
         self._accents.clear()
         self._blends.clear()
-        self._graph.soft_speech = skin_folder == "hayley"
-        self._tracker.nose_only = self._graph.soft_speech
+        self._graph.soft_speech = True
+        self._tracker.nose_only = skin_folder == "hayley"
+        self._tracker.track_closed_lips = False
         self._tracker.reset()
+        self._tracking_clip = ""
         self._idle_clip = False
         self._graph.reset(keep_timing=True)
         self._last_emitted_label = "closed"
@@ -697,9 +716,11 @@ class AvatarLipSync:
 
         skin_dir = os.path.join(avatars_dir, skin_folder)
         tracks_json = os.path.join(skin_dir, "mouths", "tracks.json")
+        transparent_layers = False
         if os.path.isfile(tracks_json):
             try:
                 data = json.loads(open(tracks_json, encoding="utf-8").read())
+                transparent_layers = data.get("transparent_layers") is True
                 for tname, files in (data.get("tracks") or {}).items():
                     pms = []
                     for fname in files:
@@ -722,11 +743,13 @@ class AvatarLipSync:
                     self._accents[key] = pm
 
         if self._tracks:
-            rest = (self._tracks.get("ah") or next(iter(self._tracks.values())))[0]
-            for name, track in self._tracks.items():
-                self._tracks[name] = [_isolate_articulation(pm, rest, skin_folder) for pm in track]
-            for name, pm in self._accents.items():
-                self._accents[name] = _isolate_articulation(pm, rest, skin_folder)
+            self._tracker.track_closed_lips = transparent_layers
+            if not transparent_layers:
+                rest = (self._tracks.get("ah") or next(iter(self._tracks.values())))[0]
+                for name, track in self._tracks.items():
+                    self._tracks[name] = [_isolate_articulation(pm, rest, skin_folder) for pm in track]
+                for name, pm in self._accents.items():
+                    self._accents[name] = _isolate_articulation(pm, rest, skin_folder)
             self._graph.set_track_lengths({k: len(v) for k, v in self._tracks.items()})
             logger.info(
                 "[LIPSYNC] Loaded motion-graph tracks for skin=%s: %s",
@@ -778,6 +801,7 @@ class AvatarLipSync:
         self._last_emitted_label = "closed"
 
     def reset_tracking(self, clip_path="") -> None:
+        self._tracking_clip = clip_path
         self._idle_clip = (os.path.basename(clip_path) == "idle.webm"
                            and os.path.basename(os.path.dirname(clip_path)) == self._skin_folder)
         self._tracker.reset()
@@ -792,7 +816,10 @@ class AvatarLipSync:
                                            self._config.anchor_x, self._config.anchor_y)
 
     def bind_clip_frames(self, clip_path: str, frames: Sequence) -> None:
-        if (frames and self.enabled and os.path.basename(clip_path) == self._config.base_animation
+        # A gesture may be cached mid-nod. Register its neutral first frame,
+        # and ignore notifications from unrelated background preloads.
+        if (frames and self.enabled and (os.path.basename(clip_path) == self._config.base_animation
+                or (self._skin_folder == "jack" and clip_path == self._tracking_clip))
                 and os.path.basename(os.path.dirname(clip_path)) == self._skin_folder):
             self._tracker.reset()
             self.prime_tracking(frames[0])
@@ -806,21 +833,18 @@ class AvatarLipSync:
         return (current_index + max(1, steps)) % max(1, num_frames)
 
     def _pose(self, state):
-        if not self._accents:
-            return state.track, state.step_index * 4, 0, "", 0
         # Use one normalized jaw position across tracks of different lengths.
         # Quantization bounds the repaint rate and keeps the cache reusable.
-        return ("ah", round(state.openness * 28), round(state.width * 8),
+        jaw = min(1., state.openness * _JAW_TRAVEL.get(self._skin_folder, 1.))
+        return ("ah", round(jaw * 28), round(state.width * 8),
                 state.accent, round(state.strength * 6))
 
     def _mouth_pixmap(self, state):
         track, quarter, spread, accent, strength = key = self._pose(state)
         quarter = max(0, min(28, int(quarter)))
-        if not self._accents:
-            frames = self._tracks.get(track) or next(iter(self._tracks.values()))
-            return frames[min(state.step_index, len(frames) - 1)]
+        neutral = self._tracks.get("ah") or next(iter(self._tracks.values()))
         if not quarter:
-            return self._tracks["ah"][0]
+            return neutral[0]
         if key in self._blends:
             return self._blends[key]
 
@@ -830,7 +854,7 @@ class AvatarLipSync:
         # pixels once, including fractional jaw, lip spread and consonants.
         layers = []
         def add_track(name, weight):
-            frames = self._tracks.get(name) or self._tracks["ah"]
+            frames = self._tracks.get(name) or neutral
             idx, frac = divmod(quarter * (len(frames) - 1), 28)
             if weight:
                 layers.append((frames[idx], weight * (28 - frac)))
@@ -895,7 +919,26 @@ class AvatarLipSync:
         out.setDevicePixelRatio(1.0)
         painter = QPainter(out)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.drawPixmap(QRectF(cx - bw * 0.5, cy - bh * 0.5, bw, bh), mouth_pm, QRectF(mouth_pm.rect()))
+        rect = QRectF(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+        if self._skin_folder == "jack" and bw < mouth_pm.width() / 2:
+            # A single bilinear sample can miss the entire tooth line on a
+            # 112px avatar. Integrate the transparent drawing over each pixel,
+            # keeping the fractional tracking offset and the beard underneath.
+            from PySide6.QtCore import Qt
+            bounds = rect.toAlignedRect()
+            layer = QPixmap(bounds.size() * 4)
+            layer.fill(Qt.GlobalColor.transparent)
+            brush = QPainter(layer)
+            brush.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            brush.scale(4, 4)
+            brush.translate(-bounds.x(), -bounds.y())
+            brush.drawPixmap(rect, mouth_pm, QRectF(mouth_pm.rect()))
+            brush.end()
+            painter.drawPixmap(bounds.topLeft(), layer.scaled(
+                bounds.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        else:
+            painter.drawPixmap(rect, mouth_pm, QRectF(mouth_pm.rect()))
         painter.end()
         out.setDevicePixelRatio(pixmap.devicePixelRatio())
         return out
@@ -922,7 +965,7 @@ class AvatarLipSync:
             self._stop_timer()
             return
         state = self._graph.advance()
-        label = self._pose(state) if self._accents else state.frame_label
+        label = self._pose(state)
         if label != self._last_emitted_label:
             self._last_emitted_label = label
             if self._on_viseme_changed is not None:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .proof import (
+from distr.core.trust.proof import (
     build_proof_bundle,
     proof_coverage,
     render_completion_text,

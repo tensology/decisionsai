@@ -21,6 +21,7 @@ BUILTIN_SKIN_IDS = (
     "mist",
     "3d-character",
     "hayley",
+    "jack",
     "headphone-llama",
     "rusty",
     "eric",

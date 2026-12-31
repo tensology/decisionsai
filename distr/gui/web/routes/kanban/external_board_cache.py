@@ -160,11 +160,8 @@ def _load_external_board_remote_catalog() -> dict:
                 except Exception as e:
                     logger.warning("Trello board fetch failed: %s", e)
             elif provider == "jira" and acct.get("email") and acct.get("api_token") and acct.get("is_valid", True):
-                domain = acct.get("domain") or ""
-                if not domain:
-                    server_url = (acct.get("server_url") or "").strip().rstrip("/")
-                    if server_url:
-                        domain = server_url.replace("https://", "").replace("http://", "").split("/")[0]
+                raw_domain = (acct.get("domain") or acct.get("server_url") or "").strip().rstrip("/")
+                domain = raw_domain.replace("https://", "").replace("http://", "").split("/")[0] if raw_domain else ""
                 if not domain:
                     continue
                 try:

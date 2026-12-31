@@ -225,3 +225,29 @@ def test_webm_presents_each_source_frame_until_the_gui_stalls(
         assert player._current_index == late_index
     finally:
         player.stop()
+
+
+@pytest.mark.parametrize("index,endpoint", [(22, 0), (36, 0), (50, 72)])
+def test_speech_gesture_settles_once_and_can_be_interrupted(app, monkeypatch, index, endpoint):
+    from PySide6.QtGui import QPixmap
+
+    now = 0.
+    monkeypatch.setattr(webm, "time", SimpleNamespace(monotonic=lambda: now))
+    player = webm.WebMPlayer()
+    player._frames = [QPixmap.fromImage(image())] * 73
+    player._current_index = index
+    finished = []
+    player.play()
+    assert player.settle_to_rest(lambda: finished.append("stale"))
+    player.stop()
+    player.play()
+    now += .05
+    player._advance()
+    assert player._current_index == index + 1
+    player._current_index = index
+    assert player.settle_to_rest(lambda: finished.append(player._current_index))
+    for _ in range(13):
+        now += .05
+        player._advance()
+    assert finished == [endpoint]
+    assert not player._timer.isActive()

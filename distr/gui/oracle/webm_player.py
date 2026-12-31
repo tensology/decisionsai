@@ -403,6 +403,7 @@ class WebMPlayer(QObject):
         self._decode_task = None
         self._play_requested = False
         self._frame_stepper = None
+        self._settle = None
 
     def set_frame_stepper(self, stepper) -> None:
         """Install an optional ``(current_index, num_frames, steps) -> next_index`` callback."""
@@ -542,8 +543,21 @@ class WebMPlayer(QObject):
         self._schedule_next_frame()
         self.frame_ready.emit(self._frames[self._current_index])
 
+    def settle_to_rest(self, finished) -> bool:
+        """Follow a gesture to its nearest neutral endpoint in at most 12 ticks."""
+        if self._decode_task is not None or not self._play_requested or not self._frames:
+            return False
+        last = len(self._frames) - 1
+        target = 0 if self._current_index <= last // 2 else last
+        distance = abs(target - self._current_index)
+        if distance < 2:
+            return False
+        self._settle = (target, ceil(distance / 12), finished)
+        return True
+
     def stop(self) -> None:
         """Stop playback."""
+        self._settle = None
         self._play_requested = False
         self._timer.stop()
         self._last_advance_at = None
@@ -584,6 +598,15 @@ class WebMPlayer(QObject):
         )
         self._schedule_next_frame()
         if not steps:
+            return
+        if self._settle is not None:
+            target, stride, finished = self._settle
+            delta = target - self._current_index
+            self._current_index += max(-stride * steps, min(delta, stride * steps))
+            self.frame_ready.emit(self._frames[self._current_index])
+            if self._settle is not None and self._current_index == target:
+                self.stop()
+                finished()
             return
         if self._decode_task is not None:
             # The end of the available buffer is not the end of the clip.

@@ -1,0 +1,13 @@
+{
+  "ceilings": {
+    "fallow_js_duplicated_lines": 3450,
+    "god_files_over_1500_loc": 56,
+    "god_files_over_800_loc": 205,
+    "max_file_loc": 6401,
+    "orphan_static_js": 1,
+    "orphan_templates": 4,
+    "python_test_only_orphans": 21,
+    "python_zero_importers": 40
+  },
+  "schema_version": 1
+}

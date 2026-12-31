@@ -158,7 +158,10 @@ def update_screen_info_cache(screen_info_list):
             logger.warning("update_screen_info_cache: Cache not initialized, creating empty dict")
             _screen_info_cache = {}
         
-        # Update the cache (works with both Manager dict and regular dict)
+        # The shared file uses a stat-cached read, but each write takes a
+        # cross-process lock and replaces the file on the GUI thread.
+        if _screen_info_cache.get("screens") == screen_info_list:
+            return
         _screen_info_cache['screens'] = screen_info_list
         logger.debug(f"Updated screen info cache with {len(screen_info_list)} screen(s)")
         # Log screen details for debugging

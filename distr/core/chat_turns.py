@@ -4,9 +4,7 @@ This module is deliberately UI- and provider-agnostic.  A turn is identified
 by the ``Chat`` row containing the user's message; providers, workflows and
 tools all project concise activity into the same ordered ledger.
 """
-
 from __future__ import annotations
-
 import hashlib
 import json
 import logging
@@ -14,15 +12,11 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any, Iterable, Optional
-
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-
 from distr.core.db import Chat, ChatTurnEvent, get_session
 from distr.core.db.time import utc_now_naive
-
 logger = logging.getLogger(__name__)
-
 EVENT_TYPES = {
     "turn_started",
     "acknowledgment",
@@ -38,7 +32,6 @@ EVENT_TYPES = {
 }
 TERMINAL_TURN_TYPES = {"turn_completed", "turn_failed", "turn_cancelled"}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "skipped", "passed"}
-
 _SECRET_KEY_RE = re.compile(
     r"(?i)(api[_-]?key|authorization|token|secret|password|passwd|cookie|credential|private[_-]?key)"
 )
@@ -51,8 +44,6 @@ _ASSIGNMENT_RE = re.compile(
 )
 _ABS_PATH_RE = re.compile(r"(?<![\w.])(?:/Users|/home|/var|/tmp|/[A-Za-z][\w.-]*)/(?:[^\s'\"<>]+)")
 _WIN_PATH_RE = re.compile(r"\b[A-Za-z]:\\(?:[^\s'\"<>]+)")
-
-
 def _root_and_turn(session, chat_id: int, turn_id: Optional[int] = None) -> tuple[int, Optional[int]]:
     row = session.get(Chat, int(chat_id))
     if not row:
@@ -81,8 +72,6 @@ def _root_and_turn(session, chat_id: int, turn_id: Optional[int] = None) -> tupl
         return int(root.id), int(active) if active is not None else None
     except (TypeError, ValueError):
         return int(root.id), None
-
-
 def resolve_active_chat_turn_row_id(chat_id: int) -> Optional[int]:
     """Return the durable message-row identity for a chat's active turn.
 
@@ -96,15 +85,12 @@ def resolve_active_chat_turn_row_id(chat_id: int) -> Optional[int]:
             return int(turn_id) if turn_id is not None else None
     except (TypeError, ValueError):
         return None
-
-
 def redact_text(value: Any, *, limit: int = 8000, preserve_paths: bool = False) -> str:
     """Return a bounded human-readable value safe for persistence/broadcast."""
     if value is None:
         return ""
     text = str(value).replace("\x00", "").replace("\r\n", "\n").strip()
     from distr.core.secret_redaction import redact_secrets
-
     text = redact_secrets(text)
     text = _SECRET_VALUE_RE.sub(lambda m: ((m.group(1) or "") if m.lastindex else "") + "[redacted]", text)
     text = _ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}=[redacted]", text)
@@ -114,8 +100,6 @@ def redact_text(value: Any, *, limit: int = 8000, preserve_paths: bool = False) 
     if len(text) > limit:
         text = text[: max(0, limit - 28)].rstrip() + "\n… [truncated for safety]"
     return text
-
-
 def redact_metadata(value: Any, *, depth: int = 0) -> Any:
     if depth > 5:
         return "[truncated]"
@@ -135,8 +119,6 @@ def redact_metadata(value: Any, *, depth: int = 0) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return redact_text(value, limit=1000)
-
-
 def _managed_review_id(metadata):
     request = metadata.get('approval_request') if isinstance(metadata, dict) else None
     details = request.get('details') if isinstance(request, dict) else None
@@ -144,8 +126,6 @@ def _managed_review_id(metadata):
             and request.get('tool') == 'reply_delivery'):
         return request.get('request_id')
     return None
-
-
 def _project_managed_review(event, metadata, requests=None):
     """Approval content comes from its full review row, never a redacted log."""
     request_id = _managed_review_id(metadata)
@@ -166,10 +146,7 @@ def _project_managed_review(event, metadata, requests=None):
         view = request_view(row, receipt_session=object_session(row))
         if _managed_review_id({'approval_request': view}) == request_id:
             return {**metadata, 'approval_request': view}
-    # Never enable an approval based on truncated, missing or another chat's data.
     return {**metadata, 'approval_request': {**metadata['approval_request'], 'review_unavailable': True}}
-
-
 def _event_payload(event: ChatTurnEvent, *, approval_requests=None) -> dict[str, Any]:
     try:
         metadata = json.loads(event.metadata_json or "{}")
@@ -194,28 +171,19 @@ def _event_payload(event: ChatTurnEvent, *, approval_requests=None) -> dict[str,
         "updated_at": modified,
         "completed_at": completed,
     }
-
-
 def _broadcast(payload: dict[str, Any]) -> None:
     envelope = {"type": "turn_event", "event": "turn_event", **payload}
     try:
         from distr.gui.web.routes.chat import publish_chat_event_threadsafe
-
         publish_chat_event_threadsafe(envelope)
     except Exception:
-        # Persistence is authoritative. GET recovery handles a stopped web server,
-        # startup races, dropped sockets and tests without an embedded server.
         logger.debug("Turn event persisted without live broadcast", exc_info=True)
-
-
 def _report_turn_progress(payload: dict[str, Any], source_platform: str) -> None:
     from distr.core.initiative import job_progress
     from distr.core.signals import get_agent_event_queue
-
     if source_platform != "remote":
         job_progress.on_chat_turn_event(payload)
         return
-
     event_type = payload["event_type"]
     if event_type not in job_progress.REMOTE_CHAT_PROGRESS:
         return
@@ -225,8 +193,6 @@ def _report_turn_progress(payload: dict[str, Any], source_platform: str) -> None
         job_progress.on_remote_chat_turn_event(progress)
     else:
         queue.put(("remote_chat_turn_progress", progress), block=False)
-
-
 def create_event(
     chat_id: int,
     event_type: str,
@@ -314,7 +280,6 @@ def create_event(
                         _clear_active_pointer(root, resolved_turn_id)
                         if transcript_notice.strip():
                             from distr.core.chat import _assistant_notice_row
-
                             notice = _assistant_notice_row(root, transcript_notice.strip())
                             if transcript_workflow_run_id is not None:
                                 notice.params = json.dumps({"workflow_reply": {
@@ -334,7 +299,6 @@ def create_event(
                 payload = _event_payload(row)
             if notice_id is not None:
                 from distr.core.chat import record_chat_audit_event
-
                 record_chat_audit_event(
                     chat_id=root_id, chat_row_id=notice_id, role="assistant",
                     content=transcript_notice.strip(),
@@ -351,8 +315,6 @@ def create_event(
                 raise
             continue
     return None
-
-
 def update_event(
     event_id: str,
     *,
@@ -402,8 +364,6 @@ def update_event(
     if broadcast:
         _broadcast(payload)
     return payload
-
-
 def ensure_turn_started(chat_id: int, turn_id: Optional[int] = None) -> Optional[dict[str, Any]]:
     with get_session() as session:
         root_id, resolved = _root_and_turn(session, chat_id, turn_id)
@@ -427,8 +387,6 @@ def ensure_turn_started(chat_id: int, turn_id: Optional[int] = None) -> Optional
         title="Request received",
         summary="Preparing the response.",
     )
-
-
 def _ack_text(tool_name: str) -> str:
     name = (tool_name or "").lower()
     if any(word in name for word in ("screenshot", "vision")):
@@ -440,8 +398,6 @@ def _ack_text(tool_name: str) -> str:
     if any(word in name for word in ("file", "code", "shell", "execute")):
         return "I’m working through that now."
     return "Working on it."
-
-
 def record_pre_tool_message(
     chat_id: int,
     text: str,
@@ -477,8 +433,6 @@ def record_pre_tool_message(
         title="Spoken before tools",
         summary=cleaned,
     )
-
-
 def ensure_acknowledgment(chat_id: int, turn_id: int, tool_name: str = "") -> tuple[Optional[dict[str, Any]], bool]:
     with get_session() as session:
         root_id, resolved = _root_and_turn(session, chat_id, turn_id)
@@ -506,8 +460,6 @@ def ensure_acknowledgment(chat_id: int, turn_id: int, tool_name: str = "") -> tu
         metadata={"speak": True},
     )
     return payload, payload is not None
-
-
 def start_tool(
     chat_id: int,
     tool_name: str,
@@ -537,7 +489,6 @@ def start_tool(
         created_ack,
         ack.get("summary") if ack else None,
     )
-
 
 def finish_tool(
     event_id: str,

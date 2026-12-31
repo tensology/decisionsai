@@ -449,3 +449,82 @@ def test_compile_double_sided_scene_splits_template_and_content_and_diffs_blast_
     diff_shell = open_pencil_sync.diff_double_sided_scenes(baseline, edited_shell)
     assert diff_shell["template_blast_radius"] is True
     assert len(diff_shell["side_a"]["edited"]) == 1
+
+
+def test_scene_save_undo_redo_conflict_and_html_round_trip(tmp_path: Path) -> None:
+    """Phase 11: edit/save/reload preserves the scene; undo/redo restore exact states; conflict never overwrites."""
+    planning_dir = tmp_path / "planning"
+    planning_dir.mkdir(parents=True, exist_ok=True)
+    (planning_dir / "invitations.elements.json").write_text(json.dumps(_sample_element_map()), encoding="utf-8")
+
+    client = _make_client()
+    fake_ws = {
+        "id": 9,
+        "project_id": 4,
+        "root_path": str(planning_dir),
+        "sitemap": {"nodes": [{"id": "invitations", "label": "Vessel Invitations", "route": "/vessel-invitations"}]},
+    }
+    fake_proj = SimpleNamespace(id=4, folder_location=str(tmp_path), startup_instructions="")
+    base = "/workflows/studio/plan-workspaces/9/interface-shots/invitations"
+
+    with patch("distr.core.planning.iface_shots._load", return_value=(fake_ws, fake_proj)):
+        exported = client.post(f"{base}/export-scene", json={}).json()
+        assert exported["revision"] == 1
+        original = exported["scene"]
+
+        # Edit: text + moved CTA + fill, then save against revision 1.
+        edited = copy.deepcopy(original)
+        header = edited["document"]["pages"][0]["frames"][0]["children"][0]
+        header["children"][0]["characters"] = "Saved Headline"
+        header["children"][1]["x"] = 1180.0
+        header["children"][1]["width"] = 220.0
+        header["children"][1]["fills"] = [{"type": "SOLID", "color": "#16a34a"}]
+
+        saved = client.post(f"{base}/scene-save", json={"scene": edited, "expected_revision": 1})
+        assert saved.status_code == 200, saved.text
+        saved_body = saved.json()
+        assert saved_body["revision"] == 2
+        assert (tmp_path / "planning" / "scenes" / "invitations.pen").is_file()
+
+        # Reload via status preserves the saved scene exactly.
+        status = client.get(f"{base}/scene").json()
+        assert status["revision"] == 2
+        assert status["can_undo"] is True and status["can_redo"] is False
+        reloaded_header = status["root_frame"]["children"][0]
+        assert reloaded_header["children"][0]["characters"] == "Saved Headline"
+        assert reloaded_header["children"][1]["x"] == 1180.0
+        assert reloaded_header["children"][1]["fills"] == [{"type": "SOLID", "color": "#16a34a"}]
+
+        # Re-rendered HTML contains the saved edit.
+        html_res = client.get(f"{base}/scene-html")
+        assert html_res.status_code == 200
+        assert "Saved Headline" in html_res.json()["html"]
+        assert "#16a34a" in html_res.json()["html"]
+
+        # A conflicting save (stale expected_revision=1) is rejected with 409 and does not overwrite revision 2.
+        stale = copy.deepcopy(edited)
+        stale["document"]["pages"][0]["frames"][0]["children"][0]["children"][0]["characters"] = "Stale Overwrite"
+        conflict = client.post(f"{base}/scene-save", json={"scene": stale, "expected_revision": 1})
+        assert conflict.status_code == 409
+        assert conflict.json()["current_revision"] == 2
+        on_disk = json.loads((tmp_path / "planning" / "scenes" / "invitations.pen").read_text(encoding="utf-8"))
+        assert on_disk["document"]["pages"][0]["frames"][0]["children"][0]["children"][0]["characters"] == "Saved Headline"
+        assert on_disk["revision"] == 2
+
+        # Undo restores the exact original document state; redo restores the exact saved edit.
+        undone = client.post(f"{base}/scene-undo")
+        assert undone.status_code == 200
+        undone_body = undone.json()
+        assert {k: v for k, v in undone_body["scene"].items() if k != "revision"} == {k: v for k, v in original.items() if k != "revision"}
+        assert undone_body["can_redo"] is True
+        assert undone_body["scene"]["document"]["pages"][0]["frames"][0]["children"][0]["children"][0]["characters"] == "Vessel Invitations"
+
+        redone = client.post(f"{base}/scene-redo")
+        assert redone.status_code == 200
+        redone_body = redone.json()
+        assert redone_body["scene"]["document"] == saved_body["scene"]["document"]
+        assert redone_body["scene"]["document"]["pages"][0]["frames"][0]["children"][0]["children"][0]["characters"] == "Saved Headline"
+
+        # Nothing further to redo -> conflict error, no mutation.
+        nothing = client.post(f"{base}/scene-redo")
+        assert nothing.status_code == 409

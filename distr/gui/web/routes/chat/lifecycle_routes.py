@@ -433,13 +433,33 @@ def register_lifecycle_routes(router: APIRouter) -> None:
                         ),
                     )
                 from distr.core.chat import cleanup_chat_dependencies
+                from distr.core.db import AgentConversation, ChatAgent, ChatAgentPrefs, ChatGroupMember
 
+                owned_agents = (
+                    session.query(ChatAgent)
+                    .filter(ChatAgent.main_chat_id == chat_id)
+                    .all()
+                )
                 cleanup_chat_dependencies(
                     session,
                     chat_id,
                     delete_owned_ticket=True,
                     delete_owned_workflows=True,
                 )
+                session.query(AgentConversation).filter(
+                    AgentConversation.chat_id == chat_id
+                ).delete(synchronize_session=False)
+                for owned in owned_agents:
+                    session.query(AgentConversation).filter(
+                        AgentConversation.agent_id == owned.id
+                    ).delete(synchronize_session=False)
+                    session.query(ChatGroupMember).filter(
+                        ChatGroupMember.agent_id == owned.id
+                    ).delete(synchronize_session=False)
+                    session.query(ChatAgentPrefs).filter(
+                        ChatAgentPrefs.agent_id == owned.id
+                    ).delete(synchronize_session=False)
+                    session.delete(owned)
                 session.delete(chat)
                 session.commit()
                 from distr.core.chat import remove_chat_transcript_audit_events

@@ -4,7 +4,7 @@
 // "<board id>:<node id>"): dropping it on Generate prices that node, asks for a Confirm, then runs it through the same
 // host routes the generative board uses (/generative-run for video, /regenerate-frame for image). When the node has a
 // new take the card moves to Review. Website / sitemap plans keep the existing ticket Kanban; nothing here touches it.
-import { parseWireframe } from '../planning/wireframe.js?v=20261207-stencil-v3';
+import { parseWireframe } from '../planning/wireframe.js?v=20270114-deterministic1';
 import { readSidecar } from '../planning/flow-meta.js?v=20261214-cutroom3';
 import { isGenerativeContent, readGraph, writeGraph, compilePrompt, NODE_KINDS, outputKey } from '../planning/generative-board.js?v=20270110-lepton1';
 import { costText } from '../planning/shot-modal.js?v=20270110-lepton1';

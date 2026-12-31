@@ -12,6 +12,36 @@ export const LAYER_TYPES = [
     { kind: 'captions', label: 'Captions (.vtt)' },
 ];
 
+// Flatten a .pen scene frame into real hierarchy rows for the page editor layers panel.
+export function sceneLayerRows(rootFrame) {
+    if (!rootFrame || typeof rootFrame !== 'object') return [];
+    const rows = [];
+    const visit = (node, depth, parentId) => {
+        if (!node || typeof node !== 'object') return;
+        const id = String(node.id || node.name || `node-${rows.length}`);
+        const children = Array.isArray(node.children) ? node.children : [];
+        rows.push({
+            id,
+            name: String(node.name || node.characters || node.type || id),
+            type: String(node.type || 'FRAME'),
+            depth,
+            parentId,
+            hasChildren: children.length > 0,
+            container: children.length > 0 || ['FRAME', 'GROUP', 'COMPONENT', 'INSTANCE'].includes(String(node.type || '')),
+        });
+        for (const child of children) visit(child, depth + 1, id);
+    };
+    visit(rootFrame, 0, null);
+    return rows;
+}
+
+export function nextSceneLayerId(rows, currentId, delta) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const index = rows.findIndex(row => row.id === currentId);
+    const next = rows[Math.max(0, Math.min(rows.length - 1, (index < 0 ? 0 : index) + delta))];
+    return next ? next.id : null;
+}
+
 const CARD_SWATCHES = ['#f97316', '#38bdf8', '#4ade80', '#f87171', '#c084fc', '#fbbf24'];
 
 const WIDGET_PRESETS = {

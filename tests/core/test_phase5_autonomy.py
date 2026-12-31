@@ -8,7 +8,7 @@ from distr.core.plugins.paths import (
     builderio_skills_reference_dir,
     yt_dlp_reference_dir,
 )
-from distr.core.substrate.desktop_guard import evaluate_desktop_action
+from tests._support.desktop_guard import evaluate_desktop_action
 
 
 def test_desktop_guard_yields_immediately_on_human_takeover():

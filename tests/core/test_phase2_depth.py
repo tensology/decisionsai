@@ -12,7 +12,7 @@ from distr.core.evals.real_pillars import (
     verify_cutroom_pillar,
     verify_planning_pillar,
 )
-from distr.core.trust.closeout_gate import evaluate_ticket_closeout
+from tests._support.closeout_gate import evaluate_ticket_closeout
 
 
 def test_real_code_pillar_end_to_end():

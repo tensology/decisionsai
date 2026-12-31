@@ -3,7 +3,6 @@ import json
 import threading
 from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
-
 from distr.core.db.workflow import (
     AutoWorkflow, AutoWorkflowStep, AutoWorkflowRun,
     AutoWorkflowStepResult,
@@ -11,7 +10,6 @@ from distr.core.db.workflow import (
 from distr.core.workflow.step_executor import StepExecutorMixin
 from distr.core.workflow.post_execution import PostExecutionMixin
 from distr.core.workflow.dispatcher._runtime import disp_mod as _d
-
 class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
     """Execute a single workflow step.
 
@@ -32,15 +30,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                     _generate_code, _set_status, _fail_step,
                     _augment_agent_result_with_tool_evidence
     """
-
     def __init__(self):
-        # Guard against double-dispatch when a step completes via concurrent
-        # callbacks (e.g. timeout watchdog fires at the same time as success).
         self._routed_steps: set = set()
         self._routed_lock = threading.Lock()
-
-    # ── Public API ──────────────────────────────────────────────────
-
     def run_isolated(self, step_id: int) -> Dict[str, Any]:
         """Execute one step in isolation. No routing afterwards."""
         with _d()._isolated_step_lock:
@@ -48,7 +40,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 _d().logger.warning("run_isolated deduped: step_id=%s already in progress", step_id)
                 return {"error": "Step execution already in progress"}
             _d()._isolated_steps_in_progress.add(step_id)
-
         step_data = self._load_step(step_id)
         try:
             if "error" in step_data:
@@ -89,11 +80,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         finally:
             with _d()._isolated_step_lock:
                 _d()._isolated_steps_in_progress.discard(step_id)
-
     def run_in_workflow(self, step_id: int, run_id: int) -> Dict[str, Any]:
         """Execute step within a workflow run, then hand off to StepRouter."""
         from distr.core.workflow.run_control import hold_before_step
-
         paused = hold_before_step(run_id, step_id)
         if paused is not None:
             return paused
@@ -130,8 +119,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                     if isinstance(exc, PlanPrerequisiteError) and isinstance(run_scope, dict):
                         run_scope.update(waiting_kind='plan_prerequisites', waiting_prompt=message)
                         current_run.run_data = json.dumps(run_scope)
-                    # Malformed source metadata stays byte-for-byte available
-                    # for diagnosis/repair; do not replace it with an empty map.
                     db.commit()
                     return {'success':False, 'status':'waiting', 'status_code':409, 'waiting_kind':'plan_prerequisites', 'error':message}
                 if approved:
@@ -146,9 +133,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             failure = _d()._recheck_queued_run_scope(run_id)
             if failure:
                 return failure
-        # Idempotency guard: if this exact run/step is already actively executing,
-        # treat duplicate dispatches as no-ops (UI double-click, duplicate callback,
-        # or concurrent orchestration paths).
         try:
             with _d().get_session() as db:
                 step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == step_id).first()
@@ -166,12 +150,8 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                         "cancelled": getattr(run, "status", "") == "cancelled",
                         "message": "Run is terminal; step dispatch was suppressed.",
                     }
-                # Step definitions are shared by all runs of a workflow.
-                # Always deduplicate against this run's own execution state,
-                # never the shared AutoWorkflowStep.status column.
                 if True:
                     from distr.core.db.kanban import KanbanTicketAuditEntry, ProjectExecutionSession
-
                     duplicate = False
                     if run.ticket_id is not None:
                         latest = (
@@ -219,11 +199,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                                 else:
                                     duplicate = run.status == "running"
                             elif newest_status == "running":
-                                # Run-start / worktree-created lifecycle audits are logged
-                                # against the first step before it ever ran (e.g. while the
-                                # run waits at run_briefing). They are not evidence that the
-                                # step is executing; only an active session for this
-                                # run+step (checked below) means it is already running.
                                 duplicate = False
                     if not duplicate:
                         duplicate = db.query(ProjectExecutionSession.id).filter(
@@ -241,9 +216,7 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                     return {"success": True, "message": "Step already in progress.", "deduped": True}
         except Exception:
             _d().logger.debug("run_in_workflow dedupe check failed", exc_info=True)
-
         self._consume_pending_coordination_replan(run_id=run_id, step_id=step_id)
-
         step_data = approved_step if approved_step is not None else self._load_step(step_id)
         if "error" in step_data:
             return step_data
@@ -297,8 +270,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             if failure:
                 return failure
         if approved_step is not None:
-            # Preflight can outlive the ownership and definition checks that
-            # loaded this step. Recheck before applying the result or starting work.
             failure = _d()._recheck_approved_step_dispatch(run_id, step_id, revision)
             if failure:
                 return failure
@@ -360,12 +331,10 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             _d().logger.debug("Could not write step-start audit entry", exc_info=True)
         try:
             from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_step_started
-
             notify_ticket_workflow_step_started(run_id, step_id)
         except Exception:
             _d().logger.debug("Could not send ticket workflow step-start engagement", exc_info=True)
         if approved_step is not None:
-            # Step-start activity and engagement can outlive the prior check.
             failure = _d()._recheck_approved_step_dispatch(run_id, step_id, revision)
             if failure:
                 return failure
@@ -384,7 +353,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 from distr.core.kanban.canonical_launch import has_canonical_contract
                 from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
                 from distr.core.db.kanban import KanbanTicket
-
                 with _d().get_session() as db:
                     connection = db.connection()
                     if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
@@ -417,9 +385,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                     return {"success": False, "status": "failed", "error": error}
             result = self._execute(step_data, run_id=run_id)
         except Exception as exc:
-            # A backend adapter bug must become a terminal step result. Letting it
-            # escape leaves the run and ticket marked "running" until restart,
-            # which presents as a forever spinner in mission control.
             error_text = f"Step execution failed unexpectedly: {exc}"
             with _d().get_session() as db:
                 if not _d().workflow_accepts_worker_result(db, db.get(AutoWorkflowRun, run_id), step_id):
@@ -472,7 +437,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             passed=result.get("passed", False),
             skip_wait=result.get("skip_wait", False),
         )
-        # If step entered waiting state, return early — routing handled by wait state
         with _d().get_session() as db:
             if queued_run:
                 run = db.get(AutoWorkflowRun, run_id)
@@ -494,7 +458,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             "success": True, "status": "passed" if result.get("passed") else "failed",
             "output": result.get("output", ""), "passed": result.get("passed", False),
         }
-
     def _stop_reassigned_watchdog_run(self, db, run, step_id, reason):
         metadata = json.loads(run.run_data or "{}")
         metadata.pop("waiting_kind", None)
@@ -506,7 +469,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         _d()._cancel_linked_execution_sessions(
             db, [run.id], reason=reason, event_type="session_cancelled",
         )
-        # A workflow can reuse one step definition for several simultaneous runs.
         step = db.get(AutoWorkflowStep, step_id, with_for_update=True)
         other_run = db.query(AutoWorkflowRun.id).filter(
             AutoWorkflowRun.id != run.id,
@@ -521,7 +483,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 step_result_id=None, execution_lane="workflow", status="failed",
                 final_verdict="needs_changes", summary="Watchdog stopped before dispatch", details=reason,
             )
-
     def _set_run_phase(self, run_id: int, step_data: Dict[str, Any]) -> None:
         """Update run_data with current phase for progress reporting."""
         try:
@@ -543,7 +504,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                         phase = "planning"
                     elif position >= total_steps - 1:
                         phase = "validation"
-
                 run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
                 if not run:
                     return
@@ -569,9 +529,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 _d().logger.debug("Could not emit run_phase kanban event", exc_info=True)
         except Exception:
             _d().logger.debug("Could not update run phase for run %s", run_id, exc_info=True)
-
-    # ── Step loading ────────────────────────────────────────────────
-
     def _load_step(self, step_id: int, *, db=None) -> Dict[str, Any]:
         """Load step data from the database."""
         with (_d().get_session() if db is None else nullcontext(db)) as session:
@@ -608,10 +565,8 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 data["step_input_sha256"] = step_input_digest(step)
             if db is not None and step.action_type in {"decision_action", "play_recording"}:
                 from distr.core.workflow.draft_launch import workflow_step_action
-
                 data["approved_action"] = workflow_step_action(session, step)
             return data
-
     def _enter_requested_pre_execution_gate(
         self,
         step_data: Dict[str, Any],
@@ -619,7 +574,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
     ) -> bool:
         """Hold an explicitly protected role before any side effect executes."""
         from distr.core.work_intake.execution_policy import infer_step_role
-
         role = infer_step_role(step_data)
         with _d().get_session() as db:
             run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
@@ -667,7 +621,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             db.commit()
             workflow_id = int(run.workflow_id)
             ticket_id = run.ticket_id
-
         _d().record_workflow_chat_event(
             run_id,
             "waiting",
@@ -678,7 +631,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         )
         try:
             from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
-
             notify_ticket_workflow_progress(
                 run_id=run_id,
                 step_id=int(step_data["id"]),
@@ -694,7 +646,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             _d().logger.warning("Could not notify pre-execution approval run=%s", run_id, exc_info=True)
         try:
             from distr.core.orchestrator import emit_approval_event
-
             emit_approval_event(
                 event_type="approval_requested",
                 workflow_id=workflow_id,
@@ -707,7 +658,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         except Exception:
             _d().logger.debug("Could not emit pre-execution approval event", exc_info=True)
         return True
-
     def _consume_pending_coordination_replan(self, *, run_id: int, step_id: int) -> None:
         """Apply deferred plan/route reallocation before the worker starts."""
         try:
@@ -716,7 +666,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 consume_step_replan,
                 coordination_plan_routes,
             )
-
             with _d().get_session() as db:
                 run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
                 if not run:
@@ -754,7 +703,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                     .first()
                 )
                 if workflow is not None:
-                    # Ensure steps are available for role-policy refresh.
                     _ = list(getattr(workflow, "steps", None) or [])
                 revised, revision = consume_step_replan(
                     plan,
@@ -785,7 +733,6 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 db.commit()
             try:
                 from distr.core.orchestration_events import emit_orchestration_event
-
                 emit_orchestration_event(
                     source="orchestrator",
                     event_type="coordination_plan_revised",
@@ -806,13 +753,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 _d().logger.debug("Could not emit dispatch replan event", exc_info=True)
         except Exception:
             _d().logger.debug("consume pending coordination replan failed", exc_info=True)
-
-    # ── Validation ──────────────────────────────────────────────────
-
     def _validate_before_dispatch(self, step_data: Dict[str, Any]) -> Optional[str]:
         """Validate step config before execution. Returns error string or None."""
         return _d()._validate_step(step_data)
-
     def _build_config(self, step_data: Dict[str, Any]) -> dict:
         """Build a config dict suitable for StepValidator from step data."""
         return _d().build_step_config(step_data)

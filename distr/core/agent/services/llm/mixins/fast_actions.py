@@ -6,7 +6,6 @@ invocations), read-this-directly, conversation summary, and clipboard helpers.
 
 Extracted from LLMSharedMixin to keep shared.py focused on core LLM logic.
 """
-
 import asyncio
 import copy
 import logging
@@ -15,7 +14,6 @@ import re
 import subprocess
 import time
 from typing import Optional
-
 from distr.core.signals import signal_manager
 from distr.core.agent.services.llm.text_utils import (
     brief_tool_completion_message,
@@ -27,15 +25,8 @@ from distr.core.agent.services.llm.tool_execution_policy import (
     sanitized_tool_arguments,
     tool_execution_block_reason,
 )
-
 logger = logging.getLogger(__name__)
-
-
-
-# Fast-action replies that never pass through the normal assistant-save path.
 _SELF_CONTAINED_RESPONSE_TYPES = frozenset({"tts", "tts_clipboard", "action_playback"})
-
-
 def _open_turn_id(chat_id):
     """The chat's active turn when the fast action starts (captured up front so a
     newer message sent during a long read-aloud is never closed by mistake)."""
@@ -44,14 +35,11 @@ def _open_turn_id(chat_id):
     try:
         from distr.core.chat_turns import _root_and_turn
         from distr.core.db import get_session
-
         with get_session() as session:
             _root, turn = _root_and_turn(session, int(chat_id), None)
         return turn
     except Exception:
         return None
-
-
 class FastActionMixin:
     """Mixin providing fast action execution for LLM services.
 
@@ -67,18 +55,14 @@ class FastActionMixin:
     - _generate_response() (for LLM follow-up)
     - _fa_save_to_history (defined here)
     """
-
     async def _execute_fast_action(self, fast_action, current_chat_id: str) -> bool:
         """Execute a fast-detected action directly, bypassing the LLM.
 
         Returns True if action was handled, False to fall back to LLM.
         """
-
         logger.debug("LLM: _execute_fast_action for %s, tool=%s", fast_action.action_type.value, fast_action.tool_name)
-
         opening_turn_id = None
         try:
-            # --- locate tool ---
             tool = None
             if hasattr(self, '_tools_dict') and self._tools_dict:
                 tool = self._tools_dict.get(fast_action.tool_name)
@@ -88,10 +72,7 @@ class FastActionMixin:
                 available = [t.name for t in self._tools] if self._tools else []
                 logger.error("Fast action tool '%s' NOT FOUND. Available: %s", fast_action.tool_name, available[:20])
                 return False
-
             opening_turn_id = _open_turn_id(current_chat_id)
-
-            # --- execute ---
             logger.info("Fast exec: %s(%s)", tool.name, fast_action.tool_args)
             safe_tool_args = self._normalize_tool_kwargs(tool, fast_action.tool_args)
             user_text = self._last_user_message_text()
@@ -99,7 +80,6 @@ class FastActionMixin:
                 self, tool.name, safe_tool_args, user_text
             )
             from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
-
             if block_reason:
                 record_tool_execution(
                     current_chat_id,
@@ -131,7 +111,6 @@ class FastActionMixin:
                 self, tool.name, safe_tool_args, user_text, result
             )
             logger.debug("LLM: Fast action result: %s", str(result)[:100])
-
             repeatable_tools = {
                 "mouse_movement",
                 "mouse_actions",
@@ -146,27 +125,19 @@ class FastActionMixin:
             ):
                 self._last_repeatable_fast_action = copy.deepcopy(fast_action)
                 self._last_repeatable_fast_action_at = time.monotonic()
-
-            # --- file_operations → trigger LLM follow-up ---
             if fast_action.tool_name == "file_operations":
                 self._messages.append({"role": "tool", "content": result, "name": "file_operations"})
                 if not self._cancelled:
                     await self._generate_response()
                 return True
-
-            # --- wait for async read task if needed ---
             if fast_action.response_type == "tts":
                 if result and isinstance(result, str) and ("Reading" in result or "read" in result.lower()):
                     for _ in range(10):
                         if hasattr(tool, '_read_task') and tool._read_task:
                             break
                         await asyncio.sleep(0.01)
-
-            # --- rework_clipboard / summarize_clipboard ---
             if fast_action.tool_name in ('rework_clipboard', 'summarize_clipboard') and result:
                 return await self._fa_handle_clipboard_rework(fast_action, current_chat_id, str(result))
-
-            # --- dispatch by response_type ---
             handler = {
                 "action_playback": self._fa_handle_action_playback,
                 "done":            self._fa_handle_done,
@@ -175,46 +146,34 @@ class FastActionMixin:
                 "llm_response":    self._fa_handle_llm_response,
                 "developer_context": self._fa_handle_developer_context,
             }.get(fast_action.response_type)
-
             if handler:
                 handled = await handler(fast_action, current_chat_id, result, tool)
                 if handled and fast_action.response_type in _SELF_CONTAINED_RESPONSE_TYPES:
-                    # These paths speak or act without saving an assistant reply,
-                    # so nothing else closes the turn. Left open, later workflow
-                    # updates attach to it and the chat shows "working" for hours.
                     self._fa_close_turn(current_chat_id, opening_turn_id, fast_action, result)
                 return handled
-
             logger.warning("LLM: Unknown response_type '%s' for fast action, falling back to LLM", fast_action.response_type)
             return False
-
         except asyncio.CancelledError:
-            # Stopped mid read-aloud: nothing else will close this turn, and an open
-            # turn collects later workflow updates for hours (11 Nov). Close it, re-raise.
             if fast_action.response_type in _SELF_CONTAINED_RESPONSE_TYPES:
                 self._fa_close_turn_stopped(current_chat_id, opening_turn_id)
             raise
         except Exception as e:
             logger.error("LLM: Error executing fast action: %s", e, exc_info=True)
             return False
-
     def _fa_close_turn_stopped(self, chat_id, turn_id) -> None:
         if not chat_id or not turn_id:
             return
         try:
             from distr.core.chat_turns import complete_turn
-
             complete_turn(int(chat_id), turn_id=int(turn_id), display_text="Stopped.")
         except Exception:
             logger.warning("LLM: Could not close stopped fast-action turn", exc_info=True)
-
     def _fa_close_turn(self, chat_id, turn_id, fast_action, result) -> None:
         """Mark the fast action's own turn as answered (idempotent per turn)."""
         if not chat_id or not turn_id:
             return
         try:
             from distr.core.chat_turns import complete_turn
-
             label = {
                 "tts_clipboard": "Read the clipboard aloud.",
                 "tts": "Read it aloud.",
@@ -226,9 +185,6 @@ class FastActionMixin:
             complete_turn(int(chat_id), turn_id=int(turn_id), display_text=label)
         except Exception:
             logger.warning("LLM: Could not close fast-action turn", exc_info=True)
-
-    # --- fast-action sub-handlers (private) ---
-
     async def _fa_push_tts(self, text: str):
         """Push text through the desktop TTS pipeline."""
         from distr.core.agent.libs import LLMFullResponseStartFrame, LLMFullResponseEndFrame, TextFrame
@@ -237,11 +193,9 @@ class FastActionMixin:
         if cleaned:
             await self.push_frame(TextFrame(text=cleaned))
         await self.push_frame(LLMFullResponseEndFrame())
-
     async def _fa_push_read_aloud(self, text: str, direction=None) -> None:
         """Keep read-all mode active until TTS has consumed and drained the text."""
         from distr.core.agent.libs import LLMFullResponseStartFrame, LLMFullResponseEndFrame, TextFrame
-
         tts = getattr(self, "_tts_service", None)
         if tts is None or not hasattr(tts, "begin_read_all"):
             await self._fa_push_tts(text)
@@ -252,15 +206,12 @@ class FastActionMixin:
         was_read_all = getattr(tts, "_read_all_sentences", False)
         tts.begin_read_all()
         try:
-            # push_frame queues work asynchronously. Sending directly to TTS,
-            # as speak_text_directly does, keeps the flag set through playback.
             await tts.process_frame(LLMFullResponseStartFrame(), direction)
             await tts.process_frame(TextFrame(text=text), direction)
             await tts.process_frame(LLMFullResponseEndFrame(), direction)
         finally:
             if not was_read_all:
                 tts.end_read_all()
-
     async def _fa_deliver_spoken_response(
         self, text: str, *, speakable_symbols: bool = False, read_all: bool = False
     ) -> None:
@@ -279,7 +230,6 @@ class FastActionMixin:
             await self._fa_push_read_aloud(cleaned)
         else:
             await self._fa_push_tts(cleaned)
-
     def _fa_save_to_history(self, chat_id, text: str, emit_signals: bool = False):
         """Helper: save assistant message and optionally emit UI signals."""
         if self.chat_manager and chat_id:
@@ -287,9 +237,6 @@ class FastActionMixin:
                 chat_row_id = self.chat_manager.add_assistant_message(chat_id, text)
                 if emit_signals:
                     try:
-                        # Fast paths speak via _fa_push_tts without stream_started — emit the
-                        # assistant bubble directly so the web UI does not refetch on a bare
-                        # stream_finished (which duplicated rows and replayed TTS context).
                         signal_manager.chat_message_added.emit(
                             int(chat_id), "assistant", text, chat_row_id
                         )
@@ -301,7 +248,6 @@ class FastActionMixin:
             except Exception as e:
                 logger.warning("LLM: Could not save fast action response: %s", e)
         return None
-
     def _fa_remember_clipboard_context(self, chat_id, text: str) -> None:
         """Keep directly-read clipboard text available to the next model turn."""
         if not text:
@@ -313,7 +259,6 @@ class FastActionMixin:
         })
         try:
             from distr.core.chat import ChatService
-
             ChatService.append_assistant_notice(
                 int(chat_id),
                 f"Clipboard content read aloud:\n{text}",
@@ -321,17 +266,14 @@ class FastActionMixin:
             )
         except Exception:
             logger.debug("Could not persist clipboard context", exc_info=True)
-
     @staticmethod
     def _fa_screenshot_response_text(result_str: str) -> str:
         """Short voice/chat reply from screenshot_analyzer output."""
         raw = (result_str or "").strip()
         if not raw:
             return "I couldn't complete that screen action just now."
-
         if raw.startswith("Error:"):
             return raw.replace("Error: ", "").strip()[:300]
-
         # Drop machine directives — not for the user.
         lines = [
             ln.strip()

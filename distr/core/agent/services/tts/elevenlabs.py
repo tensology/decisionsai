@@ -4,7 +4,6 @@ import re
 import numpy as np
 import io
 import time
-
 from distr.core.agent.libs import (
     PIPECAT_AVAILABLE, TTSService,
     TextFrame, LLMFullResponseStartFrame, LLMFullResponseEndFrame, TTSStartedFrame, TTSStoppedFrame, ErrorFrame, StartFrame, EndFrame, CancelFrame, InterruptionFrame, UserStartedSpeakingFrame, UserStoppedSpeakingFrame, AudioRawFrame, OutputAudioRawFrame,
@@ -24,29 +23,21 @@ from distr.core.agent.services.tts.sentence_split import (
     tts_chunk_has_enough_weight,
 )
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
-
 logger = logging.getLogger(__name__)
-
 _STREAM_EOF = object()
 _ELEVENLABS_PCM_SAMPLE_RATE = 24000
 _ELEVENLABS_PCM_FRAME_BYTES = 960  # 20 ms, mono signed 16-bit PCM at 24 kHz
 _ELEVENLABS_STREAM_FALLBACK_MODEL = "eleven_flash_v2_5"
 _ELEVENLABS_STREAM_TIMEOUT_SECONDS = 15
-
-
 def _next_stream_chunk(stream):
     """Advance a blocking SDK iterator without leaking StopIteration to asyncio."""
     try:
         return next(stream)
     except StopIteration:
         return _STREAM_EOF
-
-
 def _v3_stability(value: float) -> float:
     """Map the continuous UI control to Eleven v3's supported stability modes."""
     return min((0.0, 0.5, 1.0), key=lambda candidate: abs(candidate - value))
-
-
 def _elevenlabs_clean_error(error):
     """Return (kind, message) without provider headers or trace dumps."""
     error_str = str(error)
@@ -56,7 +47,6 @@ def _elevenlabs_clean_error(error):
     detail = body.get("detail") if isinstance(body, dict) else None
     provider_status = detail.get("status") if isinstance(detail, dict) else None
     provider_message = detail.get("message") if isinstance(detail, dict) else None
-
     if provider_status == "quota_exceeded" or "quota_exceeded" in error_lower or ("quota" in error_lower and "exceeded" in error_lower):
         return (
             "quota_exceeded",
@@ -73,11 +63,8 @@ def _elevenlabs_clean_error(error):
             "ElevenLabs rejected the request. Check the ElevenLabs API key and billing status.",
         )
     return ("unknown", "ElevenLabs TTS failed. Please try again or switch to another TTS provider.")
-
-
 class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
     """ElevenLabs-based TTS service using Pipecat"""
-    
     def __init__(self, api_key: str, voice_id: str, voice_name: str = None, stt_service=None, playback_speed: float = 1.0, event_queue=None, speech_volume: int = 100, stability: float = 0.5, similarity_boost: float = 0.6, style: float = 0.25, use_speaker_boost: bool = True, on_quota_exceeded=None, model_id: str = None, **kwargs):
         if not PIPECAT_AVAILABLE:
             raise ImportError("Pipecat is required for ElevenLabsTTSService")
@@ -85,10 +72,7 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
             raise ImportError("elevenlabs library is required for ElevenLabsTTSService")
         if not SOUNDFILE_AVAILABLE and not PYDUB_AVAILABLE:
             raise ImportError("soundfile or pydub is required for ElevenLabsTTSService")
-        
-        # Initialize TTSService
         super().__init__(**kwargs)
-        
         self._on_quota_exceeded = on_quota_exceeded  # Callback returning fallback TTS (e.g. Kokoro) when quota exceeded
         self.client = ElevenLabs(api_key=api_key)
         self.voice_id = voice_id
@@ -110,16 +94,12 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         self._tts_started_emitted = False  # Track if we've emitted tts_started for this session  # Accumulate total audio duration for the entire response
         self._processed_sentences = set()  # Track processed sentences (normalized text) to prevent duplicates
         self._sentence_batch_hold = []
-        # Convert speech_volume (0-100) to multiplier (0.0-1.0)
         self._speech_volume = max(0.0, min(1.0, speech_volume / 100.0))
-        # ElevenLabs voice_settings (0-1; updated live via set_elevenlabs_voice_settings)
         self._stability = max(0.0, min(1.0, stability))
         self._similarity_boost = max(0.0, min(1.0, similarity_boost))
         self._style = max(0.0, min(1.0, style))
         self._use_speaker_boost = bool(use_speaker_boost)
-        
         logger.info(f"ElevenLabsTTSService initialized with voice: {self.voice_name} (ID: {self.voice_id}), volume: {speech_volume}%, stability: {self._stability}, similarity: {self._similarity_boost}, style: {self._style}, speaker_boost: {self._use_speaker_boost}")
-
     def set_elevenlabs_voice_settings(self, stability: float = None, similarity_boost: float = None, style: float = None, use_speaker_boost: bool = None):
         """Update ElevenLabs voice_settings in real time (0-1 for floats). Omitted args are left unchanged."""
         if stability is not None:
@@ -131,7 +111,6 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         if use_speaker_boost is not None:
             self._use_speaker_boost = bool(use_speaker_boost)
         logger.debug(f"ElevenLabs voice_settings updated: stability={self._stability}, similarity_boost={self._similarity_boost}, style={self._style}, use_speaker_boost={self._use_speaker_boost}")
-
     @staticmethod
     def _sanitize_for_elevenlabs(text: str) -> str:
         """Final sanitization pass before sending text to the ElevenLabs API.
@@ -145,24 +124,17 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         if not text:
             return ""
         text = clean_text_for_tts(text, strip_whitespace=False, spoken_prose=True)
-        # Replace angle brackets that could be parsed as SSML
         text = text.replace("<", "(").replace(">", ")")
-        # Avoid HTML entity mis-parsing
         text = re.sub(r"&(?=[a-zA-Z#])", "and ", text)
-        # Strip markdown horizontal rules (---/===/~~~) that survive earlier cleaning
         text = re.sub(r"^[\-=~]{2,}\s*$", "", text, flags=re.MULTILINE)
-        # Collapse excess whitespace left by the above replacements
         text = re.sub(r"\n{3,}", "\n\n", text)
         text = text.strip()
         return text
-
     def _generate_audio(self, text: str):
         """Generate audio from text using ElevenLabs API with retry logic for transient errors"""
         text = self._sanitize_for_elevenlabs(text)
-        # Skip the API call entirely if there's nothing speakable left.
         if not text or not re.search(r"[a-zA-Z0-9]", text):
             return None, 0
-        # Avoid synthesizing tiny low-signal fragments ("g.", "...", single token leftovers)
         # which are a common source of elongated/glitchy artifacts.
         alnum_chars = re.sub(r"[^a-zA-Z0-9]", "", text)
         if len(alnum_chars) < 3:

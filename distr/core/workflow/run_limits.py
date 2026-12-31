@@ -69,7 +69,18 @@ def run_limits_for_chat(chat_id):
     return run_limits_for_scope(chat_id=chat_id)
 
 
-_VERIFY_STEP_ROLES = {"review", "validation", "verify", "final_polish"}
+_VERIFY_STEP_ROLES = {
+    "review",
+    "validation",
+    "verify",
+    "final_polish",
+    "implement",
+    "implementation",
+    "build",
+    "correct",
+    "correction",
+    "fix",
+}
 
 
 def _extract_step_limits(raw_limits, *, step_id=None, step_role=None):

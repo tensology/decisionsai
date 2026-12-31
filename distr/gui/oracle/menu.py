@@ -1685,7 +1685,7 @@ class MenuTrayMixin:
     def _on_live_native_tts_levels(self, levels: list, bands: list, hop_ms: int) -> None:
         """Feed live 20 ms RMS + 3-band levels from BaseJump Live native audio into Oracle lip-sync."""
         lip_sync = getattr(self, "_lip_sync", None)
-        if lip_sync is not None and not getattr(lip_sync, "is_active", False):
+        if lip_sync is not None and getattr(lip_sync, "enabled", False) and not getattr(lip_sync, "is_active", False):
             self._on_live_native_tts_talking(True)
         push_tts = getattr(self, "push_tts_levels", None)
         if callable(push_tts):

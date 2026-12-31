@@ -179,11 +179,17 @@ class EventHandlerMixin(
 
         # --- TTS / player ---
         elif event == 'tts_phones':
-            lip = getattr(getattr(self, 'oracle_window', None), '_lip_sync', None)
-            if (lip and getattr(self, '_tts_active_sessions', 0) > 0
+            oracle = getattr(self, 'oracle_window', None)
+            if (getattr(self, '_tts_active_sessions', 0) > 0
                     and data.get('playback_id') == self._tts_current_playback_id):
-                scope = {'skin': data['skin']} if data.get('skin') else {}
-                lip.schedule_phones(data['play_at'], data['phones'], **scope)
+                lip = getattr(oracle, '_lip_sync', None)
+                if lip:
+                    scope = {'skin': data['skin']} if data.get('skin') else {}
+                    lip.schedule_phones(data['play_at'], data['phones'], **scope)
+                char3d = getattr(oracle, '_character_3d_widget', None)
+                if char3d is not None and getattr(getattr(oracle, '_skin_config', None), 'type', None) == '3d':
+                    if not data.get('skin') or data['skin'] == oracle._skin_folder:
+                        char3d.schedule_phones(data['play_at'], data['phones'])
         elif event == 'tts_level':
             self._evt_tts_level(data)
         elif event in ('tts_started', 'playback_finished', 'tts_stopped', 'tts_error'):

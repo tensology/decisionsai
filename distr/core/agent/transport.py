@@ -2,7 +2,6 @@ import asyncio
 import logging
 from typing import Optional
 import numpy as np
-
 logger = logging.getLogger(__name__)
 import threading
 import uuid
@@ -14,15 +13,12 @@ from .libs import (
     librosa, pyaudio, sd
 )
 from enum import IntEnum, auto
-
 class AudioPlaybackState(IntEnum):
     IDLE = auto()           # No active session
     SYNTHESIZING = auto()   # TTS started, waiting for audio
     PLAYING = auto()        # Receiving and playing audio frames
     DRAINING = auto()       # TTS finished, waiting for buffer/hardware to finish
     COMPLETED = auto()      # Playback finished, safe to close
-
-
 def _normalize_output_device_name(device_name: Optional[str]) -> str:
     if not device_name:
         return "System Default"
@@ -30,18 +26,12 @@ def _normalize_output_device_name(device_name: Optional[str]) -> str:
     if not text or text.lower() in {"system default", "system_default", "default"}:
         return "System Default"
     return text
-
-
 def _stream_already_closed(exc: BaseException) -> bool:
     """PortAudio raises this when close/stop is called on an already-closed stream."""
     return "stream not open" in str(exc).lower()
-
-
 class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
     """Local audio input transport that supports hot-swapping devices."""
-
     _STALE_INPUT_CALLBACK_SECS = 2.0
-
     def __init__(self, py_audio, params):
         super().__init__(py_audio, params)
         self._input_callback_count = 0
@@ -51,11 +41,9 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
         self._input_last_callback_at = 0.0
         self._input_last_callback_peak = 0
         self._input_stream_opened_at = 0.0
-
     @staticmethod
     def _pa_continue():
         return getattr(pyaudio, "paContinue", 0)
-
     def _ensure_audio_task_ready(self):
         """Ensure Pipecat's downstream audio queue exists after an idle resume."""
         self._paused = False
@@ -71,14 +59,11 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                 else:
                     logger.info("Audio input task ended and will be recreated")
             self._audio_task = None
-
         if getattr(self, "_audio_task", None) is not None and getattr(self, "_audio_in_queue", None) is None:
             logger.warning("Audio input task is alive but its queue is missing; recreating task")
             self._audio_task = None
-
         if getattr(self._params, "audio_in_enabled", True) and getattr(self, "_audio_task", None) is None:
             self._create_audio_task()
-
     def _input_stream_is_active(self) -> bool:
         if not self._in_stream:
             return False
@@ -86,7 +71,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             return bool(self._in_stream.is_active())
         except Exception:
             return False
-
     def _input_stream_callback_age(self) -> Optional[float]:
         reference = float(getattr(self, "_input_last_callback_at", 0.0) or 0.0)
         if reference <= 0:
@@ -94,11 +78,9 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
         if reference <= 0:
             return None
         return max(0.0, time.time() - reference)
-
     def _input_stream_callbacks_stale(self) -> bool:
         age = self._input_stream_callback_age()
         return age is not None and age > self._STALE_INPUT_CALLBACK_SECS
-
     def _open_input_stream(self):
         """Open and start the PortAudio input stream if it is not already active."""
         if self._in_stream:
@@ -112,7 +94,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             else:
                 logger.info("Audio input stream is inactive; reopening stream: %s", self.get_input_health())
             self._close_input_stream()
-
         if not self._sample_rate:
             self._sample_rate = getattr(self._params, "audio_in_sample_rate", None) or 16000
         num_frames = int(self._sample_rate / 100) * 2  # 20ms of audio
@@ -136,8 +117,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             self._in_stream.start_stream()
         except Exception as e:
             logger.error("Error opening audio input stream: %s", e)
-            # open() may have succeeded before start_stream() raised; close it so
-            # the device handle is not leaked.
             try:
                 if self._in_stream is not None:
                     self._in_stream.stop_stream()
@@ -148,7 +127,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             return
         self._input_stream_opened_at = time.time()
         self._input_last_callback_at = 0.0
-
     def _audio_in_callback(self, in_data, frame_count, time_info, status):
         """PortAudio callback with health logging around Pipecat enqueue."""
         self._input_callback_count += 1
@@ -159,29 +137,21 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
         self._input_last_callback_at = time.time()
         if status:
             logger.warning("Audio input callback status: %s", status)
-
-        # Keep CoreAudio warm for instant PTT, but do no Python audio work while
-        # capture is logically idle.  Without this guard we converted every
-        # buffer with NumPy and scheduled about 50 coroutines per second even
-        # though Pipecat would later discard the frames.
         if not bool(getattr(self._params, "audio_in_enabled", True)):
             self._input_idle_callback_count += 1
             self._input_last_callback_peak = 0
             return (None, self._pa_continue())
-
         if in_data:
             try:
                 audio_data = np.frombuffer(in_data, dtype=np.int16)
                 self._input_last_callback_peak = int(np.max(np.abs(audio_data))) if audio_data.size else 0
             except Exception:
                 self._input_last_callback_peak = 0
-
         try:
             loop = self.get_event_loop()
             if loop is None or getattr(loop, "is_closed", lambda: False)():
                 logger.debug("Audio input callback ignored during shutdown: event loop is closed")
                 return (None, self._pa_continue())
-
             frame = InputAudioRawFrame(
                 audio=in_data,
                 sample_rate=self._sample_rate,
@@ -192,7 +162,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                 coro,
                 loop,
             )
-
             def _log_enqueue_failure(done_future):
                 try:
                     done_future.result()
@@ -202,7 +171,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                         return
                     self._input_callback_errors += 1
                     logger.error("Audio input callback could not enqueue frame: %s", exc, exc_info=True)
-
             future.add_done_callback(_log_enqueue_failure)
         except Exception as exc:
             if "event loop is closed" in str(exc).lower():
@@ -211,9 +179,7 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                 return (None, self._pa_continue())
             self._input_callback_errors += 1
             logger.error("Audio input callback failed before enqueue: %s", exc, exc_info=True)
-
         return (None, self._pa_continue())
-
     @staticmethod
     def _close_unawaited_coro(coro):
         if coro is None:
@@ -224,7 +190,6 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                 close()
             except Exception:
                 pass
-
     def _close_input_stream(self):
         """Close the PortAudio input stream if it is open."""
         old_stream = self._in_stream
@@ -236,31 +201,24 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
                 old_stream.close()
             except Exception as e:
                 logger.error(f"Error closing input stream: {e}")
-
     def pause_idle_input(self):
         """Stop forwarding mic frames while keeping CoreAudio warm for instant capture."""
         self._params.audio_in_enabled = False
         logger.info("Audio input forwarding paused while idle: %s", self.get_input_health())
-
     def resume_input(self):
         """Ensure the mic/CoreAudio input stream is ready for capture."""
         was_idle_paused = not bool(getattr(self._params, "audio_in_enabled", True))
         self._params.audio_in_enabled = True
-        # Pipecat sets _paused on StopFrame; ensure capture is not stuck paused.
         self._paused = False
         try:
             self._ensure_audio_task_ready()
             if was_idle_paused and self._input_stream_is_active():
-                # While idle-paused, callbacks may legitimately stop updating.
-                # Trust the warm active stream on resume and let fresh callbacks
-                # prove health before deciding to reopen on a later check.
                 self._input_last_callback_at = time.time()
             self._open_input_stream()
             logger.info("Audio input stream resumed: %s", self.get_input_health())
         except Exception as e:
             logger.error(f"Error opening input stream: {e}")
             self._in_stream = None
-
     def get_input_health(self):
         stream_active = self._input_stream_is_active()
         task = getattr(self, "_audio_task", None)
@@ -280,10 +238,8 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             "stream_callbacks_stale": bool(stream_active and self._input_stream_callbacks_stale()),
             "audio_task_alive": task_alive,
         }
-
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
-
     def _reopen_input_stream(self, device_index: Optional[int]) -> None:
         """Recreate the PortAudio input stream (must run off the asyncio event loop)."""
         self._params.input_device_index = device_index
@@ -304,35 +260,28 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
         except Exception as e:
             logger.error(f"Error opening new input stream: {e}")
             self._in_stream = None
-
     def set_device(self, device_index: Optional[int], force_refresh: bool = False):
         """Switch the input device on the fly."""
         if self._params.input_device_index == device_index and not force_refresh:
             return
-
         logger.info(
             "Switching input device to index %s (force_refresh=%s)",
             device_index,
             force_refresh,
         )
         self._reopen_input_stream(device_index)
-
     def refresh_system_default(self):
         """Re-open the input stream when configured to follow the OS default route."""
         if self._params.input_device_index is not None:
             return
         logger.info("Refreshing input stream for unchanged System Default selection")
         self.set_device(None, force_refresh=True)
-
     def refresh_device(self, device_index: Optional[int]):
         """A reconnect can reuse the same PortAudio index with a dead stream."""
         self.set_device(device_index, force_refresh=True)
-
 class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
     """Local audio output transport that supports hot-swapping devices."""
-    
     _librosa_available = None
-    
     @classmethod
     def _check_librosa(cls):
         """Check if librosa is available and working."""
@@ -346,7 +295,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             except Exception:
                 cls._librosa_available = False
         return cls._librosa_available
-
     def __init__(self, py_audio, params, event_queue=None, aec_reference_buffer=None, output_device_name=None, aec_filter=None):
         super().__init__(py_audio, params)
         self.event_queue = event_queue
@@ -356,26 +304,13 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         self._output_device_name = _normalize_output_device_name(output_device_name)
         self._resolved_output_device_index = getattr(params, 'output_device_index', None)
         self._output_channels = max(1, int(getattr(params, 'audio_out_channels', 1) or 1))
-        
-        # AEC reference buffer — output audio is pushed here so the input
-        # filter can subtract it from the mic signal.
         self._aec_ref_buf = aec_reference_buffer
-        
-        # Reference to input transport — set by HotSwappableLocalAudioTransport
-        # after both transports are created. Kept for diagnostics / future use;
-        # hands-free barge-in now relies on Pipecat native interruptions + AEC
-        # rather than clearing _allow_interruptions during TTS.
         self._input_transport = None
-        
         self._original_sample_rate = getattr(params, 'audio_out_sample_rate', None) or getattr(params, 'output_sample_rate', 24000)
         self._last_frame_sample_rate = self._original_sample_rate
-        
-        # Initialize TimeStretcher
         self._time_stretcher = TimeStretcher(sample_rate=self._original_sample_rate)
         self._pcm_resampler = LinearStreamResampler()
         self._pcm_resampler.configure(self._original_sample_rate, self._original_sample_rate)
-        
-        # Playback tracking
         self._total_output_bytes = 0
         self._total_audio_duration = 0.0
         self._tts_session_start_time = None
@@ -392,31 +327,15 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         self._burst_needs_reset = False  # reset burst counter on next audio frame
         self._tts_started_event_emitted = False
         self._playback_id = None
-        # Playback watermark: the wall-clock time at which all currently-queued
-        # audio will have finished playing.  Accounts for generation gaps
-        # (silence between sentences while Kokoro generates the next one).
         self._playback_watermark = 0.0
-        
-        # Interruption state — on interrupt we drop all audio frames until the
-        # next response starts.
         self._pipeline_cut = False
         self._force_silence = False  # When True, write silence instead of audio
-        # Response-start timestamp kept for diagnostics. The previous 2s
-        # stale-InterruptionFrame bypass was removed so hands-free barge-in
-        # is immediate; PTT races are handled by the idle-state guard below.
         self._tts_response_started_at = 0.0
-        
-        # Stream health tracking — detect dead PortAudio streams and recover
         self._stream_error_count = 0
         self._stream_error_logged = False  # Only log the first error per failure burst
         self._failed_output_device_index = None
-        # The parent transport owns the PyAudio instance created at startup.
-        # When CoreAudio's device registry changes, output may adopt a fresh
-        # instance without disturbing the input transport's live backend.
         self._owns_py_audio = False
         self._pending_output_backend_refresh_name = None
-        
-        # State machine
         self._state = AudioPlaybackState.IDLE
         self._playback_monitor_task = None
         self._output_idle_task = None
@@ -428,17 +347,14 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         self._output_recovery_count = 0
         self._output_underflow_count = 0
         self._output_opened_at = None
-
     async def start(self, frame):
         """Start Pipecat's queues without opening a continuously running speaker."""
         from pipecat.transports.base_output import BaseOutputTransport
-
         self._output_shutting_down = False
         self._output_channels = self._device_output_channels(self._params.output_device_index)
         self._params.audio_out_channels = self._output_channels
         await BaseOutputTransport.start(self, frame)
         await self.set_transport_ready(frame)
-
     def _close_output_stream(self, *, abort=False):
         """Run only on the output executor, after any outstanding native write.
 
@@ -473,19 +389,15 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 logger.debug("Error closing output stream: %s", e)
             else:
                 logger.error("Error closing output stream: %s", e)
-
     async def _close_output_stream_async(self, *, abort=False):
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(self._executor, lambda: self._close_output_stream(abort=abort))
-
     _OUTPUT_IDLE_SECS = 0.5
     _OUTPUT_WRITE_STALL_SECS = 2.0
-
     def _schedule_idle_output_release(self):
         task = getattr(self, "_output_idle_task", None)
         if task is None or task.done():
             self._output_idle_task = asyncio.create_task(self._release_idle_output())
-
     async def _release_idle_output(self):
         """Release after hardware drain, including speech without an end frame."""
         try:
@@ -504,31 +416,24 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                     continue
                 loop = asyncio.get_running_loop()
                 idle_stream = self._out_stream
-
                 def close_if_idle():
-                    # A newer write may arrive while release waits on the executor.
                     if (self._out_stream is idle_stream
                             and self._last_output_write_at == last_write
                             and self._output_write_started_at is None):
                         self._close_output_stream()
-
                 await loop.run_in_executor(self._executor, close_if_idle)
         except asyncio.CancelledError:
             pass
         except Exception:
             logger.exception("Transport: Could not release idle output stream")
-
     async def cancel(self, frame):
         await super().cancel(frame)
         await self._close_output_stream_async(abort=True)
-
     async def stop(self, frame):
         await super().stop(frame)
         await self._close_output_stream_async()
-
     def _get_default_output_device_index(self) -> Optional[int]:
         from distr.core.agent.config_loader import resolve_system_default_output_device
-
         fresh_index, fresh_name = resolve_system_default_output_device()
         if fresh_name:
             self._resolved_default_output_name = fresh_name
@@ -542,7 +447,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 fresh_name,
                 fresh_index,
             )
-
         try:
             info = self._py_audio.get_default_output_device_info()
             index = int(info.get("index")) if info is not None else None
@@ -552,7 +456,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         except Exception as exc:
             logger.warning("Transport: Could not resolve system default output device: %s", exc)
             return None
-
     def _iter_output_devices(self, py_audio_backend=None):
         backend = py_audio_backend or self._py_audio
         try:
@@ -567,7 +470,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 continue
             if int(info.get("maxOutputChannels") or 0) > 0:
                 yield int(info.get("index", index)), str(info.get("name") or ""), info
-
     def _find_output_device_index_by_name(
         self,
         configured_name: str,
@@ -592,19 +494,15 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 )
                 return index
         return None
-
     def _resolve_configured_output_device_index(self) -> Optional[int]:
         configured_name = _normalize_output_device_name(self._output_device_name)
         if configured_name == "System Default":
             return self._get_default_output_device_index()
-
         current_index = self._find_output_device_index_by_name(configured_name)
         if current_index is not None:
             return current_index
-
         try:
             from distr.core.agent.config_loader import resolve_device_index
-
             fresh_index = resolve_device_index(configured_name, is_input=False, sd_module=sd)
             if fresh_index is not None:
                 self._pending_output_backend_refresh_name = configured_name
@@ -616,13 +514,11 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 )
         except Exception as exc:
             logger.debug("Transport: Fresh output resolver failed for '%s': %s", configured_name, exc)
-
         logger.warning(
             "Transport: Configured output device '%s' is unavailable; falling back to system default",
             configured_name,
         )
         return self._get_default_output_device_index()
-
     def _reopen_with_refreshed_output_backend(self, device_name: str) -> Optional[int]:
         """Refresh PortAudio's device registry and open the requested route.
 
@@ -637,7 +533,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         except Exception as exc:
             logger.error("Transport: Could not refresh the output audio backend: %s", exc)
             return None
-
         refreshed_index = self._find_output_device_index_by_name(
             device_name,
             py_audio_backend=refreshed_backend,
@@ -652,13 +547,11 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 device_name,
             )
             return None
-
         previous_backend = self._py_audio
         previous_backend_owned = bool(getattr(self, "_owns_py_audio", False))
         self._py_audio = refreshed_backend
         self._owns_py_audio = True
         self._params.output_device_index = refreshed_index
-
         if self._reopen_output_stream(refreshed_index):
             self._pending_output_backend_refresh_name = None
             if previous_backend_owned:
@@ -672,7 +565,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 refreshed_index,
             )
             return refreshed_index
-
         self._py_audio = previous_backend
         self._owns_py_audio = previous_backend_owned
         try:
@@ -680,7 +572,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         except Exception:
             pass
         return None
-
     def _describe_output_device(self, device_index: Optional[int]) -> str:
         if device_index is None:
             return "System Default"
@@ -689,7 +580,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             return str(info.get("name") or f"index {device_index}")
         except Exception:
             return f"index {device_index}"
-
     def _output_stream_is_active(self) -> bool:
         if not self._out_stream:
             return False
@@ -697,7 +587,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             return bool(self._out_stream.is_active())
         except Exception:
             return False
-
     def _active_output_route(self) -> dict:
         device_index = getattr(self, "_resolved_output_device_index", None)
         started = getattr(self, "_output_write_started_at", None)
@@ -721,7 +610,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             "recovery_count": getattr(self, "_output_recovery_count", 0),
             "underflow_count": getattr(self, "_output_underflow_count", 0),
         }
-
     def _log_output_route(self, *, reason: str, force: bool = False) -> None:
         now = time.time()
         if not force and now - getattr(self, "_last_output_route_audit_at", 0.0) < 1.0:
@@ -739,7 +627,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             route["output_channels"],
             route["stream_active"],
         )
-
     def _ensure_output_stream_for_configured_device(self, *, reason: str) -> None:
         target_index = self._resolve_configured_output_device_index()
         pending_refresh_name = getattr(self, "_pending_output_backend_refresh_name", None)
@@ -774,7 +661,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             and not default_name_changed
         ):
             return
-
         logger.info(
             "Transport: Refreshing output stream for %s: configured='%s' current=%s target=%s (%s) "
             "channels=%s current_channels=%s",
@@ -792,7 +678,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             self._try_fallback_output_stream(target_index)
         if configured_name == "System Default":
             self._last_opened_default_output_name = getattr(self, "_resolved_default_output_name", None)
-
     async def _ensure_output_stream_ready_async(self, *, reason: str):
         if hasattr(self, '_executor'):
             loop = asyncio.get_event_loop()
@@ -802,17 +687,14 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             )
             return
         self._ensure_output_stream_for_configured_device(reason=reason)
-
     async def _abort_output_stream_async(self) -> None:
         """Flush and release the speaker without restarting an idle stream."""
         if getattr(self, "_out_stream", None) is not None:
             await self._close_output_stream_async(abort=True)
-
     async def _ready_to_emit_confirmed_tts_started(self) -> bool:
         """Confirm the output stream is alive before surfacing playback UI."""
         if self._output_stream_is_active():
             return True
-
         logger.warning(
             "Transport: Output stream inactive when audible audio arrived; refreshing before tts_started",
         )
@@ -820,31 +702,24 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         if self._output_stream_is_active():
             self._schedule_idle_output_release()
             return True
-
         logger.warning(
             "Transport: Output stream still inactive after refresh; deferring confirmed tts_started",
         )
         return False
-
     def set_base_vad_confidence(self, confidence: float):
         """No-op — echo gate in STT service handles suppression."""
         pass
-
     def set_volume(self, volume: float):
         """Set volume multiplier (0.0 to 1.0)."""
         self._volume = max(0.0, min(1.0, volume))
         logger.debug(f"Transport output volume set to {self._volume:.2f}")
-    
     def _map_speed(self, ui_speed: float) -> float:
         """Map UI speed (0.5-2.0) to narrower internal effective speed (0.8-1.4)."""
         return 1.0 + (ui_speed - 1.0) * 0.4
-
     def _effective_playback_speed(self) -> float:
         return self._map_speed(self._speed)
-
     def _uses_time_stretch(self) -> bool:
         return abs(self._effective_playback_speed() - 1.0) >= 0.01
-
     async def _process_playback_audio(self, audio_data: np.ndarray) -> np.ndarray:
         """Apply time-stretch only when playback speed is not 1.0x (avoids block-edge crackle)."""
         if len(audio_data) == 0:
@@ -852,24 +727,20 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         if not self._uses_time_stretch():
             return audio_data
         return await self._time_stretcher.async_process(audio_data, self._effective_playback_speed())
-
     async def _flush_playback_tail(self) -> np.ndarray:
         if not self._uses_time_stretch():
             return np.array([], dtype=np.float32)
         return await self._time_stretcher.async_flush()
-
     def set_speed(self, speed: float):
         """Set playback speed multiplier (0.5 to 2.0)."""
         self._speed = max(0.5, min(2.0, speed))
         mapped_speed = self._map_speed(self._speed)
         logger.debug(f"Transport output speed set to {self._speed:.2f}x (Mapped: {mapped_speed:.2f}x)")
-
     def _begin_tts_response(self):
         """Unmute for a new spoken response."""
         self._pipeline_cut = False
         self._force_silence = False
         self._tts_response_started_at = time.monotonic()
-
     def _ensure_frame_attributes(self, frame):
         """Ensure frame has required attributes for BaseOutputTransport."""
         if not hasattr(frame, 'transport_destination'):
@@ -878,7 +749,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             frame.pts = None
         if not hasattr(frame, 'id'):
             frame.id = str(uuid.uuid4())
-
     @staticmethod
     def _decode_pcm16_mono(
         audio: bytes,
@@ -891,7 +761,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             usable = (len(audio_data) // channels) * channels
             audio_data = audio_data[:usable].reshape(-1, channels).mean(axis=1)
         return audio_data
-
     def _decode_and_resample_frame(
         self,
         audio: bytes,
@@ -903,28 +772,23 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         if source_rate != self._last_frame_sample_rate:
             self._pcm_resampler.reset()
             self._last_frame_sample_rate = source_rate
-
         decoded = self._decode_pcm16_mono(audio, source_channels)
         if len(decoded) == 0:
             return decoded
-
         self._pcm_resampler.configure(source_rate, self._original_sample_rate)
         if source_rate == self._original_sample_rate:
             return decoded
         return self._pcm_resampler.process(decoded)
-
     def _flush_resampler_tail(self) -> np.ndarray:
         """Flush any buffered resampler samples at sentence/response boundaries."""
         if self._original_sample_rate <= 0:
             return np.array([], dtype=np.float32)
         self._pcm_resampler.configure(self._last_frame_sample_rate, self._original_sample_rate)
         return self._pcm_resampler.flush()
-
     def _output_buffer_frames(self) -> int:
         """PortAudio output buffer size (~40ms) to reduce Bluetooth underruns."""
         rate = int(getattr(self, "_sample_rate", None) or self._original_sample_rate or 24000)
         return max(512, int(rate * 0.04))
-
     def _device_output_channels(self, device_index: Optional[int]) -> int:
         """Choose a channel count accepted by the current CoreAudio device."""
         try:
@@ -936,7 +800,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         except Exception:
             max_channels = int(getattr(self._params, "audio_out_channels", 1) or 1)
         return 2 if max_channels >= 2 else 1
-
     def _pcm16_bytes_for_output_channels(self, mono_audio: np.ndarray) -> bytes:
         """Encode mono float audio as PCM16 matching the active output stream."""
         channels = max(1, int(getattr(self, "_output_channels", 1) or 1))
@@ -944,13 +807,11 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         if channels >= 2:
             clipped = np.repeat(clipped[:, None], channels, axis=1)
         return (clipped * 32767.0).astype(np.int16).tobytes()
-
     async def write_audio_frame(self, frame) -> bool:
         """Serialize open/write/recovery and detect native writes that stop progressing."""
         if getattr(self, "_output_shutting_down", False):
             return False
         if self._force_silence:
-            # Interrupted sink frames must not reopen the speaker with silence.
             return False
         if not frame.audio:
             return True
@@ -960,21 +821,17 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         duration = len(frame.audio) / (2 * channels * max(1, self._sample_rate))
         self._output_write_timeout = max(self._OUTPUT_WRITE_STALL_SECS, duration * 2)
         self._output_write_started_at = time.monotonic()
-
         def write():
             try:
                 if not self._output_stream_is_active():
                     self._ensure_output_stream_for_configured_device(reason="playback write")
                 if self._out_stream is None:
                     raise OSError("No output stream could be opened")
-                # PyAudio otherwise silently ignores output underflows.
                 self._out_stream.write(frame.audio, exception_on_underflow=True)
                 self._last_output_write_at = time.monotonic()
                 return True
             except Exception as exc:
                 if isinstance(exc, OSError) and exc.errno == getattr(pyaudio, "paOutputUnderflowed", -9980):
-                    # Pa_WriteStream transferred this buffer; the error reports
-                    # an earlier gap. Do not replay or discard the current chunk.
                     self._output_underflow_count = getattr(self, "_output_underflow_count", 0) + 1
                     self._last_output_write_at = time.monotonic()
                     if self._output_underflow_count == 1 or self._output_underflow_count % 50 == 0:
@@ -987,50 +844,38 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 return False
             finally:
                 self._output_write_started_at = None
-
         future = asyncio.get_running_loop().run_in_executor(self._executor, write)
-
         def write_finished(completed):
-            # The caller may be cancelled while the native write is still
-            # running. It still needs an idle release once that write returns.
             try:
                 completed.result()
             except (Exception, asyncio.CancelledError):
                 return
             if self._out_stream is not None and not getattr(self, "_output_shutting_down", False):
                 self._schedule_idle_output_release()
-
         future.add_done_callback(write_finished)
         done, _ = await asyncio.wait({future}, timeout=self._output_write_timeout)
         if not done:
             self._output_stall_count = getattr(self, "_output_stall_count", 0) + 1
             logger.error("Transport: Output write stalled for %.2fs; native stream still reports active=%s",
                          self._output_write_timeout, self._output_stream_is_active())
-            # Never close PortAudio concurrently with a stuck native write. The
-            # heartbeat remains responsive and reports write_stalled until it returns.
         result = await asyncio.shield(future)
         if result:
             self._stream_error_count = 0
             self._stream_error_logged = False
         return result
-
     async def _recover_output_stream(self):
         """Release an unhealthy stream; actual playback will reopen it."""
         def recover():
             self._close_output_stream(abort=True)
             self._output_recovery_count = getattr(self, "_output_recovery_count", 0) + 1
-
         await asyncio.get_running_loop().run_in_executor(self._executor, recover)
-
     async def _transition_to(self, new_state: AudioPlaybackState):
         """Handle state transitions and side effects."""
         if self._state == new_state:
             return
-            
         old_state = self._state
         self._state = new_state
         logger.debug(f"Transport: {old_state.name} -> {new_state.name}")
-        
         if new_state == AudioPlaybackState.IDLE:
             if self._playback_monitor_task and not self._playback_monitor_task.done():
                 self._playback_monitor_task.cancel()
@@ -1042,16 +887,11 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             self._stream_start_time = None
             self._playback_watermark = 0.0
             self._tts_started_event_emitted = False
-            
         elif new_state == AudioPlaybackState.SYNTHESIZING:
             if self._playback_monitor_task and not self._playback_monitor_task.done():
                 self._playback_monitor_task.cancel()
                 self._playback_monitor_task = None
-            # Always clear pipeline cut — new TTS session means new response.
             self._pipeline_cut = False
-            # Always reset trackers on new TTS session — even if the previous
-            # response was still DRAINING.  Stale counters cause the duration
-            # to accumulate across responses ("stacking").
             self._total_output_bytes = 0
             self._total_audio_duration = 0.0
             self._tts_session_start_time = time.time()
@@ -1059,21 +899,13 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
             self._stream_start_time = None
             self._playback_watermark = 0.0
             self._tts_started_event_emitted = False
-            
         elif new_state == AudioPlaybackState.DRAINING:
             if self._playback_monitor_task and not self._playback_monitor_task.done():
                 self._playback_monitor_task.cancel()
             loop = asyncio.get_event_loop()
             self._playback_monitor_task = loop.create_task(self._wait_for_playback_complete())
-
-    # Hardware buffer drain margin.  PyAudio's blocking write() returns once
-    # the data is accepted into the OS/driver buffer (often ~100–250 ms).
-    # Keep a small tail so AEC/mic does not open on speaker echo; avoid long
-    # “dead air” after TTS ends (player + idle UX).
     _PLAYBACK_BUFFER_MARGIN = 0.35
-    # Floor only when the watermark is already in the past (no queued audio).
     _PLAYBACK_MIN_WAIT = 0.22
-
     async def _wait_for_playback_complete(self):
         """Wait for playback to finish using the playback watermark.
         
@@ -1083,16 +915,12 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
         """
         task_id = getattr(self, '_playback_task_id', 0) + 1
         self._playback_task_id = task_id
-
         try:
             now = time.time()
             remaining = self._playback_watermark - now
-            # Wait for queued audio + driver buffer; do not add a second large
-            # floor on top of a positive remaining (that doubled tail latency).
             sleep_secs = remaining + self._PLAYBACK_BUFFER_MARGIN
             if sleep_secs < self._PLAYBACK_MIN_WAIT:
                 sleep_secs = self._PLAYBACK_MIN_WAIT
-
             logger.debug(
                 f"Transport: [Complete {task_id}] output_bytes={self._total_output_bytes}, "
                 f"total_audio={self._total_audio_duration:.3f}s, "
@@ -1100,13 +928,8 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 f"sleep={sleep_secs:.3f}s"
             )
             await asyncio.sleep(sleep_secs)
-
-            # NOW deactivate AEC — the speaker hardware has finished draining.
-            # Before this point, echo from the tail-end of TTS playback could
-            # leak into the mic and trigger false VAD → STT transcription.
             if self._aec_ref_buf is not None:
                 self._aec_ref_buf.set_active(False)
-
             await self._transition_to(AudioPlaybackState.COMPLETED)
             if self.event_queue:
                 self.event_queue.put(
@@ -1114,13 +937,10 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                     block=False,
                 )
             logger.debug(f"Transport: [Complete {task_id}] Emitted playback_finished")
-
         except asyncio.CancelledError:
             logger.debug(f"Transport: [Complete {task_id}] Cancelled")
-            # AEC deactivation handled by InterruptionFrame handler
         except Exception as e:
             logger.error(f"Transport: [Complete {task_id}] Error: {e}", exc_info=True)
-            # Deactivate AEC on error to avoid stuck state
             if self._aec_ref_buf is not None:
                 self._aec_ref_buf.set_active(False)
             if self.event_queue:
@@ -1128,17 +948,14 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                     ('playback_finished', {'playback_id': self._playback_id}),
                     block=False,
                 )
-
     async def wait_for_playback_idle(self, timeout: float = 10.0) -> None:
         """Block until current TTS playback has drained (or timeout)."""
         deadline = time.time() + max(0.5, float(timeout or 10.0))
         poll = 0.05
-
         while time.time() < deadline:
             state = self._state
             if state in (AudioPlaybackState.IDLE, AudioPlaybackState.COMPLETED):
                 break
-
             if state == AudioPlaybackState.DRAINING:
                 remaining = self._playback_watermark - time.time()
                 sleep_secs = remaining + self._PLAYBACK_BUFFER_MARGIN
@@ -1148,7 +965,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 if sleep_secs > 0:
                     await asyncio.sleep(sleep_secs)
                 break
-
             if state in (AudioPlaybackState.SYNTHESIZING, AudioPlaybackState.PLAYING):
                 remaining = self._playback_watermark - time.time()
                 if remaining > 0:
@@ -1156,134 +972,72 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 else:
                     await asyncio.sleep(poll)
                 continue
-
             await asyncio.sleep(poll)
-
         tail = min(self._PLAYBACK_MIN_WAIT, max(0.0, deadline - time.time()))
         if tail > 0:
             await asyncio.sleep(tail)
-
     async def process_frame(self, frame, direction):
         self._ensure_frame_attributes(frame)
-
-        # ── LLMFullResponseStartFrame ───────────────────────────────────
-        # Control frame (not SystemFrame): can sit behind a delayed PTT
-        # InterruptionFrame. Mark the response now so that interrupt is stale.
         if isinstance(frame, LLMFullResponseStartFrame):
             self._begin_tts_response()
             await super().process_frame(frame, direction)
             return
-        
-        # ── TTSStartedFrame ─────────────────────────────────────────────
         if isinstance(frame, TTSStartedFrame):
             logger.debug(
                 "Transport: TTSStartedFrame state=%s pipeline_cut=%s",
                 self._state.name, self._pipeline_cut,
             )
-            # Signal AEC that speaker is active
             if self._aec_ref_buf is not None:
                 self._aec_ref_buf.set_active(True)
-            # Keep Pipecat native interruptions enabled during TTS so
-            # hands-free barge-in is authoritative (AEC cleans the mic path).
-
-            # New response starting — clear any leftover interrupt state
             self._pipeline_cut = False
             self._force_silence = False
             self._stream_error_count = 0
             self._stream_error_logged = False
-
-            # Only reset session counters for a genuinely NEW response
-            # (IDLE/COMPLETED/DRAINING).  Kokoro yields TTSStartedFrame
-            # per-sentence, so mid-response (SYNTHESIZING/PLAYING) we must
-            # NOT wipe the accumulated counters — that would make
-            # _wait_for_playback_complete think only the last sentence
-            # exists, causing premature player close.
             if self._state in (AudioPlaybackState.IDLE, AudioPlaybackState.COMPLETED, AudioPlaybackState.DRAINING):
                 self._playback_id = str(uuid.uuid4())
                 await self._transition_to(AudioPlaybackState.SYNTHESIZING)
                 self._pcm_resampler.reset()
                 self._last_frame_sample_rate = self._original_sample_rate
             else:
-                # Mid-response sentence boundary — just reset the burst
-                # counter so it tracks only this sentence's bytes.
                 logger.debug("Transport: TTSStartedFrame mid-response (state=%s) — keeping session counters", self._state.name)
-
-            # Reset per-burst byte counter so we can measure the last sentence
             self._last_burst_output_bytes = 0
             self._burst_needs_reset = False
-        
-        # ── InterruptionFrame ───────────────────────────────────────────
         elif isinstance(frame, InterruptionFrame):
             timing = getattr(self, "_audio_timing", None)
             if timing is not None:
                 timing.mark("interruption_acknowledged")
             if self._state in (AudioPlaybackState.IDLE, AudioPlaybackState.COMPLETED):
-                # PTT always broadcasts InterruptionFrame, even when nothing is
-                # playing. Dumping the process queue here deletes the
-                # LLMFullResponseStartFrame / audio for the command just captured.
                 logger.debug("Transport: InterruptionFrame while idle — keeping queued response frames")
                 self._force_silence = False
                 return
             logger.debug("Transport: Interrupted")
-            # Signal AEC that speaker stopped
             if self._aec_ref_buf is not None:
                 self._aec_ref_buf.set_active(False)
-            
-            # Cancel pending playback_finished
             if self._pending_playback_finished_task and not self._pending_playback_finished_task.done():
                 self._pending_playback_finished_task.cancel()
                 self._pending_playback_finished_task = None
-
-            # Flush TimeStretcher (discard buffered audio)
             try:
                 await self._flush_playback_tail()
             except Exception as e:
                 logger.error(f"Transport: Error flushing TimeStretcher: {e}")
             self._pcm_resampler.reset()
             self._last_frame_sample_rate = self._original_sample_rate
-
-            # Drop all audio frames until the next response starts.
             self._pipeline_cut = True
             self._force_silence = True
             await self._transition_to(AudioPlaybackState.IDLE)
-
-            # Abort the PyAudio output stream to kill any buffered audio
-            # that's still playing in the OS/driver buffer. The await is
-            # intentional: scheduling this in the background closes the UI,
-            # but lets already-buffered TTS continue playing after barge-in.
-            # Running the operation on the same executor as writes avoids a
-            # concurrent PortAudio stop/write and lets the interrupt complete
-            # only after the stream has been flushed.
             self._stream_error_count = 0
             self._stream_error_logged = False
             try:
                 await self._abort_output_stream_async()
             except Exception:
                 pass
-
-            # CRITICAL: Pass InterruptionFrame to Pipecat's base transport so it
-            # clears its internal frame queue (_start_interruption → __reset_process_queue).
-            # Without this, queued audio frames from the old response survive and
-            # play on top of the next response ("stacking" / overlapping audio).
             await super().process_frame(frame, direction)
-        
-        # ── TTSStoppedFrame / EndFrame / LLMFullResponseEndFrame ────────
         elif isinstance(frame, (TTSStoppedFrame, EndFrame, LLMFullResponseEndFrame)):
-            # Keep AEC reference buffer active until playback actually finishes.
-            # The speaker hardware buffer still has audio draining — if we
-            # deactivate AEC now, the mic picks up the tail-end echo as
-            # "user speech" (the agent transcribes its own TTS output).
             if isinstance(frame, (EndFrame, LLMFullResponseEndFrame)):
-                # DON'T deactivate AEC here — do it in _wait_for_playback_complete
-                # after the hardware has finished draining.
                 pass
-
-        # ── Flush audio buffer on TTS lifecycle frames ──────────────────
         if isinstance(frame, (TTSStoppedFrame, EndFrame, LLMFullResponseEndFrame)):
             frame_type = type(frame).__name__
-            
             if isinstance(frame, TTSStoppedFrame):
-                # Per-sentence — flush buffer, consume frame (don't pass through)
                 remaining_audio = await self._flush_playback_tail()
                 resample_tail = self._flush_resampler_tail()
                 if len(resample_tail) > 0:
@@ -1301,7 +1055,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                     self._total_output_bytes += len(output_bytes)
                     self._last_burst_output_bytes += len(output_bytes)
                     self._total_audio_duration += tail_duration
-                    # Advance watermark for flushed tail audio
                     now_wm = time.time()
                     if self._playback_watermark < now_wm:
                         self._playback_watermark = now_wm + tail_duration
@@ -1316,22 +1069,14 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                     tail_frame.transport_destination = getattr(frame, 'transport_destination', None)
                     tail_frame.pts = getattr(frame, 'pts', None)
                     await super().process_frame(tail_frame, direction)
-                # Mark that a sentence boundary passed — the burst counter
-                # will be reset when the *next* sentence's first audio frame
-                # arrives.  We can't reset here because _wait_for_playback_complete
-                # needs the last sentence's byte count, and TTSStoppedFrame fires
-                # AFTER that sentence's audio frames.
                 self._burst_needs_reset = True
                 return  # Consume TTSStoppedFrame
             else:
-                # End of full response
                 logger.debug(
                     "Transport: %s - vol=%.2f, pipeline_cut=%s, total_audio=%.3f, state=%s",
                     frame_type, self._volume, self._pipeline_cut,
                     self._total_audio_duration, self._state.name,
                 )
-            
-            # Flush remaining audio
             remaining_audio = await self._flush_playback_tail()
             resample_tail = self._flush_resampler_tail()
             if len(resample_tail) > 0:
@@ -1349,7 +1094,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 self._total_output_bytes += len(output_bytes)
                 self._last_burst_output_bytes += len(output_bytes)
                 self._total_audio_duration += tail_duration
-                # Advance watermark for flushed tail audio
                 now_wm = time.time()
                 if self._playback_watermark < now_wm:
                     self._playback_watermark = now_wm + tail_duration
@@ -1364,7 +1108,6 @@ class HotSwappableLocalAudioOutputTransport(LocalAudioOutputTransport):
                 tail_frame.transport_destination = getattr(frame, 'transport_destination', None)
                 tail_frame.pts = getattr(frame, 'pts', None)
                 await super().process_frame(tail_frame, direction)
-            
             # Schedule playback_finished on full response end
             if isinstance(frame, (LLMFullResponseEndFrame, EndFrame)):
                 if self._total_output_bytes <= 0:

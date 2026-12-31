@@ -325,3 +325,131 @@ def test_hayley_overlapping_open_vowels_do_not_overdrop_jaw():
     assert max(s.openness for s in samples) >= 0.50
 
 
+def test_update_size_mid_talking_keeps_lip_sync_base_animation(monkeypatch):
+    """Resizing or switching skins mid-talking must pass lip_sync.effective_animation
+    to _play_animation so talking.webm never plays underneath the lip-sync mouth patch."""
+    from types import SimpleNamespace
+    from distr.core.skin_discovery import get_skin_by_name
+    from distr.gui.oracle.hotkey_position_mixin import OracleHotkeyPositionMixin
+
+    _, cfg = get_skin_by_name("assets/avatars", "hayley")
+    lip = AvatarLipSync()
+    lip.configure("hayley", cfg.lip_sync, "assets/avatars")
+    lip.set_active_hook("talking")
+
+    played = []
+
+    class DummyOracle(OracleHotkeyPositionMixin):
+        def __init__(self):
+            self.content_size = 280
+            self._skin_folder = "hayley"
+            self._skin_config = cfg
+            self._lip_sync = lip
+            self._event_dispatcher = SimpleNamespace(get_current_hook=lambda: "talking")
+            self.player_window = None
+
+        def _apply_skin_geometry(self):
+            pass
+
+        def _play_animation(self, response, animation_override=None):
+            played.append((response.animation, animation_override))
+
+        def update(self):
+            pass
+
+        def isVisible(self):
+            return False
+
+    monkeypatch.setattr("distr.gui.oracle.hotkey_position_mixin.load_settings_from_db", lambda: {})
+    monkeypatch.setattr("distr.gui.oracle.hotkey_position_mixin.save_settings_to_db", lambda s: None)
+
+    oracle = DummyOracle()
+    oracle.update_size(300)
+    assert played == [("talking.webm", "idle.webm")]
+
+
+def test_tts_level_resync_skipped_when_skin_has_no_lip_sync():
+    """Skins without lip-sync (3D Character, Mist, Oracle) must not trigger
+    tts_level_resync on every 40 ms audio batch."""
+    from types import SimpleNamespace
+    from distr.app.events_chat_audio_mixin import EventsChatAudioMixin
+
+    resync_calls = []
+    pushed = []
+
+    class DummyApp(EventsChatAudioMixin):
+        def __init__(self):
+            self._tts_active_sessions = 1
+            self._tts_current_playback_id = "pid-1"
+            self.oracle_window = SimpleNamespace(
+                _lip_sync=SimpleNamespace(enabled=False, is_active=False),
+                push_tts_levels=lambda levels, **kw: pushed.append(levels),
+            )
+            self.player_window = None
+
+        def _set_oracle_talking(self, active, trigger):
+            resync_calls.append((active, trigger))
+
+    app = DummyApp()
+    app._evt_tts_level({"playback_id": "pid-1", "levels": [0.5, 0.6], "hop_ms": 20})
+    assert resync_calls == []
+    assert pushed == [[0.5, 0.6]]
+
+
+
+
+
+@pytest.mark.parametrize("size", [112, 256])
+def test_jack_subpixel_motion_preserves_mouth_coverage(size, monkeypatch):
+    from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap
+    from distr.core.skin_discovery import get_skin_by_name
+    from distr.gui.oracle.lip_sync import LipSyncState
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    assert app
+    _, config = get_skin_by_name("assets/avatars", "jack")
+    ctrl = AvatarLipSync()
+    ctrl.configure("jack", config.lip_sync, "assets/avatars")
+    base = QPixmap(size, size)
+    base.fill(QColor(0, 0, 0, 0))
+    for hook in ("talking", "tts_response"):
+        ctrl.set_active_hook(hook)
+        assert ctrl.effective_animation(hook, "gesture.webm") == "gesture.webm"
+        ctrl._graph._state = LipSyncState(openness=.51, width=.25)
+        coverage = []
+        for step in range(5):
+            monkeypatch.setattr(ctrl._tracker, "offset_for_pixmap",
+                                lambda *args: (0, step / (4 * size)))
+            im = ctrl.composite_frame(base).toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+            alpha = np.frombuffer(im.constBits(), np.uint8).reshape(size, size, 4)[:, :, 3]
+            y, x = np.nonzero(alpha)
+            assert abs(x.mean() / size - config.lip_sync.anchor_x) < .012
+            assert abs(y.mean() / size - config.lip_sync.anchor_y) < .016
+            coverage.append(int(alpha.sum()))
+        assert min(coverage) > .94 * max(coverage)
+    ctrl.set_active_hook("idle")
+    assert ctrl.composite_frame(base) is base
+
+
+def test_jack_reanchors_to_active_gesture_and_ignores_preloads():
+    from PySide6.QtGui import QGuiApplication
+    from distr.core.skin_discovery import get_skin_by_name
+    from distr.gui.oracle.webm_player import WebMPlayer
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    assert app
+    _, cfg = get_skin_by_name("assets/avatars", "jack")
+    ctrl = AvatarLipSync()
+    ctrl.configure("jack", cfg.lip_sync, "assets/avatars")
+    path = "assets/avatars/jack/talking.webm"
+    player = WebMPlayer()
+    player.set_size(256, 256)
+    player.load(path, playback="loop", chroma_key=(0, 255, 0))
+    ctrl.reset_tracking(path)
+    nod = player._frames[38]
+    ctrl.prime_tracking(nod)
+    ctrl.bind_clip_frames(path, player._frames)
+    ctrl.bind_clip_frames("assets/avatars/jack/thinking.webm", [nod])
+    dx, dy = ctrl._tracker.offset_for_pixmap(nod, cfg.lip_sync.anchor_x, cfg.lip_sync.anchor_y)
+    assert abs(dx * 256) < 1
+    assert 4 < dy * 256 < 7

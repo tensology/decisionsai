@@ -1,5 +1,4 @@
 """Remote control mixin — mouse, keyboard, screenshots via Telegram."""
-
 import logging
 import os
 import platform
@@ -7,37 +6,28 @@ import re
 import threading
 import time
 from typing import Optional
-
 try:
     import pyautogui
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
 except Exception:
     pyautogui = None
-
 try:
     import requests
 except ImportError:
     requests = None
-
 from distr.core.integrations.whatsapp import RELAY_MEDIA_CHUNK_BYTES
-
 logger = logging.getLogger(__name__)
-
 _WEBRTC_SERVER_LOCK = threading.Lock()
 _WEBRTC_DATA_PEER_LOCK = threading.Lock()
 _LOCAL_API_SESSION_LOCK = threading.Lock()
 _LOCAL_API_SESSION = None
-
-
 def _get_local_api_http(method: str):
     """Return a pooled keep-alive requests.Session in production, honoring test monkeypatches."""
     global _LOCAL_API_SESSION
     import requests as _req
-
     method_attr = method.lower()
     fn = getattr(_req, method_attr, None)
-    # Existing unit tests monkeypatch requests.get / requests.post directly.
     if fn is not None and getattr(fn, "__module__", "") != "requests.api":
         return _req
     with _LOCAL_API_SESSION_LOCK:
@@ -48,7 +38,6 @@ def _get_local_api_http(method: str):
             session.mount("https://", adapter)
             _LOCAL_API_SESSION = session
         return _LOCAL_API_SESSION
-
 REMOTE_STT_DIRECT_EXTS = {".wav", ".flac"}
 _CACHED_WHATSAPP_MEDIA_PATH = re.compile(r"/api/tickets/whatsapp/relay-media/[1-9]\d*\?cached_only=true")
 _INCOMING_WHATSAPP_MEDIA_PATH = re.compile(r"/api/tickets/whatsapp/incoming-media/[1-9]\d*")
@@ -59,37 +48,21 @@ _PROPOSAL_SOURCE_PATH = re.compile(
     r"/api/workflows/studio/incoming/proposals/source\?review_key=[a-f0-9]{64}"
     r"(?:&chat_id=[1-9][0-9]*)?(?:&source_key=[a-f0-9]{32})?"
 )
-# The unified Incoming list reads WhatsApp, Gmail and Mailshot in one call; it
-# takes ~6.5s unloaded (measured 12 Nov 2026), so the generic 8s GET budget
-# timed out under load and the phone showed a raw HTTPConnectionPool error.
 _INCOMING_LIST_PATH = re.compile(r"/api/workflows/studio/incoming(?:\?limit=[1-9][0-9]{0,2})?")
-# Reports -> Report/Stats period read (phone Reports section) takes ~10-12 s on the desktop
-# (measured 10.1-10.6 s at 13:10 SAST, 12 Nov 2026), so the generic 8 s GET budget always
-# timed out and the phone showed "took too long". Same 25 s budget as the Incoming list.
 _REPORTS_PERIOD_PATH = re.compile(r"/api/workflows/studio/reports/period(?:\?[A-Za-z0-9_=&%,.-]{0,300})?")
 _REVIEWED_PROPOSAL_MEDIA_PATH = re.compile(
     r"/api/workflows/studio/incoming/proposals/files/[a-f0-9]{24}\?review_key=[a-f0-9]{64}"
 )
-# Phone parity (12 Nov 2026). "Read to me" waits on a spoken-summary model call, so it gets
-# 28 s instead of the generic 15 s POST budget (the relay server gives each api_relay 35 s).
 _PROPOSAL_READ_PATH = re.compile(r"/api/workflows/studio/incoming/proposals/read")
-# WhatsApp voice-note Transcribe on the phone: speech-to-text on the cached audio takes longer than
-# the generic 15 s POST budget, so it gets the same 28 s as Read to me.
 _WHATSAPP_ANALYZE_MEDIA_PATH = re.compile(r"/api/tickets/whatsapp/messages/[1-9][0-9]{0,15}/analyze-media")
-# "Check incoming" forces a fresh proposals read (refresh=1): same 25 s budget as the Incoming list.
 _PROPOSAL_REFRESH_PATH = re.compile(r"/api/workflows/studio/incoming/proposals\?limit=[1-9][0-9]{0,2}&refresh=1")
-# Project file upload from the phone: the only path allowed to use the api_relay `multipart`
-# option. The phone sends base64; the desktop rebuilds the multipart POST to its own endpoint.
 _PROJECT_FILE_UPLOAD_PATH = re.compile(r"/api/projects/[1-9][0-9]{0,9}/files")
 _DEV_APPROVAL_DECIDE_PATH = re.compile(r"/api/dev-approvals/req_[a-f0-9]+/(?:approve|deny)")
 RELAY_MULTIPART_MAX_BYTES = 8 * 1024 * 1024
-
-
 def _relay_multipart_post(http, url, headers, method, path, spec, timeout):
     """POST one phone file to an allow-listed local multipart endpoint. Fails closed."""
     import base64
     import binascii
-
     if method != "POST" or not _PROJECT_FILE_UPLOAD_PATH.fullmatch(path):
         raise ValueError("File upload from the phone is only available for project files.")
     if not isinstance(spec, dict) or (spec.get("field") or "file") != "file":
@@ -114,31 +87,23 @@ def _relay_multipart_post(http, url, headers, method, path, spec, timeout):
     description = fields.get("description")
     if isinstance(description, str) and description.strip():
         form["description"] = description.strip()[:2000]
-    # requests sets the multipart Content-Type (with boundary) itself.
     plain_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
     return http.post(url, files={"file": (filename, content, content_type)}, data=form,
                      headers=plain_headers, timeout=timeout)
-
-
 REMOTE_STT_DIRECT_MIME_PREFIXES = (
     "audio/wav",
     "audio/x-wav",
     "audio/flac",
 )
-
-
 from distr.core.integrations.telegram.remote_control_commands_mixin import RemoteControlCommandsMixin
 from distr.core.integrations.telegram.remote_control_screen_mixin import RemoteControlScreenMixin
 from distr.core.integrations.telegram.remote_control_input_mixin import RemoteControlInputMixin
-
-
 class TelegramRemoteControlMixin(
     RemoteControlCommandsMixin,
     RemoteControlScreenMixin,
     RemoteControlInputMixin,
 ):
     """Methods for remote-control commands received over the Telegram WebSocket."""
-
     def _telegram_thread_id_for_message_bus(self) -> Optional[int]:
         """Telegram DM / channel id for R15 thread ↔ chat persistence."""
         raw = None
@@ -155,7 +120,6 @@ class TelegramRemoteControlMixin(
             return int(raw)
         except (TypeError, ValueError):
             return None
-
     @staticmethod
     def _remote_voice_temp_extension(mime_type: str) -> str:
         lower = str(mime_type or "").lower()
@@ -172,7 +136,6 @@ class TelegramRemoteControlMixin(
         if "aac" in lower:
             return ".aac"
         return ".webm"
-
     @staticmethod
     def _remote_voice_needs_wav_normalization(audio_path: str, mime_type: str) -> bool:
         ext = os.path.splitext(str(audio_path or ""))[1].lower()
@@ -180,7 +143,6 @@ class TelegramRemoteControlMixin(
             return False
         lower = str(mime_type or "").lower()
         return not any(lower.startswith(prefix) for prefix in REMOTE_STT_DIRECT_MIME_PREFIXES)
-
     def _execute_local_api_relay(self, command_data: dict, *, request_id=None) -> dict:
         """Execute one local loopback HTTP API call for either WS api_relay or WebRTC rpc."""
         command_data = command_data or {}
@@ -191,11 +153,9 @@ class TelegramRemoteControlMixin(
         marked_remote_context = False
         if not api_path:
             return {"error": "Missing path", "data": {}}
-
         if api_method == "POST" and "/send-to-agent" in api_path:
             try:
                 from distr.core.notification_routing import record_surface_activity
-
                 record_surface_activity("remote_request")
             except Exception:
                 pass
@@ -209,7 +169,6 @@ class TelegramRemoteControlMixin(
             if speak_on:
                 try:
                     from distr.core.notification_routing import record_surface_activity
-
                     record_surface_activity("remote")
                 except Exception:
                     pass
@@ -219,12 +178,10 @@ class TelegramRemoteControlMixin(
                     mode="chat",
                 )
                 marked_remote_context = True
-
         try:
             _http = _get_local_api_http(api_method)
             from distr.gui.web.server import get_unified_server
             from distr.gui.web.security import INTERNAL_AUTH_HEADER, get_internal_api_token
-
             srv = get_unified_server()
             base = srv.get_url() if srv and srv.is_running else "http://127.0.0.1:8765"
             url = base + api_path
@@ -252,7 +209,6 @@ class TelegramRemoteControlMixin(
             )
             if dev_approval_decide:
                 from distr.gui.web.routes.dev_approvals import remote_relay_click_headers
-
                 headers.update(remote_relay_click_headers(api_path))
             source_read = api_method == "GET" and _PROPOSAL_SOURCE_PATH.fullmatch(api_path)
             incoming_list = api_method == "GET" and _INCOMING_LIST_PATH.fullmatch(api_path)
@@ -282,7 +238,6 @@ class TelegramRemoteControlMixin(
                 resp = _http.request(api_method, url, json=api_body, headers=headers, timeout=timeout)
             if response_type == "base64" and not ((incoming_media or review_media) and resp.status_code >= 400):
                 import base64 as _base64
-
                 if ranged_media and resp.status_code < 400 and len(resp.content) > RELAY_MEDIA_CHUNK_BYTES:
                     raise ValueError("The desktop did not return a bounded attachment chunk.")
                 resp_data = {
@@ -305,7 +260,6 @@ class TelegramRemoteControlMixin(
             if marked_remote_context:
                 self._discard_remote_agent_response_context(request_id)
             logger.error(f"API relay error ({api_method} {api_path.split('?', 1)[0]}): {e}", exc_info=True)
-            # Never ship raw requests/urllib3 text (host, port, pool) to the phone.
             if requests is not None and isinstance(e, requests.exceptions.Timeout):
                 relay_error = "Decisions on your computer took too long to answer. Try again."
             elif requests is not None and isinstance(e, requests.exceptions.ConnectionError):
@@ -313,7 +267,6 @@ class TelegramRemoteControlMixin(
             else:
                 relay_error = str(e)
             return {"error": relay_error, "data": {}}
-
     def _dispatch_api_relay(self, data: dict) -> None:
         """Relay a local HTTP API call without blocking behind screenshot streaming."""
         command_data = data.get("data", {}) or {}

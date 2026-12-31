@@ -1540,77 +1540,14 @@ async function loadMacosPermissionsPanel() {
     }
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-        if (document.getElementById('tab-advanced')) {
-            loadAdvancedSettings();
-            initAdvancedTab();
-            loadMacosPermissionsPanel();
-            var macPermCheck = document.getElementById('macos-permissions-check');
-            if (macPermCheck) macPermCheck.addEventListener('click', loadMacosPermissionsPanel);
-            var googleBtn = document.getElementById('google_connect_btn');
-            if (googleBtn) googleBtn.addEventListener('click', connectGoogle);
-            var telegramBtn = document.getElementById('telegram_connect_btn');
-            if (telegramBtn) telegramBtn.addEventListener('click', connectTelegram);
-            var whatsappBtn = document.getElementById('whatsapp_connect_btn');
-            if (whatsappBtn) whatsappBtn.addEventListener('click', connectWhatsApp);
-            var trelloBtn = document.getElementById('trello_connect_btn');
-            if (trelloBtn) trelloBtn.addEventListener('click', connectTrello);
-            var jiraBtn = document.getElementById('jira_connect_btn');
-            if (jiraBtn) jiraBtn.addEventListener('click', connectJira);
-            var discordBtn = document.getElementById('discord_connect_btn');
-            if (discordBtn) discordBtn.addEventListener('click', openIntegrationConnectorsModal);
-            var slackBtn = document.getElementById('slack_connect_btn');
-            if (slackBtn) slackBtn.addEventListener('click', openIntegrationConnectorsModal);
-            var clickupBtn = document.getElementById('clickup_connect_btn');
-            if (clickupBtn) clickupBtn.addEventListener('click', openIntegrationConnectorsModal);
-            var mondayBtn = document.getElementById('monday_connect_btn');
-            if (mondayBtn) mondayBtn.addEventListener('click', openIntegrationConnectorsModal);
-            var googleDisconnectBtn = document.getElementById('google_disconnect_btn');
-            if (googleDisconnectBtn) googleDisconnectBtn.addEventListener('click', disconnectGoogleDirect);
-            var telegramDisconnectBtn = document.getElementById('telegram_disconnect_btn');
-            if (telegramDisconnectBtn) telegramDisconnectBtn.addEventListener('click', disconnectTelegramDirect);
-            var whatsappDisconnectBtnCard = document.getElementById('whatsapp_disconnect_btn_card');
-            if (whatsappDisconnectBtnCard) whatsappDisconnectBtnCard.addEventListener('click', disconnectWhatsAppDirect);
-            var trelloDisconnectBtn = document.getElementById('trello_disconnect_btn');
-            if (trelloDisconnectBtn) trelloDisconnectBtn.addEventListener('click', function () { disconnectAccountProvider('trello', 'Trello'); });
-            var jiraDisconnectBtn = document.getElementById('jira_disconnect_btn');
-            if (jiraDisconnectBtn) jiraDisconnectBtn.addEventListener('click', function () { disconnectAccountProvider('jira', 'Jira'); });
-            var discordDisconnectBtn = document.getElementById('discord_disconnect_btn');
-            if (discordDisconnectBtn) discordDisconnectBtn.addEventListener('click', function () { disconnectConnectorProvider('discord', 'Discord'); });
-            var slackDisconnectBtn = document.getElementById('slack_disconnect_btn');
-            if (slackDisconnectBtn) slackDisconnectBtn.addEventListener('click', function () { disconnectConnectorProvider('slack', 'Slack'); });
-            var clickupDisconnectBtn = document.getElementById('clickup_disconnect_btn');
-            if (clickupDisconnectBtn) clickupDisconnectBtn.addEventListener('click', function () { disconnectConnectorProvider('clickup', 'ClickUp'); });
-            var mondayDisconnectBtn = document.getElementById('monday_disconnect_btn');
-            if (mondayDisconnectBtn) mondayDisconnectBtn.addEventListener('click', function () { disconnectConnectorProvider('monday', 'Monday'); });
-            var advancedSkillsSearch = document.getElementById('advanced-skills-search');
-            if (advancedSkillsSearch) advancedSkillsSearch.addEventListener('input', function () {
-                advancedSkillsQuery = advancedSkillsSearch.value || '';
-                renderAdvancedSkillsList();
-            });
-            var advancedSkillModalClose = document.getElementById('advanced-skill-modal-close');
-            if (advancedSkillModalClose) advancedSkillModalClose.addEventListener('click', closeAdvancedSkillModal);
-            var advancedSkillModal = document.getElementById('advanced-skill-modal');
-            if (advancedSkillModal) advancedSkillModal.addEventListener('click', function (e) {
-                if (e.target === advancedSkillModal) closeAdvancedSkillModal();
-            });
-            var reindexBtn = document.getElementById('reindex_button');
-            if (reindexBtn) reindexBtn.addEventListener('click', reindexModels);
-            var excludeTypesInput = document.getElementById('exclude_types');
-            if (excludeTypesInput) {
-                excludeTypesInput.addEventListener('input', function () { scheduleAdvancedAutosave(450); });
-                excludeTypesInput.addEventListener('change', function () { scheduleAdvancedAutosave(0); });
-            }
-        }
-    });
-} else {
-    if (document.getElementById('tab-advanced')) {
+function initAdvancedPage() {
+    if (!document.getElementById('tab-advanced')) return;
+
         loadAdvancedSettings();
         initAdvancedTab();
         loadMacosPermissionsPanel();
-        var macPermCheckReady = document.getElementById('macos-permissions-check');
-        if (macPermCheckReady) macPermCheckReady.addEventListener('click', loadMacosPermissionsPanel);
+        var macPermCheck = document.getElementById('macos-permissions-check');
+        if (macPermCheck) macPermCheck.addEventListener('click', loadMacosPermissionsPanel);
         var googleBtn = document.getElementById('google_connect_btn');
         if (googleBtn) googleBtn.addEventListener('click', connectGoogle);
         var telegramBtn = document.getElementById('telegram_connect_btn');
@@ -1665,7 +1602,12 @@ if (document.readyState === 'loading') {
             excludeTypesInput.addEventListener('input', function () { scheduleAdvancedAutosave(450); });
             excludeTypesInput.addEventListener('change', function () { scheduleAdvancedAutosave(0); });
         }
-    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAdvancedPage);
+} else {
+    initAdvancedPage();
 }
 
 window.loadAdvancedSettings = loadAdvancedSettings;

@@ -26,7 +26,7 @@ from pipecat.transports.local.audio import LocalAudioOutputTransport
 from pipecat.frames.frames import AudioRawFrame
 
 # Imports for our services
-from distr.core.agent.services.ollama import OllamaLLMService
+from tests._support.ollama import OllamaLLMService
 from distr.core.agent.services.tts.kokoro import KokoroTTSService
 
 # Configure logging

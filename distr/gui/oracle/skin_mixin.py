@@ -367,7 +367,19 @@ class OracleSkinMixin:
             anim_path = os.path.join(AVATARS_DIR, self._skin_folder, effective_animation)
             current_anim = getattr(self, '_current_anim_path', None)
             if anim_path != current_anim:
-                self._play_animation(response, animation_override=effective_animation)
+                def play_next():
+                    self._play_animation(response, animation_override=effective_animation)
+
+                # Both ends of Jack's gestures match idle. Let his arms lower
+                # after speech, while clearing lip sync immediately. A new hook
+                # preempts this return through AnimationPlayer.load -> stop.
+                player = getattr(self._animation_player, "_webm_player", None)
+                if (self._skin_folder == "jack" and new_hook == "idle"
+                        and previous_hook in ("talking", "tts_response")
+                        and player is not None and player.settle_to_rest(play_next)):
+                    self._current_anim_path = None
+                else:
+                    play_next()
             elif lip_sync is not None and getattr(self, "_last_raw_skin_pixmap", None) is not None:
                 # Same base animation stays playing (e.g. idle.webm -> talking); refresh
                 # the displayed frame immediately so lip-sync engages or clears cleanly.
@@ -617,6 +629,9 @@ class OracleSkinMixin:
 
         lip_sync = getattr(self, "_lip_sync", None)
         if lip_sync is not None:
+            # Do not calibrate a new gesture against the previous clip while
+            # the first frame is still being decoded.
+            self._last_raw_skin_pixmap = None
             lip_sync.reset_tracking(anim_path)
 
         # Stop any WebMView if it was previously used

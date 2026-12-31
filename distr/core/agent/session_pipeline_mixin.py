@@ -8,23 +8,17 @@ import time
 import threading
 from typing import Optional, Dict, Any
 from queue import Queue, Empty
-
-# Suppress MallocStackLogging warnings on macOS
 if sys.platform == 'darwin':
     if "MallocStackLogging" in os.environ:
         del os.environ["MallocStackLogging"]
     if "MallocStackLoggingDirectory" in os.environ:
         del os.environ["MallocStackLoggingDirectory"]
-
-# Suppress specific RuntimeWarning about unawaited coroutine
 import warnings
 warnings.filterwarnings(
     "ignore",
     category=RuntimeWarning,
     message="coroutine 'FrameProcessor.__process_frame_task_handler' was never awaited",
 )
-
-# Local imports
 from .libs import (
     Pipeline, PipelineRunner, PipelineTask,
     LocalAudioTransportParams, SileroVADAnalyzer, VADParams,
@@ -51,11 +45,7 @@ try:
 except ImportError:
     ASSEMBLYAI_STT_AVAILABLE = False
     AssemblyAISTTService = None
-
-
 logger = logging.getLogger(__name__)
-
-# Re-export for backward compatibility (importers of session.KOKORO_VOICES still work)
 from distr.core.agent.constants import (
     DEFAULT_KOKORO_VOICE, DEFAULT_KOKORO_AGENT,
     DEFAULT_MODELS, PROVIDER_TO_ENGINE, API_KEY_NAMES,
@@ -64,19 +54,12 @@ from distr.core.agent.constants import (
     DEFAULT_OPENAI_WHISPER_MODEL, DEFAULT_ASSEMBLYAI_MODEL,
     DEFAULT_VOSK_MODEL_DIR, COMMAND_POLL_TIMEOUT,
 )
-
-
 class SessionPipelineMixin:
-    # Backends: 'auto', 'vpio', 'sdapm', 'portaudio',
-    # 'mediadevices' (env-only, unsupported: native SIGABRT).
-
     def _create_pipeline(self):
         """Create the Pipecat pipeline"""
-        # Clean up old pipeline if it exists
         if hasattr(self, 'pipeline') and self.pipeline is not None:
             self.logger.info("Cleaning up old pipeline before creating new one")
             try:
-                # Stop the old pipeline if it's running
                 if hasattr(self.pipeline, 'cancel'):
                     self.pipeline.cancel()
                 if hasattr(self, 'pipeline_task') and self.pipeline_task:
@@ -86,18 +69,10 @@ class SessionPipelineMixin:
                 self.logger.debug(f"Error cleaning up old pipeline: {e}")
             self.pipeline = None
             self.pipeline_task = None
-        
-        # Create services (this will clean up old STT service)
         self._create_services()
-        
-        # Always create VAD if enabled in config
-        # VAD is always enabled - InterruptionFrames from VAD are filtered in services based on hands-free mode
-        # This allows VAD to still detect speech for STT even in PTT mode, but interruptions only apply in hands-free mode
         self.vad_analyzer = None
         if self.config['vad']['enabled']:
             self.vad_analyzer = SileroVADAnalyzer()
-            
-            # DEBUG: Inspect VAD params to fix "unexpected keyword argument" error
             try:
                 import inspect
                 sig = inspect.signature(self.vad_analyzer.set_params)
@@ -105,10 +80,7 @@ class SessionPipelineMixin:
                 self.logger.debug(f"DEBUG: SileroVADAnalyzer dir: {dir(self.vad_analyzer)}")
             except Exception as e:
                 self.logger.error(f"DEBUG: Failed to inspect VAD: {e}")
-
-            # Adjust VAD to trigger quickly for first word detection
             try:
-                # Load threshold from settings (default 50 -> 0.5 confidence)
                 vad_threshold = self.settings.get('vad_threshold', VAD_DEFAULT_THRESHOLD)
                 confidence = max(VAD_CONFIDENCE_MIN, min(VAD_CONFIDENCE_MAX, vad_threshold / 100.0))
                 if VADParams:
@@ -119,17 +91,12 @@ class SessionPipelineMixin:
                 else:
                     self.vad_analyzer.set_params(start_secs=VAD_START_SECS, confidence=confidence)
                 self.logger.debug(f"VAD analyzer initialized with confidence {confidence:.2f}")
-                
-                # Initialize transport's base confidence (will be done after transport creation, but we can save it here if needed)
-                # Actually, transport isn't created yet. We'll set it after transport creation.
             except Exception as e:
                 self.logger.debug(f"VAD set_params failed: {e}")
             self.logger.info(f"VAD analyzer created (always enabled - interruptions filtered by hands_free={self.is_hands_free})")
         else:
             self.logger.info(f"VAD disabled in config")
             confidence = 0.5 # Default for later use if needed
-        
-        # Get device indices
         input_device_idx = self._get_device_index(
             self.config['audio']['input_device'],
             is_input=True
@@ -138,13 +105,9 @@ class SessionPipelineMixin:
             self.config['audio']['output_device'],
             is_input=False
         )
-        
-        # Verify audio devices are accessible and log them clearly
         try:
             if sd:
                 devices = sd.query_devices()
-                
-                # Log INPUT device
                 if input_device_idx is not None:
                     if input_device_idx < len(devices):
                         input_device = devices[input_device_idx]
@@ -159,8 +122,6 @@ class SessionPipelineMixin:
                     default_input = sd.query_devices(kind='input')
                     self.logger.debug(f"🎤 Using default INPUT device: {default_input['name'] if default_input else 'None'}")
                     self.logger.info(f"AUDIO INPUT (default): {default_input['name'] if default_input else 'None'}")
-                
-                # Log OUTPUT device
                 if output_device_idx is not None:
                     if output_device_idx < len(devices):
                         output_device = devices[output_device_idx]
@@ -178,22 +139,12 @@ class SessionPipelineMixin:
                 self.logger.warning("sounddevice not available, cannot verify audio devices")
         except Exception as e:
             self.logger.warning(f"Could not verify audio devices: {e}")
-        
-        # Create transport
         audio_config = self.config['audio']
-        
-        # Log device configuration for debugging
         self.logger.info(f"Audio config: input_sample_rate={audio_config['input_sample_rate']}, output_sample_rate={audio_config['output_sample_rate']}")
         self.logger.debug(f"Device indices: input={input_device_idx}, output={output_device_idx}")
-        
-        # Set pipecat logging to WARNING to reduce console noise
         pipecat_logger = logging.getLogger("pipecat")
         pipecat_logger.setLevel(logging.WARNING)
         self.logger.debug("Set pipecat logging to WARNING level")
-        
-        # Create AEC (Acoustic Echo Cancellation) filter and shared reference buffer.
-        # The reference buffer carries the speaker output signal; WebRTC AEC3
-        # subtracts it from the mic input before the VAD ever sees it.
         aec_ref_buf = ReferenceBuffer(
             max_duration_secs=2.0,
             sample_rate=audio_config['output_sample_rate'],
@@ -201,24 +152,19 @@ class SessionPipelineMixin:
         aec_delay_ms = resolve_aec_reference_delay_ms(
             audio_config.get('aec_reference_delay_ms', 95.0)
         )
-
         def _persist_aec_delay(delay_ms: float) -> None:
-            # Sweep tools can call filter.set_reference_delay_ms(..., persist=True).
             try:
                 from distr.core.services.settings_service import update_setting
                 update_setting('aec_reference_delay_ms', float(delay_ms))
             except Exception as exc:
                 self.logger.debug("Could not persist aec_reference_delay_ms: %s", exc)
             audio_config['aec_reference_delay_ms'] = float(delay_ms)
-
         audio_backend = self._resolve_audio_backend()
         aec_filter = None
         self.transport = None
-
         if audio_backend == 'vpio':
             try:
                 from distr.core.agent.macos_vpio_transport import MacOsVpioAudioTransport
-
                 self.transport = MacOsVpioAudioTransport(
                     input_device_name=audio_config.get('input_device'),
                     output_device_name=audio_config.get('output_device'),
@@ -240,11 +186,9 @@ class SessionPipelineMixin:
                     exc,
                 )
                 audio_backend = 'sdapm'
-
         if self.transport is None and audio_backend == 'sdapm':
             try:
                 from distr.core.agent.sd_apm_transport import SdApmAudioTransport
-
                 self.transport = SdApmAudioTransport(
                     input_device=input_device_idx,
                     output_device=output_device_idx,
@@ -267,10 +211,8 @@ class SessionPipelineMixin:
                     exc,
                 )
                 audio_backend = 'portaudio'
-
         if self.transport is None and audio_backend == 'mediadevices':
             from distr.core.agent.mediadevices_transport import MediaDevicesAudioTransport
-
             self.transport = MediaDevicesAudioTransport(
                 input_device=input_device_idx,
                 output_device=output_device_idx,
@@ -285,7 +227,6 @@ class SessionPipelineMixin:
                 audio_config['input_sample_rate'],
                 audio_config['output_sample_rate'],
             )
-
         if self.transport is None:
             aec_engine = self._resolve_aec_engine()
             if aec_engine == 'livekit':

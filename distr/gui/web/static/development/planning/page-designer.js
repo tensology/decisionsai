@@ -1,8 +1,9 @@
-import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
-import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, insertLibraryWire, lintStencilPage, moveWidget, rankInsertEntries, removeWidget, removeWidgets, renderMiniBlockThumb, SECTION_PRESETS, WIDGETS, wrapWidget, wrapWidgets } from './page-designer-source.js?v=20261213-affine-p2';
+import { renderWireframe } from './wireframe.js?v=20270114-deterministic1';
+import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, insertLibraryWire, lintStencilPage, moveWidget, rankInsertEntries, removeWidget, removeWidgets, renderMiniBlockThumb, SECTION_PRESETS, WIDGETS, wrapWidget, wrapWidgets } from './page-designer-source.js?v=20270114-deterministic1';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
-import { loadLibrary } from './library-panel.js?v=20261205-plan1';
-export { mountLivePageStudio } from './live-page-studio.js?v=20261227-pen-p4';
+import { loadLibrary } from './library-panel.js?v=20270114-deterministic1';
+export { mountLivePageStudio } from './live-page-studio.js?v=20270114-openpencil1';
+export { createSceneEditorApi, createSceneHistory, mountOpenPencilEditor, moveNodes, resizeNode, alignNodes, applyNodeProps, addNodeToFrame, deleteNodes, groupNodes, ensureArtboard, artboardFor, snapValue, snapRectToSiblings, selectNode, sceneNodeIndex, rootFrame, cloneScene, SNAP_GRID } from './open-pencil-editor.js?v=20270114-openpencil1';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

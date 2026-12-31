@@ -225,3 +225,125 @@ def test_interface_layout_round_trips_sticky_notes_and_preserves_them_on_pin_sav
     loaded = iface_shots.interface_layout(9)
     assert loaded["nodes"] == {"shop": {"x": 3, "y": 4, "pinned": True}}
     assert loaded["notes"] == saved["notes"]
+
+
+def _pencil_scene_json(label="Welcome"):
+    return {
+        "format": "open-pencil-scene",
+        "version": "1.0",
+        "document": {
+            "viewport": {"width": 1440, "height": 900},
+            "pages": [{
+                "frames": [{
+                    "type": "FRAME", "x": 0, "y": 0, "width": 1440, "height": 900,
+                    "fills": [{"type": "SOLID", "color": "rgba(255,255,255,1)"}],
+                    "children": [
+                        {"type": "TEXT", "x": 40, "y": 40, "width": 320, "height": 28,
+                         "characters": label, "fontSize": 20,
+                         "fills": [{"type": "SOLID", "color": "#111827"}]},
+                        {"type": "RECTANGLE", "x": 40, "y": 110, "width": 220, "height": 48,
+                         "cornerRadius": 8, "fills": [{"type": "SOLID", "color": "#2563eb"}]},
+                    ],
+                }],
+            }],
+        },
+    }
+
+
+def test_pencil_thumbnail_is_revision_cached_and_stays_on_the_pencil_lane(tmp_path, monkeypatch):
+    import json
+    import pytest
+    from distr.core.planning import iface_shots
+
+    planning = tmp_path / ".planning"
+    (planning / "scenes").mkdir(parents=True)
+    (planning / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (planning / "scenes" / "home.pen").write_text(json.dumps(_pencil_scene_json()), encoding="utf-8")
+    (planning / "scenes" / "solo.pen").write_text(json.dumps(_pencil_scene_json("Solo")), encoding="utf-8")
+    monkeypatch.setattr(iface_shots, "_workspace_dirs", lambda wid: (str(tmp_path), ""))
+
+    rows = iface_shots.interface_thumbnails(2, str(tmp_path))
+    assert rows["home"]["status"] == "ready"
+    assert rows["solo"]["status"] == "ready"
+    assert rows["solo"]["src"].startswith("/api/workflows/studio/plan-workspaces/2/pencil-thumb/solo?v=")
+    assert rows["home"]["key"] in rows["home"]["src"]
+
+    path, media = iface_shots.pencil_thumbnail_file(2, "home")
+    assert media == "image/svg+xml"
+    first = path.read_text(encoding="utf-8")
+    assert first.startswith("<svg") and "Welcome" in first
+
+    changed = _pencil_scene_json("Updated")
+    (planning / "scenes" / "home.pen").write_text(json.dumps(changed), encoding="utf-8")
+    rows2 = iface_shots.interface_thumbnails(2, str(tmp_path))
+    assert rows2["home"]["key"] != rows["home"]["key"]
+    path2, _ = iface_shots.pencil_thumbnail_file(2, "home")
+    assert "Updated" in path2.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        iface_shots.pencil_thumbnail_file(2, "../home")
+    with pytest.raises(LookupError):
+        iface_shots.pencil_thumbnail_file(2, "ghost")
+
+
+def test_pencil_thumbnail_uses_saved_stencil_and_marks_missing_pages(tmp_path, monkeypatch):
+    import json
+    from distr.core.planning import iface_shots
+
+    planning = tmp_path / ".planning"
+    planning.mkdir()
+    (planning / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (planning / "home.json").write_text(json.dumps({
+        "captured_at": "2026-12-07T09:00:00Z",
+        "layouts": {"120": [
+            'screen "Home" route="/" layout=v2 vw=1440 ph=900',
+            '  header flow=row h=64',
+            '  card h=180',
+        ]},
+    }), encoding="utf-8")
+    (planning / "empty.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setattr(iface_shots, "_workspace_dirs", lambda wid: (str(tmp_path), ""))
+
+    rows = iface_shots.interface_thumbnails(2, str(tmp_path))
+    assert rows["home"]["status"] == "ready"
+    assert rows["empty"] == {"src": "", "status": "missing", "key": ""}
+    path, media = iface_shots.pencil_thumbnail_file(2, "home")
+    assert media == "image/svg+xml"
+    assert "<rect" in path.read_text(encoding="utf-8")
+
+
+def test_sitemap_overview_exposes_pencil_thumbnail_for_verified_scene(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from distr.core.planning import sitemap_overview
+
+    root = tmp_path
+    inv_dir = root / "page-inventory-phase1"
+    inv_dir.mkdir(parents=True)
+    (inv_dir / "project-2.json").write_text(json.dumps({
+        "project": 2, "name": "Shop", "dry_runs": ["v1"],
+        "templates": [{"id": "home", "route": "/", "access": "public"}],
+        "matrix": [], "unresolved": [],
+    }), encoding="utf-8")
+    states_dir = root / "page-states-phase2" / "final" / "2"
+    states_dir.mkdir(parents=True)
+    (states_dir / "catalogue.json").write_text(json.dumps({
+        "project": 2, "inventory": "v1",
+        "results": [{"job": {"page_id": "home", "role": "guest", "state": "default", "viewport": "desktop"},
+                     "status": "verified", "final": "/", "viewport": "desktop"}],
+    }), encoding="utf-8")
+    pencil_dir = root / "pencil-phase4" / "2"
+    pencil_dir.mkdir(parents=True)
+    scene = "a" * 64
+    data = {"project": 2, "inventory": "v1", "scenes": [{
+        "page_id": "home", "role": "guest", "state": "default", "viewport": "desktop",
+        "id": "scene-1", "source": "desktop", "status": "candidate", "scene": scene, "unsupported": [],
+    }]}
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    (pencil_dir / f"{digest}.json").write_text(json.dumps(data), encoding="utf-8")
+    (pencil_dir / "history.json").write_text(json.dumps([digest]), encoding="utf-8")
+
+    page = sitemap_overview.overview(2, root)["pages"][0]
+    variant = page["variants"][0]
+    assert variant["outline"] == scene
+    assert variant["pencil"] == scene

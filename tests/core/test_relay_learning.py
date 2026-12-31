@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from distr.core.evals.learning import evaluate
-from distr.core.evals.learning_reserve import supplement
+from tests._support.learning_reserve import supplement
 from distr.core.trust.earned_autonomy import EarnedAutonomyStore
 from distr.core.trust.independent import VerificationGate, prepare_verification
 from distr.core.trust.relay_learning import LearningScope, BASE

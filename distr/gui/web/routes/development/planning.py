@@ -506,6 +506,67 @@ def register_routes(router, templates):
         except ValueError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-document")
+    async def plan_interface_shot_scene_document(workspace_id: int, screen_id: str):
+        from distr.core.planning.open_pencil_sync import workspace_scene_document
+        try:
+            return JSONResponse(await asyncio.to_thread(workspace_scene_document, workspace_id, screen_id))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-save")
+    async def plan_interface_shot_scene_save(workspace_id: int, screen_id: str, payload: dict = Body(default_factory=dict)):
+        from distr.core.planning.open_pencil_sync import SceneRevisionConflict, workspace_scene_save
+        body = payload if isinstance(payload, dict) else {}
+        try:
+            res = await asyncio.to_thread(
+                workspace_scene_save,
+                workspace_id,
+                screen_id,
+                body.get("scene"),
+                expected_revision=body.get("expected_revision"),
+            )
+            return JSONResponse(res)
+        except SceneRevisionConflict as exc:
+            return JSONResponse(
+                {"detail": str(exc), "current_revision": exc.current_revision},
+                status_code=409,
+            )
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-undo")
+    async def plan_interface_shot_scene_undo(workspace_id: int, screen_id: str):
+        from distr.core.planning.open_pencil_sync import workspace_scene_undo
+        try:
+            return JSONResponse(await asyncio.to_thread(workspace_scene_undo, workspace_id, screen_id))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-redo")
+    async def plan_interface_shot_scene_redo(workspace_id: int, screen_id: str):
+        from distr.core.planning.open_pencil_sync import workspace_scene_redo
+        try:
+            return JSONResponse(await asyncio.to_thread(workspace_scene_redo, workspace_id, screen_id))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-html")
+    async def plan_interface_shot_scene_html(workspace_id: int, screen_id: str):
+        from distr.core.planning.open_pencil_sync import workspace_scene_html
+        try:
+            return JSONResponse(await asyncio.to_thread(workspace_scene_html, workspace_id, screen_id))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+
     def read_map(workspace_id, image=None):
         from distr.core.planning.service import PlanWorkspace, get_session, _has_site_map
         from distr.core.planning.sitemap_overview import overview, evidence_image
@@ -543,6 +604,21 @@ def register_routes(router, templates):
             return JSONResponse({"detail": "Outline unavailable"}, status_code=404)
         return FileResponse(path, media_type="image/svg+xml", headers={
             "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options":"nosniff"})
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/pencil-thumb/{screen_id}")
+    async def plan_pencil_thumb(workspace_id: int, screen_id: str):
+        from distr.core.planning.iface_shots import pencil_thumbnail_file
+        try:
+            path, media = await asyncio.to_thread(pencil_thumbnail_file, workspace_id, screen_id)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        except (OSError, LookupError):
+            return JSONResponse({"detail": "Pencil thumbnail unavailable"}, status_code=404)
+        return FileResponse(path, media_type=media, headers={
+            "Cache-Control": "private, max-age=3600",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}")
     async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False, phone: bool = False, stencil: bool = False):

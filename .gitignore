@@ -20,7 +20,8 @@
 # Repository-local agent projections and audit scratch are generated state.
 # Keep runtime state under ~/.decisions; do not publish a projection of this
 # repository back into itself.
-/.decisions/
+/.decisions/*
+!/.decisions/anti_bloat_ratchet.json
 /.fallow/
 /.fallowrc.json
 /AGENTS.md
@@ -106,6 +107,8 @@ distr/core/agent/models/
 playground/
 scripts/*
 !scripts/check_image_edit_live.py
+!scripts/run_properties.py
+!scripts/prune_audit.py
 !scripts/page_inventory.py
 !scripts/inventory_cards.mjs
 !scripts/inventory_staff_fixture.py
@@ -156,6 +159,7 @@ db/whatsapp_media/
 
 # --- Docs (local notes only; tracked canonical docs are allowlisted) ---
 docs/*
+!docs/avatar-animation-standard.md
 !docs/image-edit-contract.md
 !docs/orchestrator.md
 !docs/cutroom-tutorial-acceptance.md
@@ -245,6 +249,7 @@ installer/build-audit/
 **/voices*.bin
 assets/**/*.webm
 !/assets/avatars/hayley/*.webm
+!/assets/avatars/jack/*.webm
 !/assets/avatars/headphone-llama/*.webm
 !/assets/avatars/oracle/*.webm
 !/assets/avatars/rusty/*.webm

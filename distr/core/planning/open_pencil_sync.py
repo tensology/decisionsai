@@ -10,10 +10,13 @@ so the read-only fail-closed @open-pencil/cli inspection bridge remains untouche
 """
 from __future__ import annotations
 
+import copy
+import html as _html
 import json
 import os
 import re
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -518,6 +521,7 @@ def export_screen_scene(
         route=route,
         source_file=source_file,
     )
+    scene["revision"] = 1
 
     scenes_dir = _scenes_dir(root)
     scene_path = scenes_dir / f"{sid}.pen"
@@ -531,12 +535,15 @@ def export_screen_scene(
     token_count = _count_tokens(tokens)
     exported_at = str(scene.get("exported_at") or "")
 
+    _atomic_write_json(_history_path(scenes_dir, sid), {"undo": [], "redo": []}, prefix=".pen-hist-")
+
     return {
         "scene_path": scene_path.relative_to(root).as_posix(),
         "baseline_path": baseline_path.relative_to(root).as_posix(),
         "node_count": node_count,
         "token_count": token_count,
         "exported_at": exported_at,
+        "revision": 1,
         "scene": scene,
     }
 
@@ -570,6 +577,9 @@ def load_screen_scene_status(project_root: str | Path, screen_id: str) -> dict[s
             "node_count": 0,
             "token_count": 0,
             "has_unsynced_changes": False,
+            "revision": 0,
+            "can_undo": False,
+            "can_redo": False,
             "design_tokens": {"colors": [], "font_sizes": [], "spacing": [], "radii": []},
             "root_frame": None,
         }
@@ -586,6 +596,7 @@ def load_screen_scene_status(project_root: str | Path, screen_id: str) -> dict[s
         except (LookupError, ValueError):
             has_unsynced = False
 
+    history = _load_history(scenes_dir, sid)
     return {
         "exists": True,
         "scene_path": rel_scene,
@@ -593,6 +604,9 @@ def load_screen_scene_status(project_root: str | Path, screen_id: str) -> dict[s
         "node_count": _count_nodes(root_frame) if root_frame else 0,
         "token_count": _count_tokens(tokens),
         "has_unsynced_changes": has_unsynced,
+        "revision": _scene_revision(scene),
+        "can_undo": bool(history.get("undo")),
+        "can_redo": bool(history.get("redo")),
         "design_tokens": {
             "colors": list(tokens.get("colors") or []),
             "font_sizes": list(tokens.get("font_sizes") or []),
@@ -601,6 +615,223 @@ def load_screen_scene_status(project_root: str | Path, screen_id: str) -> dict[s
         },
         "root_frame": root_frame,
     }
+
+
+# ---------------------------------------------------------------------------
+# Scene Editing: revision-checked save, history (undo/redo) and HTML re-render
+# ---------------------------------------------------------------------------
+
+_SCENE_HISTORY_LIMIT = 60
+_SCENE_LOCKS: dict[str, threading.Lock] = {}
+_SCENE_LOCKS_GUARD = threading.Lock()
+
+
+class SceneRevisionConflict(ValueError):
+    """Raised when a scene save carries a stale expected_revision."""
+
+    def __init__(self, current_revision: int, expected_revision: int | None = None):
+        detail = f"Scene revision conflict: expected {expected_revision}, current is {current_revision}."
+        super().__init__(detail)
+        self.current_revision = current_revision
+        self.expected_revision = expected_revision
+
+
+def _scene_revision(scene: dict[str, Any] | None) -> int:
+    if not isinstance(scene, dict):
+        return 0
+    try:
+        return max(0, int(scene.get("revision") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _history_path(scenes_dir: Path, sid: str) -> Path:
+    return scenes_dir / f"{sid}.history.json"
+
+
+def _scene_lock(path: Path) -> threading.Lock:
+    key = str(path)
+    with _SCENE_LOCKS_GUARD:
+        lock = _SCENE_LOCKS.get(key)
+        if lock is None:
+            lock = _SCENE_LOCKS[key] = threading.Lock()
+        return lock
+
+
+def _load_history(scenes_dir: Path, sid: str) -> dict[str, list[dict[str, Any]]]:
+    path = _history_path(scenes_dir, sid)
+    if not path.is_file():
+        return {"undo": [], "redo": []}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return {"undo": [], "redo": []}
+    if not isinstance(raw, dict):
+        return {"undo": [], "redo": []}
+    undo = [s for s in raw.get("undo") or [] if isinstance(s, dict)]
+    redo = [s for s in raw.get("redo") or [] if isinstance(s, dict)]
+    return {"undo": undo[-_SCENE_HISTORY_LIMIT:], "redo": redo[-_SCENE_HISTORY_LIMIT:]}
+
+
+def _validate_scene_document(scene: Any) -> dict[str, Any]:
+    if not isinstance(scene, dict):
+        raise ValueError("Scene must be a JSON object.")
+    doc = scene.get("document")
+    if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list):
+        raise ValueError("Scene must contain document.pages.")
+    if _root_frame_of(scene) is None:
+        raise ValueError("Scene must contain at least one frame.")
+    return scene
+
+
+def save_screen_scene(
+    project_root: str | Path,
+    screen_id: str,
+    scene: dict[str, Any],
+    *,
+    expected_revision: int | None,
+) -> dict[str, Any]:
+    """Revision-checked save of a screen's .pen scene with undo/redo history."""
+    sid = _validate_screen_id(screen_id)
+    _validate_scene_document(scene)
+    root = Path(project_root).expanduser().resolve()
+    scenes_dir = _scenes_dir(root)
+    scene_path = scenes_dir / f"{sid}.pen"
+    with _scene_lock(scene_path):
+        if not scene_path.is_file():
+            raise LookupError(f"No .pen scene found for screen '{sid}'. Export .pen first.")
+        current = _read_pen_json(scene_path)
+        current_rev = _scene_revision(current)
+        try:
+            expected = int(expected_revision) if expected_revision is not None else None
+        except (TypeError, ValueError):
+            expected = None
+        if expected is None or expected != current_rev:
+            raise SceneRevisionConflict(current_rev, expected)
+        next_rev = current_rev + 1
+        history = _load_history(scenes_dir, sid)
+        history["undo"].append(copy.deepcopy(current))
+        history["undo"] = history["undo"][-_SCENE_HISTORY_LIMIT:]
+        history["redo"] = []
+        next_scene = copy.deepcopy(scene)
+        next_scene["revision"] = next_rev
+        _atomic_write_json(scene_path, next_scene, prefix=".pen-scene-")
+        _atomic_write_json(_history_path(scenes_dir, sid), history, prefix=".pen-hist-")
+    return {
+        "screen_id": sid,
+        "scene_path": scene_path.relative_to(root).as_posix(),
+        "revision": next_rev,
+        "scene": next_scene,
+        "can_undo": bool(history["undo"]),
+        "can_redo": False,
+    }
+
+
+def _step_screen_scene(project_root: str | Path, screen_id: str, direction: str) -> dict[str, Any]:
+    sid = _validate_screen_id(screen_id)
+    root = Path(project_root).expanduser().resolve()
+    scenes_dir = _scenes_dir(root)
+    scene_path = scenes_dir / f"{sid}.pen"
+    source_key, target_key = ("undo", "redo") if direction == "undo" else ("redo", "undo")
+    with _scene_lock(scene_path):
+        if not scene_path.is_file():
+            raise LookupError(f"No .pen scene found for screen '{sid}'. Export .pen first.")
+        history = _load_history(scenes_dir, sid)
+        if not history[source_key]:
+            raise ValueError(f"Nothing to {direction}.")
+        current = _read_pen_json(scene_path)
+        target = history[source_key].pop()
+        history[target_key].append(copy.deepcopy(current))
+        history[target_key] = history[target_key][-_SCENE_HISTORY_LIMIT:]
+        next_rev = _scene_revision(current) + 1
+        restored = copy.deepcopy(target)
+        restored["revision"] = next_rev
+        _atomic_write_json(scene_path, restored, prefix=".pen-scene-")
+        _atomic_write_json(_history_path(scenes_dir, sid), history, prefix=".pen-hist-")
+    return {
+        "screen_id": sid,
+        "scene_path": scene_path.relative_to(root).as_posix(),
+        "revision": next_rev,
+        "scene": restored,
+        "can_undo": bool(history["undo"]),
+        "can_redo": bool(history["redo"]),
+    }
+
+
+def undo_screen_scene(project_root: str | Path, screen_id: str) -> dict[str, Any]:
+    return _step_screen_scene(project_root, screen_id, "undo")
+
+
+def redo_screen_scene(project_root: str | Path, screen_id: str) -> dict[str, Any]:
+    return _step_screen_scene(project_root, screen_id, "redo")
+
+
+def _scene_color(fills: Any, fallback: str = "transparent") -> str:
+    if not isinstance(fills, list):
+        return fallback
+    for fill in fills:
+        if isinstance(fill, dict) and fill.get("color"):
+            return str(fill["color"])
+    return fallback
+
+
+def render_scene_to_html(scene: dict[str, Any]) -> str:
+    """Re-render a .pen scene to static HTML so saved edits are visible to consumers."""
+    doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
+    root = _root_frame_of(scene)
+    title = _html.escape(str(doc.get("name") or "Page"))
+    parts: list[str] = [
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        f"<title>{title}</title>",
+        "<style>body{margin:0;font-family:Inter,system-ui,sans-serif;background:#fff}"
+        ".scene-frame{position:relative;overflow:hidden}"
+        ".scene-node{position:absolute;box-sizing:border-box;overflow:hidden}"
+        "</style></head><body>",
+    ]
+
+    def _num(value: Any) -> float:
+        try:
+            return round(float(value or 0), 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _render(node: dict[str, Any], top: bool = False) -> str:
+        nid = _html.escape(str(node.get("id") or ""))
+        width = _num(node.get("width", node.get("w")))
+        height = _num(node.get("height", node.get("h")))
+        x = 0.0 if top else _num(node.get("x"))
+        y = 0.0 if top else _num(node.get("y"))
+        fill = _scene_color(node.get("fills"), "#ffffff" if top else "transparent")
+        radius = _num(node.get("cornerRadius"))
+        style = [
+            f"left:{x}px", f"top:{y}px", f"width:{width}px", f"height:{height}px",
+            f"background:{_html.escape(fill)}",
+        ]
+        if radius:
+            style.append(f"border-radius:{radius}px")
+        font_size = _num(node.get("fontSize"))
+        if font_size:
+            style.append(f"font-size:{font_size}px")
+        weight = str(node.get("fontWeight") or "").strip()
+        if weight:
+            style.append(f"font-weight:{_html.escape(weight)}")
+        if node.get("type") == "TEXT":
+            style.append(f"color:{_html.escape(fill)}")
+            style.append("background:transparent")
+            text = _html.escape(str(node.get("characters") or ""))
+            children_html = text
+        else:
+            children_html = "".join(_render(child) for child in node.get("children") or [] if isinstance(child, dict))
+            if node.get("characters"):
+                children_html = _html.escape(str(node.get("characters"))) + children_html
+        cls = "scene-node scene-frame" if top else "scene-node"
+        return f'<div class="{cls}" data-node-id="{nid}" style="{_html.escape(";".join(style), quote=True)}">{children_html}</div>'
+
+    if root is not None:
+        parts.append(_render(root, top=True))
+    parts.append("</body></html>")
+    return "".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -967,6 +1198,68 @@ def workspace_export_scene(
     )
 
 
+def _workspace_project_root(workspace_id: int) -> tuple[Path, str]:
+    from distr.core.planning.iface_shots import _load
+
+    _workspace, project = _load(workspace_id)
+    folder = str(project.folder_location or "").strip()
+    if not folder:
+        raise ValueError("Project has no local folder configured.")
+    return Path(folder).expanduser().resolve(), str(_workspace.get("root_path") or "").strip()
+
+
+def workspace_scene_document(workspace_id: int, screen_id: str) -> dict[str, Any]:
+    """Return the full saved .pen scene for the visual page editor."""
+    sid = _validate_screen_id(screen_id)
+    root, _planning_dir = _workspace_project_root(workspace_id)
+    scene_path = _scenes_dir(root) / f"{sid}.pen"
+    if not scene_path.is_file():
+        raise LookupError(f"No .pen scene found for screen '{sid}'. Export .pen first.")
+    scene = _read_pen_json(scene_path)
+    return {
+        "screen_id": sid,
+        "scene_path": scene_path.relative_to(root).as_posix(),
+        "revision": _scene_revision(scene),
+        "scene": scene,
+    }
+
+
+def workspace_scene_save(
+    workspace_id: int,
+    screen_id: str,
+    scene: dict[str, Any],
+    *,
+    expected_revision: int | None,
+) -> dict[str, Any]:
+    """Revision-checked scene save bound to a workspace screen."""
+    root, _planning_dir = _workspace_project_root(workspace_id)
+    return save_screen_scene(root, screen_id, scene, expected_revision=expected_revision)
+
+
+def workspace_scene_undo(workspace_id: int, screen_id: str) -> dict[str, Any]:
+    root, _planning_dir = _workspace_project_root(workspace_id)
+    return undo_screen_scene(root, screen_id)
+
+
+def workspace_scene_redo(workspace_id: int, screen_id: str) -> dict[str, Any]:
+    root, _planning_dir = _workspace_project_root(workspace_id)
+    return redo_screen_scene(root, screen_id)
+
+
+def workspace_scene_html(workspace_id: int, screen_id: str) -> dict[str, Any]:
+    """Re-render the saved screen scene to HTML so edits flow into rendered output."""
+    sid = _validate_screen_id(screen_id)
+    root, _planning_dir = _workspace_project_root(workspace_id)
+    scene_path = _scenes_dir(root) / f"{sid}.pen"
+    scene = _read_pen_json(scene_path)
+    return {
+        "screen_id": sid,
+        "revision": _scene_revision(scene),
+        "scene_path": scene_path.relative_to(root).as_posix(),
+        "html": render_scene_to_html(scene),
+    }
+
+
 def workspace_scene_status(workspace_id: int, screen_id: str) -> dict[str, Any]:
     """Return .pen scene status, tokens, and compiled tree for one workspace screen."""
     from distr.core.planning.iface_shots import _load
@@ -1278,6 +1571,121 @@ def staged_outlines(project_id, folder=None):
 def _read_pen_json_list(path):
     data = json.loads(path.read_text())
     return data if isinstance(data,list) else []
+
+
+def _outline_number(value, default=0.0):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if number != number or number in (float("inf"), float("-inf")):
+        return float(default)
+    return number
+
+
+def _outline_colour(value):
+    text = str(value or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", text):
+        return "#" + "".join(ch * 2 for ch in text[1:])
+    if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", text):
+        return text[:7]
+    match = re.fullmatch(r"rgba?\(([^)]+)\)", text)
+    if match:
+        parts = [part.strip() for part in match.group(1).split(",")[:3]]
+        try:
+            channels = [max(0, min(255, int(round(float(part))))) for part in parts]
+        except ValueError:
+            channels = []
+        if len(channels) == 3:
+            return "#" + "".join(f"{channel:02x}" for channel in channels)
+    return ""
+
+
+def outline_scene_from_pen(scene):
+    """Map a Pencil 2.8 or exported .pen scene onto the shape outline_svg draws."""
+    if not isinstance(scene, dict):
+        raise ValueError("Pencil scene must be an object")
+    native = isinstance(scene.get("children"), list) and bool(scene.get("children"))
+    root = scene["children"][0] if native else _root_frame_of(scene)
+    if not isinstance(root, dict):
+        raise ValueError("Pencil scene has no root frame")
+    viewport = ((scene.get("document") or {}).get("viewport") if isinstance(scene.get("document"), dict) else None) or {}
+    root_width = _outline_number(root.get("width"), _outline_number(viewport.get("width"), 1440.0))
+    root_height = _outline_number(root.get("height"), _outline_number(viewport.get("height"), 900.0))
+    if root_width <= 0:
+        root_width = _outline_number(viewport.get("width"), 1440.0) or 1440.0
+    if root_height <= 0:
+        root_height = _outline_number(viewport.get("height"), 900.0) or 900.0
+
+    def colour(node, fallback=None):
+        values = []
+        fills = node.get("fills")
+        if isinstance(fills, list):
+            for fill in fills:
+                if isinstance(fill, dict):
+                    values.append(fill.get("color"))
+                    values.append(fill.get("fill"))
+                else:
+                    values.append(fill)
+        values.extend([node.get("fill"), node.get("backgroundColor")])
+        for value in values:
+            colour_value = _outline_colour(value)
+            if colour_value:
+                return colour_value
+        return fallback
+
+    def convert(node, origin=(0.0, 0.0), absolute=False):
+        kind = str(node.get("type") or "FRAME").upper()
+        width = _outline_number(node.get("width"), 0.0)
+        height = _outline_number(node.get("height"), 0.0)
+        x = _outline_number(node.get("x"), 0.0)
+        y = _outline_number(node.get("y"), 0.0)
+        if absolute and node is not root:
+            x -= origin[0]
+            y -= origin[1]
+        out = {
+            "type": "text" if kind == "TEXT" else ("rectangle" if kind in {"RECTANGLE", "COMPONENT", "IMAGE", "ELLIPSE"} else "frame"),
+            "x": x,
+            "y": y,
+            "width": max(0.0, width),
+            "height": max(0.0, height),
+            "children": [],
+        }
+        if kind == "TEXT":
+            style = node.get("style") if isinstance(node.get("style"), dict) else {}
+            out["content"] = str(node.get("content") or node.get("characters") or node.get("text") or "")
+            font_size = _outline_number(node.get("fontSize") or style.get("fontSize"), 14.0) or 14.0
+            out["fontSize"] = max(1.0, font_size)
+            weight = node.get("fontWeight") or style.get("fontWeight") or 400
+            if isinstance(weight, str):
+                weight = {"normal": 400, "medium": 500, "semibold": 600, "bold": 700}.get(weight.lower(), 400)
+            out["fontWeight"] = weight
+            out["fill"] = colour(node, "#243449")
+        else:
+            fill = colour(node)
+            if fill:
+                out["fill"] = fill
+            radius = _outline_number(node.get("cornerRadius"), 0.0)
+            if radius > 0:
+                out["cornerRadius"] = radius
+        if node is root:
+            out["width"] = root_width
+            out["height"] = root_height
+            out["clip"] = True
+        base_origin = (x + origin[0], y + origin[1]) if absolute and node is not root else (node.get("x", 0.0), node.get("y", 0.0))
+        if absolute:
+            base_origin = (_outline_number(node.get("x"), 0.0), _outline_number(node.get("y"), 0.0))
+        out["children"] = [convert(child, base_origin, absolute) for child in node.get("children") or [] if isinstance(child, dict)]
+        return out
+
+    return {"version": "2.8", "children": [convert(root, absolute=not native)]}
+
+
+def pen_scene_outline_svg(scene):
+    """Render a Pencil 2.8 or exported .pen scene through the outline SVG renderer."""
+    outline = outline_scene_from_pen(scene)
+    root = outline["children"][0]
+    return outline_svg(outline, float(root.get("height") or 900))
 
 
 def outline_image(project_id, scene):

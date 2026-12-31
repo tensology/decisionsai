@@ -1,14 +1,11 @@
 """Runtime selection and active-turn lifecycle management."""
-
 from __future__ import annotations
-
 from copy import deepcopy
 import os
 import threading
 import logging
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-
 from distr.core.turn_runtime.cli_harness import CliHarnessTurnRuntime
 from distr.core.turn_runtime.contracts import (
     CancellationToken,
@@ -23,8 +20,6 @@ from distr.core.turn_runtime.contracts import (
     TurnCancelled,
     TurnStatus,
 )
-
-
 @dataclass
 class _ActiveTurn:
     token: CancellationToken
@@ -32,25 +27,18 @@ class _ActiveTurn:
     runtime_id: str
     turn_id: int | None
     runtime: TurnRuntime | None = None
-
-
 _active_turns: dict[int, _ActiveTurn] = {}
 _active_lock = threading.Lock()
 logger = logging.getLogger(__name__)
-
-
 def _create_native_execution_session(request: TurnRequest) -> int | None:
     if request.metadata.get("source") != "development":
         return None
     from distr.core.kanban.validation import CanonicalPacketConflict
-
     try:
         from distr.core.kanban.project_execution import create_execution_session
         from distr.core.workflow.run_limits import run_limits_for_scope
-
         limits = run_limits_for_scope(chat_id=request.scope.chat_id, ticket_id=request.scope.ticket_id,
                                       run_id=request.metadata.get("run_id"))
-
         return create_execution_session(
             project_id=int(request.scope.project_id),
             ticket_id=request.scope.ticket_id,
@@ -83,13 +71,10 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
     except Exception:
         logger.debug("Could not create native execution session", exc_info=True)
         return None
-
-
 def _record_native_certification(request: TurnRequest, result: TurnResult, session_id: int | None) -> None:
     try:
         from distr.core.project_cli_backends.policy_manager import _counts_as_model_health_failure
         from distr.core.qualification import ProviderCertificationStore, record_provider_execution
-
         error = str(result.error or "")
         record_provider_execution(
             ProviderCertificationStore(),
@@ -109,11 +94,8 @@ def _record_native_certification(request: TurnRequest, result: TurnResult, sessi
         )
     except Exception:
         logger.debug("Could not record native provider certification", exc_info=True)
-
-
 def native_turn_available(request: TurnRequest) -> bool:
     from distr.core.turn_runtime.model_registry import supports_native_provider
-
     return bool(
         supports_native_provider(request.route.provider)
         and request.route.model
@@ -121,16 +103,11 @@ def native_turn_available(request: TurnRequest) -> bool:
         and request.scope.project_folder
         and Path(request.scope.project_folder).expanduser().is_dir()
     )
-
-
 def _requires_native_runtime(request: TurnRequest) -> bool:
     from distr.core.workflow.pmc_contract import is_pmc_project
-
     return request.autonomy_level != "plan" and is_pmc_project(
         getattr(request.project, "name", ""), request.scope.project_folder
     )
-
-
 def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
     requested = str(
         runtime_id
@@ -147,8 +124,6 @@ def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
     if requested == "native" and native_turn_available(request):
         return "native"
     return "cli_harness"
-
-
 def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None) -> TurnRuntime:
     selected = str(runtime_id or "cli_harness").strip().lower()
     if selected in {"cli", "cli_harness", "legacy"}:
@@ -162,7 +137,6 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
         from distr.core.turn_runtime.native import NativeTurnRuntime
         from distr.core.turn_runtime.model_registry import create_native_model_adapter
         from distr.core.turn_runtime.project_tools import ProjectToolExecutor
-
         from distr.core.workflow.pmc_contract import execution_root, ticket_preflight
         pmc_preflight = None
         native_iterations = 25
@@ -175,7 +149,6 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             from distr.core.workflow.run_limits import run_limits_for_scope
             native_iterations = run_limits_for_scope(chat_id=request.scope.chat_id, ticket_id=request.scope.ticket_id,
                                                      run_id=request.metadata.get("run_id")).tool_rounds
-
         tools = ProjectToolExecutor(
             str(execution_root(request.metadata.get("pmc_source_root") or request.scope.project_folder, pmc_preflight))
             if pmc_preflight else request.scope.project_folder,
@@ -193,9 +166,7 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             trust_token=request.metadata.get("trust_token"),
         )
         if tools.pmc_preflight is not None:
-            # The executor updates its file hashes after edits. Keep the verified launch snapshot.
             request.metadata["pmc_preflight"] = deepcopy(tools.pmc_preflight)
-
         return NativeTurnRuntime(
             max_iterations=native_iterations,
             model=create_native_model_adapter(
@@ -207,8 +178,6 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             tools=tools,
         )
     raise ValueError(f"Unknown Decisions turn runtime: {runtime_id}")
-
-
 def _configured_provider_fallback(request: TurnRequest, error=None) -> TurnRequest | None:
     """Use the route's configured fallback, else the global provider failover order."""
     options = dict(request.route.adapter_options)
@@ -247,20 +216,13 @@ def _configured_provider_fallback(request: TurnRequest, error=None) -> TurnReque
             },
         },
     )
-
-
 _MAX_FAILOVER_ATTEMPTS = 3
-
-
 def _route_failed(error) -> bool:
     try:
         from distr.core.provider_failover import is_failover_error
-
         return is_failover_error(error)
     except Exception:
         return False
-
-
 def _provider_failover_request(request: TurnRequest, error=None) -> TurnRequest | None:
     """Every route (manual, automation, scheduled) fails over, not only Auto."""
     try:
@@ -275,7 +237,6 @@ def _provider_failover_request(request: TurnRequest, error=None) -> TurnRequest 
     if error is not None:
         try:
             from distr.core.turn_runtime.tiered_router import route_on_provider_error
-
             billing_decision = route_on_provider_error(
                 str(error),
                 failed_provider=provider,
@@ -304,14 +265,11 @@ def _provider_failover_request(request: TurnRequest, error=None) -> TurnRequest 
             },
         },
     )
-
-
 def _emit_failover_notice(request, fallback_request, error, on_event, runtime_id) -> None:
     if not on_event:
         return
     try:
         from distr.core.provider_failover import FailoverTarget, provider_down_notice
-
         summary = provider_down_notice(
             str(request.route.provider or request.route.backend_id or ""),
             str(request.route.model or ""),
@@ -342,20 +300,15 @@ def _emit_failover_notice(request, fallback_request, error, on_event, runtime_id
             },
         )
     )
-
-
 def _with_provider_down_notice(request: TurnRequest, result: TurnResult, target, on_event) -> TurnResult:
     """No keyed fallback left: replace the raw provider dump with one clear notice."""
     try:
         from distr.core.provider_failover import provider_down_notice
-
         raw = str(result.error or result.output or "")
         notice = provider_down_notice(str(request.route.provider or request.route.backend_id or ""), str(request.route.model or ""), raw, target)
     except Exception:
         return result
     return replace(result, error=notice, evidence={**result.evidence, "provider_error": raw[:1000], "provider_down_notice": notice})
-
-
 async def execute_turn(
     request: TurnRequest,
     *,

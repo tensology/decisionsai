@@ -1,7 +1,5 @@
 """Unified MCP catalog with lean, target-specific runtime registration."""
-
 from __future__ import annotations
-
 import hashlib
 import json
 import os
@@ -10,29 +8,19 @@ from pathlib import Path
 import shutil
 import sys
 from typing import Any
-
 STATE_VERSION = 4
-
-# Legacy Cursor/Codex server names that satisfy the same catalog entry.
 _LEGACY_ALIASES: dict[str, tuple[str, ...]] = {
     "context7": ("context7-mcp",),
     "exa": ("exa_search", "exa-web-search"),
     "composio": ("composio-connect",),
     "jev": ("jev-mcp",),
 }
-
-# Deprecated MCP servers — pruned from Cursor mcp.json on recalibrate.
 _DEPRECATED_CURSOR_MCP_SERVERS: frozenset[str] = frozenset({"rube", "rube-mcp"})
 _DEPRECATED_MCP_URL_MARKERS: tuple[str, ...] = ("rube.app", "rube.composio.dev")
-
-
 def _home(path: Path | None = None) -> Path:
     return Path(path).expanduser() if path is not None else Path.home()
-
-
 def _recommendations_path(home: Path) -> Path:
     return home / ".decisions" / "harness" / "mcp-recommendations.json"
-
 
 def _state_path(home: Path) -> Path:
     return home / ".decisions" / "mcp-harness-state.json"

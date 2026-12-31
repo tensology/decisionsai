@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT))
 from distr.core.planning.sitemap_overview import ROOT as BASE, overview, evidence_image, read
 
 FILES = ROOT / "distr/gui/web/static/development/planning"
+SUPPORT = ROOT / "tests/ui/support"
 OUT = BASE / "sitemap-phase5"
 
 
@@ -38,7 +39,7 @@ def run(browser, pid, width, height):
             return route.abort()
         if path in ("sitemap-overview.js","sitemap-tree-layout.js","sitemap-overview.css"):
             return route.fulfill(content_type="text/css" if path.endswith(".css") else "text/javascript",
-                                 body=(FILES/path).read_text())
+                                 body=((SUPPORT if path == "sitemap-overview.js" else FILES)/path).read_text())
         if path.endswith(".png"):
             return route.fulfill(content_type="image/png",body=evidence_image(pid,path[:-4]))
         if path:

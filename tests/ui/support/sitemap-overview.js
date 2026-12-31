@@ -112,8 +112,8 @@ export function mountOverview(host, data, state, imageUrl, canvas) {
             ${controls}
             <p>${v.capture ? 'Captured'+(v.fixture?' · Test data':'') : 'Blocked · '+human(v.reason||v.status||'No capture')}${v.final&&v.final!==p.route?' → '+esc(v.final):''}
             ${v.warning?' · '+esc(v.warning):''}</p>
-            ${!state.compare && v.capture && v.outline ? button('compare','Compare','class="sm-accent"'):''}
-            <div class="sm-media">${state.compare||!v.outline?media(v.capture,'Capture'):''}${v.outline?media(v.outline,'Pencil draft'):v.capture?'<p>Outline unavailable</p>':''}</div>
+            ${!state.compare && v.capture && (v.pencil || v.outline) ? button('compare','Compare','class="sm-accent"'):''}
+            <div class="sm-media">${state.compare||!(v.pencil || v.outline)?media(v.capture,'Capture'):''}${(v.pencil || v.outline)?media(v.pencil || v.outline,'Pencil draft'):v.capture?'<p>Outline unavailable</p>':''}</div>
             <h3>How users arrive</h3>${arrival.map(a=>'<p>'+esc(a)+'</p>').join('')||'<p>No incoming link verified</p>'}
             ${p.overlays.length?'<h3>Page states</h3>'+p.overlays.map(esc).join(', '):''}
             </article>`;

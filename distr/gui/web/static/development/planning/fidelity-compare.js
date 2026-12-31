@@ -1,25 +1,100 @@
 // Optional, read-only inspection from the existing page's Compare tab.
-export async function inspectPair(host, load, project, route, imageUrl) {
+const COMPARE_TIMEOUT_MS = 12000;
+
+function abortError() {
+    const error = new Error('Aborted');
+    error.name = 'AbortError';
+    return error;
+}
+
+// Bound any Compare wait and make it cancellable. The task receives an AbortSignal
+// that fires on timeout or when the caller's lifecycle signal is aborted.
+export function withTimeout(task, ms, signal) {
+    if (signal?.aborted) return Promise.reject(abortError());
+    const timeoutMs = Number(ms) > 0 ? Number(ms) : COMPARE_TIMEOUT_MS;
+    const controller = new AbortController();
+    let timer = null;
+    let rejectStop;
+    const stop = new Promise((_, reject) => { rejectStop = reject; });
+    const abort = () => {
+        controller.abort();
+        rejectStop(abortError());
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    timer = setTimeout(() => {
+        controller.abort();
+        const error = new Error('Timed out');
+        error.name = 'TimeoutError';
+        rejectStop(error);
+    }, timeoutMs);
+    const run = Promise.resolve().then(() => task(controller.signal));
+    return Promise.race([run, stop]).finally(() => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+    });
+}
+
+export function compareVariantReason(v) {
+    if (!v.capture || !v.outline || v.synthetic || v.capture === v.outline) {
+        return v.reason || v.status !== 'verified' && v.status || 'Missing independent pair';
+    }
+    return '';
+}
+
+export async function loadCompareEvidence(load, { project, route, timeoutMs = COMPARE_TIMEOUT_MS, signal, isAlive = () => true } = {}) {
+    const data = await withTimeout((requestSignal) => load(requestSignal), timeoutMs, signal);
+    if (!isAlive()) return { stale: true };
+    if (data.project !== project) throw Error();
+    const page = data.pages.find(p => p.route === route) ||
+        data.pages.find(p => p.aliases.includes(route));
+    if (!page?.variants.length) return { status: 'empty', page: null };
+    return { status: 'ready', page };
+}
+
+export async function verifyCompareImages(capture, scene, width, { timeoutMs = COMPARE_TIMEOUT_MS, signal, isAlive = () => true } = {}) {
+    await withTimeout(() => Promise.all([capture.decode(), scene.decode()]), timeoutMs, signal);
+    if (!isAlive()) return false;
+    if (capture.naturalWidth !== width || scene.naturalWidth !== width ||
+        capture.naturalHeight !== scene.naturalHeight) throw Error();
+    return true;
+}
+
+export async function inspectPair(host, load, project, route, imageUrl, options = {}) {
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : COMPARE_TIMEOUT_MS;
     const dialog = document.createElement('dialog');
     dialog.className = 'plan-fidelity';
     dialog.setAttribute('aria-label','Pencil comparison');
     dialog.innerHTML = '<header><strong>Pencil comparison</strong><button class="header-button" type="button">Close</button></header><p role="status">Loading saved evidence...</p><section></section>';
     host.append(dialog);
+    const lifecycle = new AbortController();
+    let disposed = false;
+    let renderGeneration = 0;
+    let renderController = null;
+    const alive = () => !disposed && dialog.open && dialog.isConnected !== false;
+    const cleanup = () => {
+        if (disposed) return;
+        disposed = true;
+        renderGeneration += 1;
+        lifecycle.abort();
+        renderController?.abort();
+        renderController = null;
+        dialog.querySelectorAll('img').forEach(img => img.removeAttribute('src'));
+    };
     dialog.querySelector('button').onclick = () => dialog.close();
-    dialog.onclose = () => dialog.remove();
+    dialog.addEventListener('close', () => { cleanup(); dialog.remove(); }, { once: true });
     dialog.showModal();
     const status = dialog.querySelector('p');
     const area = dialog.querySelector('section');
     try {
-        const data = await load();
-        if (!dialog.open) return;
-        if (data.project !== project) throw Error();
-        const page = data.pages.find(p => p.route === route) ||
-            data.pages.find(p => p.aliases.includes(route));
-        if (!page?.variants.length) {
+        const evidence = await loadCompareEvidence(load, {
+            project, route, timeoutMs, signal: lifecycle.signal, isAlive: alive,
+        });
+        if (evidence.stale || !alive()) return;
+        if (evidence.status === 'empty') {
             status.textContent = 'No saved reference for this page.';
             return;
         }
+        const page = evidence.page;
         const select = document.createElement('select');
         select.setAttribute('aria-label','Role, state and viewport');
         for (const v of page.variants)
@@ -28,10 +103,17 @@ export async function inspectPair(host, load, project, route, imageUrl) {
             v.viewport === (innerWidth < 720 ? 'phone' : 'desktop')));
         dialog.querySelector('header').insertBefore(select,dialog.querySelector('button'));
         function show() {
+            if (!alive()) return;
+            renderGeneration += 1;
+            const generation = renderGeneration;
+            renderController?.abort();
+            renderController = new AbortController();
+            const controller = renderController;
             const v = page.variants[select.selectedIndex];
             area.replaceChildren();
-            if (!v.capture || !v.outline || v.synthetic || v.capture === v.outline) {
-                status.textContent = 'Comparison unavailable · '+(v.reason || v.status !== 'verified' && v.status || 'Missing independent pair');
+            const unavailable = compareVariantReason(v);
+            if (unavailable) {
+                status.textContent = 'Comparison unavailable · ' + unavailable;
                 return;
             }
             status.textContent = [route, v.fixture && 'Test data', v.warning || 'Unapproved draft'].filter(Boolean).join(' · ');
@@ -56,11 +138,12 @@ export async function inspectPair(host, load, project, route, imageUrl) {
             scene.src = imageUrl(v.outline);
             const width = v.viewport === 'phone' ? 390 : 1280;
             area.style.setProperty('--pair-width',width+'px');
-            Promise.all([capture.decode(),scene.decode()]).then(() => {
-                if (capture.naturalWidth !== width || scene.naturalWidth !== width ||
-                    capture.naturalHeight !== scene.naturalHeight) throw Error();
-            }).catch(() => {
-                if (!capture.isConnected) return;
+            verifyCompareImages(capture, scene, width, {
+                timeoutMs,
+                signal: controller.signal,
+                isAlive: () => alive() && generation === renderGeneration,
+            }).catch((error) => {
+                if (!alive() || generation !== renderGeneration || error?.name === 'AbortError') return;
                 status.textContent = 'Comparison unavailable · Image missing or mismatched dimensions';
                 area.replaceChildren();
             });
@@ -103,6 +186,7 @@ export async function inspectPair(host, load, project, route, imageUrl) {
         select.onchange = () => { area.className = ''; show(); };
         show();
     } catch {
+        if (!alive()) return;
         status.textContent = 'Saved comparison unavailable.';
     }
 }

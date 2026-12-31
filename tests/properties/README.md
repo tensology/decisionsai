@@ -28,37 +28,34 @@ The live audit of the codebase against the anti-bloat baseline is separate, in `
 
 ## Running
 
-The runner finds the repository root itself, so it also works from other directories.
+The canonical entry point is `scripts/run_properties.py`. It runs `tests/properties/`, the Plan 30 pipeline test modules, and the live anti-bloat ratchet (`tests/core/test_anti_bloat_ratchet_live.py`) in offline mode. It exits non-zero on test failures, empty selection, or collection errors.
 
 ```bash
-# Fast property suite only
-tests/properties/run_all.py
+# Property/pipeline/ratchet suite
+scripts/run_properties.py
 
-# Property suite, followed by all mutations
-tests/properties/run_all.py --mutations
-
-# Choose a specific interpreter
-tests/properties/run_all.py --python "$HOME/.virtualenvs/decisions/bin/python"
+# Suite, followed by the mutation harness
+scripts/run_properties.py --mutate
 
 # Run one test file directly
 $HOME/.virtualenvs/decisions/bin/python -m pytest tests/properties/test_dev_pipeline_plan_to_tickets.py -q
 ```
 
-The runner prefers an active virtual environment, then the Decisions virtual environment at `$HOME/.virtualenvs/decisions`. You can also set `DECISIONS_PYTHON`. It exits non-zero if any step fails. If the property suite fails, it skips the mutation harness.
+The runner defaults to `/Users/paul/.virtualenvs/decisions/bin/python` (override with `--python` or `DECISIONS_PYTHON`). It removes live provider credentials and points the API base at a discard port so no live API path is reachable. `tests/properties/run_all.py` remains available for the property suite alone.
 
 ## Pre-push hook
 
-`tests/properties/pre-push` runs the fast property suite only and blocks the push if the tests fail. It never runs mutations. It is not installed automatically.
+`.git/hooks/pre-push.local` calls `scripts/run_properties.py` and blocks the push if the tests fail. It chains behind the existing `.git/hooks/pre-push` secret-redaction hook, which calls `pre-push.local` first when it is executable. The existing `pre-push` hook is never modified.
 
-In this checkout, the existing `.git/hooks/pre-push` already runs the secret-redaction check and first calls `pre-push.local` if that file exists. Install this check there, which keeps the existing redaction check:
+Install it from the repository root by creating `.git/hooks/pre-push.local` as an executable script that resolves `root="$(git rev-parse --show-toplevel)"`, forwards stdin, and runs `PYTHONDONTWRITEBYTECODE=1 "$root/scripts/run_properties.py"` (using `python` from `$VIRTUAL_ENV` or `/Users/paul/.virtualenvs/decisions/bin/python`). The hook tests the current working tree, including uncommitted changes, and never runs mutations.
+
+## Flake check
+
+Run the suite three times consecutively and confirm all three exit 0 with the same collected count (83):
 
 ```bash
-ln -s "$PWD/tests/properties/pre-push" "$(git rev-parse --path-format=absolute --git-path hooks/pre-push.local)"
+for i in 1 2 3; do scripts/run_properties.py || echo "run $i failed"; done
 ```
-
-Run that command from the repository root. In a checkout with no existing pre-push hook, the same symlink can instead be installed as `pre-push`. This hook lives in `tests/properties` rather than `scripts/hooks` because `.gitignore` ignores most of `scripts/`.
-
-The hook tests the current working tree, including uncommitted changes.
 
 ## Mutation testing
 
@@ -109,6 +106,6 @@ Run the new mutation by itself with `--only` and confirm it is `CAUGHT`.
 |---|---|
 | Property suite, also used by the pre-push hook | 30 to 45 seconds for 69 tests |
 | Mutation harness, 25 mutations including its baseline | 7 to 8 minutes, sometimes 10 under heavy load |
-| `run_all.py --mutations` | About 8 to 11 minutes |
+| `scripts/run_properties.py --mutate` | About 8 to 11 minutes |
 
 Hypothesis may spend several minutes shrinking a failing example, so a failed run can take much longer.

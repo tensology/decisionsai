@@ -6,31 +6,20 @@ skill recommendations into one compact object so chat, initiative, ticketing,
 and workflow execution stop rebuilding different versions of "what is going
 on?".
 """
-
 from __future__ import annotations
-
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
 import os
 from typing import Any
-
 logger = logging.getLogger(__name__)
-
-
 def is_pickup_request(user_request: str) -> bool:
     from distr.core.workspace_memory.pickup_handoff import is_pickup_keyword
-
     return is_pickup_keyword(user_request or "")
-
-
 def _handoff_request(user_request: str) -> bool:
     from distr.core.workspace_memory.pickup_handoff import is_handoff_keyword
-
     return is_handoff_keyword(user_request or "")
-
-
 @dataclass(frozen=True)
 class DeveloperProjectContext:
     id: int
@@ -44,8 +33,6 @@ class DeveloperProjectContext:
     startup_instructions: str = ""
     context_items: list[dict[str, Any]] = field(default_factory=list)
     files: list[dict[str, Any]] = field(default_factory=list)
-
-
 @dataclass(frozen=True)
 class DeveloperBoardContext:
     id: int
@@ -60,8 +47,6 @@ class DeveloperBoardContext:
     source_lane: str = ""
     done_lane: str = ""
     lanes: list[dict[str, Any]] = field(default_factory=list)
-
-
 @dataclass(frozen=True)
 class DeveloperTicketContext:
     id: int
@@ -76,8 +61,6 @@ class DeveloperTicketContext:
     source_chat_id: int | None = None
     parent_ticket_id: int | None = None
     description_preview: str = ""
-
-
 @dataclass(frozen=True)
 class DeveloperWorkflowContext:
     id: int
@@ -95,8 +78,6 @@ class DeveloperWorkflowContext:
     waiting_kind: str = ""
     elapsed_seconds: int | None = None
     live_agent_context: dict[str, Any] = field(default_factory=dict)
-
-
 @dataclass(frozen=True)
 class DeveloperExecutionContext:
     id: int
@@ -111,22 +92,16 @@ class DeveloperExecutionContext:
     started_at: str = ""
     updated_at: str = ""
     completed_at: str = ""
-
-
 @dataclass(frozen=True)
 class DeveloperRuntimeContext:
     cwd: str
     current_chat_id: int | None = None
     debug_mode: bool = False
     captured_at: str = ""
-
-
 @dataclass(frozen=True)
 class DeveloperSkillContext:
     name: str
     reason: str
-
-
 @dataclass(frozen=True)
 class DeveloperPlanContext:
     id: int
@@ -137,8 +112,6 @@ class DeveloperPlanContext:
     status: str = "draft"
     item_count: int = 0
     artifact_types: list[str] = field(default_factory=list)
-
-
 @dataclass(frozen=True)
 class DeveloperWorkContext:
     runtime: DeveloperRuntimeContext
@@ -148,7 +121,6 @@ class DeveloperWorkContext:
     ide_thread_locks: dict[str, Any] = field(default_factory=dict)
     active_plan: DeveloperPlanContext | None = None
     planning_snapshot: dict[str, Any] = field(default_factory=dict)
-    # Rendered Plan sections (Interfaces, Data, Documents) with their own budget (2026-11-12).
     plan_sections_text: str = ""
     active_tickets: list[DeveloperTicketContext] = field(default_factory=list)
     active_workflows: list[DeveloperWorkflowContext] = field(default_factory=list)
@@ -160,17 +132,9 @@ class DeveloperWorkContext:
     workspace: dict[str, Any] = field(default_factory=dict)
     ecosystem: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
-    # Where active_project came from: "thread" (Development thread scope),
-    # "chat" (the chat row's own project) or "global_default" (the Settings
-    # in_use flag, which is NOT tied to the conversation).
     project_source: str = ""
-
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-    # Fixed per-section budgets for the ~6,000 character chat context. Each
-    # section is trimmed on its own, so a long plan can no longer squeeze
-    # tickets and runs out of the prompt.
     SECTION_BUDGETS = {
         "header": 260,
         "project": 1000,
@@ -180,10 +144,8 @@ class DeveloperWorkContext:
         "planning": 1450,
         "notes": 390,
     }
-
     def _section_view(self, keep: set[str]) -> "DeveloperWorkContext":
         from dataclasses import replace
-
         cleared = {
             "active_project": None,
             "active_board": None,
@@ -206,25 +168,21 @@ class DeveloperWorkContext:
         for name in keep:
             cleared.pop(name, None)
         return replace(self, **cleared)
-
     @staticmethod
     def _strip_header(text: str) -> str:
         header_prefixes = ("Developer workflow context:", "- now:", "- cwd:", "- current_chat_id:", "- debug_mode:")
         return "\n".join(line for line in text.splitlines() if not line.startswith(header_prefixes)).strip()
-
     @staticmethod
     def _fit(text: str, budget: int) -> str:
         text = (text or "").strip()
         if len(text) <= budget:
             return text
         return text[: max(0, budget - 12)].rstrip() + " …(trimmed)"
-
     def to_sectioned_prompt_text(self, max_chars: int = 6000) -> str:
         """Render project, thread, tickets, runs and planning as fixed sections."""
         budgets = dict(self.SECTION_BUDGETS)
         scale = max_chars / float(sum(budgets.values()))
         budgets = {key: max(80, int(value * scale)) for key, value in budgets.items()}
-
         source = self.project_source or ("global_default" if self.active_project else "none")
         header = [
             "Developer workflow context (sectioned):",
@@ -233,7 +191,6 @@ class DeveloperWorkContext:
             f"- project_source: {source}",
         ]
         sections: list[tuple[str, str]] = [("header", "\n".join(header))]
-
         project_text = self._strip_header(
             self._section_view({"active_project", "active_board", "board_notes"}).to_prompt_text(max_chars=100000)
         )
@@ -243,12 +200,10 @@ class DeveloperWorkContext:
                 "Do not tell the user they are working on it without checking live state."
             )
         sections.append(("project", "## Project\n" + (project_text or "- none linked to this chat")))
-
         thread_text = self._strip_header(
             self._section_view({"active_thread", "ide_thread_locks"}).to_prompt_text(max_chars=100000)
         )
         sections.append(("thread", "## Thread\n" + (thread_text or "- no Development thread scope")))
-
         tickets_text = self._strip_header(
             self._section_view({"active_tickets"}).to_prompt_text(max_chars=100000)
         )
@@ -258,14 +213,12 @@ class DeveloperWorkContext:
             )
             tickets_text += "\n" + extra
         sections.append(("tickets", "## Tickets\n" + (tickets_text or "- no active tickets")))
-
         runs_text = self._strip_header(
             self._section_view({"active_workflows", "active_executions", "external_agent_context"}).to_prompt_text(
                 max_chars=100000
             )
         )
         sections.append(("runs", "## Runs\n" + (runs_text or "- no active workflow runs or executions")))
-
         planning_parts: list[str] = []
         if self.active_plan:
             plan = self.active_plan
@@ -275,14 +228,12 @@ class DeveloperWorkContext:
         if self.planning_snapshot:
             try:
                 from distr.core.planning.context import planning_prompt_text
-
                 planning_parts.append(planning_prompt_text(self.planning_snapshot, max_chars=budgets["planning"]))
             except Exception:
                 logger.warning("Could not render planning snapshot", exc_info=True)
         if self.plan_sections_text:
             planning_parts.append(self.plan_sections_text)
         sections.append(("planning", "## Planning\n" + ("\n".join(p for p in planning_parts if p) or "- no persisted plan")))
-
         notes_text = self._strip_header(
             self._section_view({"user_memory_context", "workspace", "recommended_skills", "warnings"}).to_prompt_text(
                 max_chars=100000
@@ -290,20 +241,12 @@ class DeveloperWorkContext:
         )
         if notes_text:
             sections.append(("notes", "## Notes\n" + notes_text))
-
         return "\n\n".join(self._fit(text, budgets[name]) for name, text in sections)
-
     def to_prompt_text(self, max_chars: int = 4000) -> str:
         """Render compact, stable context for agent prompts."""
         if (self.planning_snapshot or self.plan_sections_text) and max_chars >= 1200:
             from dataclasses import replace
             from distr.core.planning.context import planning_prompt_text
-            # Reserve room rather than letting later context clipping silently
-            # discard the artifact coverage or the no-authority contract.
-            # The inventory stays bounded (~1,500 chars). The Plan's Interfaces,
-            # Data and Documents content is appended with its own fair
-            # per-section budget (planning.sections), so it is never dropped
-            # in favour of Brief.
             planning = (planning_prompt_text(self.planning_snapshot, max_chars=min(1500, max_chars - 700))
                         if self.planning_snapshot else "")
             prefix = replace(self, planning_snapshot={}, plan_sections_text="").to_prompt_text(
@@ -319,7 +262,6 @@ class DeveloperWorkContext:
         if self.runtime.current_chat_id:
             lines.append(f"- current_chat_id: {self.runtime.current_chat_id}")
         lines.append(f"- debug_mode: {self.runtime.debug_mode}")
-
         if self.active_project:
             project = self.active_project
             folder = f" ({project.folder_location})" if project.folder_location else ""
@@ -327,7 +269,6 @@ class DeveloperWorkContext:
             lines.append(f"- active_project: #{project.id} {project.name}{folder}{source}")
             if project.description:
                 lines.append(f"  description: {_one_line(project.description, 180)}")
-
         if self.active_thread:
             thread = self.active_thread
             thread_bits = [f"chat={thread.get('chat_id')}"]
@@ -364,9 +305,7 @@ class DeveloperWorkContext:
                     lines.append(f"    extracted_text: {_one_line(excerpt, 400)}")
         if self.ide_thread_locks:
             from distr.core.ide_threads.lock import format_locks_for_prompt
-
             lines.extend(format_locks_for_prompt(self.ide_thread_locks))
-
         if self.active_plan:
             plan = self.active_plan
             lines.append(
@@ -377,7 +316,6 @@ class DeveloperWorkContext:
                 lines.append(f"  plan_root: {plan.root_path}")
             if plan.artifact_types:
                 lines.append(f"  plan_artifacts: {', '.join(plan.artifact_types[:12])}")
-
         if self.active_board:
             board = self.active_board
             lanes = ", ".join(
@@ -394,18 +332,12 @@ class DeveloperWorkContext:
                     f"workflow={board.default_workflow_id or 'none'}, "
                     f"send_to_cli={board.send_to_cli}"
                 )
-
-        # Board notes are user-authored operating context. Keep them near the
-        # primary project/board identity so the max_chars guard does not trim
-        # them behind lower-priority diagnostic sections.
         board_notes_block = ""
         if self.board_notes:
             from distr.core.kanban.board_notes import format_board_notes_for_prompt
-
             board_notes_block = format_board_notes_for_prompt(self.board_notes, max_notes=10, max_content_chars=320)
             if board_notes_block:
                 lines.append(board_notes_block)
-
         if self.active_tickets:
             lines.append("- active_tickets:")
             for ticket in self.active_tickets[:8]:
@@ -414,7 +346,6 @@ class DeveloperWorkContext:
                     f"  - #{ticket.id} {ticket.title} "
                     f"(lane={ticket.lane}, priority={ticket.priority}{status})"
                 )
-
         if self.active_workflows:
             lines.append("- active_workflows:")
             for workflow in self.active_workflows[:8]:
@@ -432,7 +363,6 @@ class DeveloperWorkContext:
                 live_summary = _live_agent_context_line(live)
                 if live_summary:
                     lines.append(f"    live_agent_context: {live_summary}")
-
         if self.active_executions:
             lines.append("- active_project_executions:")
             for execution in self.active_executions[:6]:
@@ -442,20 +372,16 @@ class DeveloperWorkContext:
                     f"  - session #{execution.id} {execution.backend} "
                     f"({execution.status}, origin={execution.origin or 'unknown'}, project={execution.project_name or execution.project_id}){suffix}"
                 )
-
         if self.external_agent_context:
             try:
                 from distr.core.external_agent_context import format_external_agent_context_for_prompt
-
                 external_text = format_external_agent_context_for_prompt(self.external_agent_context, max_chars=1400)
                 if external_text:
                     lines.append(external_text)
             except Exception:
                 logger.warning("Could not render external agent context", exc_info=True)
-
         if self.user_memory_context:
             lines.append(self.user_memory_context)
-
         if self.workspace:
             preview = (self.workspace.get("handoff_preview") or "").strip()
             projection = (self.workspace.get("projection_path") or "").strip()
@@ -466,15 +392,12 @@ class DeveloperWorkContext:
             pickup_brief = (self.workspace.get("pickup_brief") or "").strip()
             if pickup_brief:
                 lines.append(pickup_brief[:2000])
-
         if self.recommended_skills:
             lines.append("- recommended_skills:")
             for skill in self.recommended_skills:
                 lines.append(f"  - {skill.name}: {_one_line(skill.reason, 160)}")
-
         if self.warnings:
             lines.append("- context_warnings: " + "; ".join(self.warnings[:8]))
-
         eco = self.ecosystem or {}
         name_index = eco.get("name_index") or {}
         if name_index:
@@ -495,24 +418,17 @@ class DeveloperWorkContext:
         for note in (eco.get("projects_missing_folder") or [])[:4]:
             if isinstance(note, str) and note.strip():
                 lines.append(f"  - project: {note.strip()}")
-
         text = "\n".join(lines)
         if len(text) <= max_chars:
             return text
         if board_notes_block:
-            # Preserve user-authored operating notes when the context budget
-            # is tight. Diagnostic indexes are lower priority than the note
-            # that explains the current board focus.
             prefix = text.split(board_notes_block, 1)[0].rstrip()
             available = max_chars - len(board_notes_block) - 2
             if available > 0:
                 return prefix[:available].rstrip() + "\n\n" + board_notes_block
         return text[: max_chars - 1].rstrip() + "…"
-
-
 class DeveloperContextAssembler:
     """Collect current developer workflow state for agent surfaces."""
-
     def build(
         self,
         settings: dict[str, Any] | None = None,
@@ -526,7 +442,6 @@ class DeveloperContextAssembler:
         else:
             try:
                 from distr.core.chat import ChatService
-
                 current_chat_id = ChatService.get_current_chat_id()
             except Exception:
                 current_chat_id = None
@@ -536,7 +451,6 @@ class DeveloperContextAssembler:
             debug_mode=_debug_mode(),
             captured_at=datetime.now(timezone.utc).isoformat(),
         )
-
         active_project = _safe_call("active project", warnings, self._fetch_active_project)
         active_thread = _safe_call(
             "active thread scope", warnings, self._fetch_active_thread_scope, current_chat_id
@@ -592,17 +506,14 @@ class DeveloperContextAssembler:
             user_request,
         ) or {}
         ecosystem = _safe_call("ecosystem snapshot", warnings, self._fetch_ecosystem_snapshot) or {}
-
         if is_pickup_request(user_request) and not workspace.get("pickup_brief"):
             pickup_brief = _safe_call("pickup brief", warnings, self._build_pickup_brief, workspace) or ""
             if pickup_brief:
                 workspace = {**workspace, "pickup_brief": pickup_brief}
-
         if _handoff_request(user_request):
             handoff_result = _safe_call("handoff", warnings, self._perform_handoff, workspace, user_request) or {}
             if handoff_result:
                 workspace = {**workspace, "handoff_result": handoff_result}
-
         return DeveloperWorkContext(
             runtime=runtime,
             active_project=active_project,
@@ -624,43 +535,34 @@ class DeveloperContextAssembler:
             warnings=warnings,
             project_source=project_source,
         )
-
     def _fetch_planning_snapshot(self, active_project: DeveloperProjectContext | None, scope: dict[str, Any] | None = None) -> dict[str, Any]:
         if active_project is None:
             return {}
         from distr.core.planning.context import _id, planning_snapshot
-        # Failed resolution of an explicit thread project must not import the
-        # globally active project's plan as a fallback.
         declared_project = (scope or {}).get("project_id")
         if declared_project is not None and _id(declared_project) != active_project.id:
             return {}
         return planning_snapshot(active_project.id)
-
     def _fetch_plan_sections_text(self, active_project: DeveloperProjectContext | None, scope: dict[str, Any] | None = None) -> str:
         """Interfaces, Data and Documents of the scoped project, fairly budgeted (same scope rule as the snapshot)."""
         if active_project is None:
             return ""
         from distr.core.planning.context import _id
         from distr.core.planning.sections import plan_sections, plan_sections_prompt_text
-
         declared_project = (scope or {}).get("project_id")
         if declared_project is not None and _id(declared_project) != active_project.id:
             return ""
         return plan_sections_prompt_text(plan_sections(active_project.id))
-
     def _fetch_ide_thread_locks(self, chat_id: int | None) -> dict[str, Any]:
         """Cursor/Codex locks for follow-ups. Never the Development harness thread."""
         from distr.core.ide_threads.lock import load_state
-
         return load_state(chat_id=chat_id)
-
     def _fetch_active_thread_scope(self, chat_id: int | None) -> dict[str, Any]:
         """Return durable scope for the conversation currently controlling the agent."""
         if chat_id is None:
             return {}
         from distr.core.db import Chat, get_session
         from distr.core.workflow.development_threads import development_thread_record
-
         with get_session() as session:
             chat = session.get(Chat, int(chat_id))
             if chat is None:
@@ -687,7 +589,6 @@ class DeveloperContextAssembler:
             ticket_id = result.get("ticket_id")
             if ticket_id:
                 from distr.core.kanban.lane_history import current_ticket_lane, recent_lane_history_for_ticket
-
                 current = current_ticket_lane(int(ticket_id))
                 if current:
                     result["ticket_lane"] = current
@@ -708,18 +609,15 @@ class DeveloperContextAssembler:
             if attachments:
                 result["attachments"] = attachments
             return result
-
     def _fetch_project_for_scope(self, scope: dict[str, Any]) -> DeveloperProjectContext | None:
         project_id = _coerce_int(scope.get("project_id")) if scope else None
         if not project_id:
             return None
         from distr.core.db import get_session
         from distr.core.db.projects import Project
-
         with get_session() as session:
             project = session.get(Project, project_id)
             return self._project_context(project)
-
     def _project_context(self, project: Any) -> DeveloperProjectContext | None:
         if project is None:
             return None
@@ -742,7 +640,6 @@ class DeveloperContextAssembler:
                 for file in list(project.files or [])[:12]
             ],
         )
-
     def _fetch_board_for_scope(
         self,
         scope: dict[str, Any],
@@ -754,7 +651,6 @@ class DeveloperContextAssembler:
             return None
         from distr.core.db import get_session
         from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
-
         with get_session() as session:
             board = None
             if board_key.lower().startswith("decisions:"):
@@ -765,12 +661,9 @@ class DeveloperContextAssembler:
                 board = session.get(KanbanBoard, lane.board_id) if lane else None
             if board is None:
                 return None
-            # Reuse the canonical board serializer so scoped and default paths agree.
             return self._board_context(session, board)
-
     def _board_context(self, session: Any, board: Any) -> DeveloperBoardContext:
         from distr.core.db.kanban import KanbanTicket
-
         settings = {}
         try:
             from distr.core.utils import load_settings_from_db
@@ -790,7 +683,6 @@ class DeveloperContextAssembler:
             default_action_id=board.default_action_id, send_to_cli=bool(board.send_to_cli),
             source_lane=source_lane, done_lane=done_lane, lanes=lanes,
         )
-
     def _fetch_active_plan(
         self,
         active_board: DeveloperBoardContext | None,
@@ -800,7 +692,6 @@ class DeveloperContextAssembler:
             return None
         from distr.core.db import get_session
         from distr.core.db.workflow import PlanItem, PlanWorkspace
-
         board_key = (f"decisions:{active_board.id}" if active_board.source in {"database", "local", "decisions"} else active_board.external_board_id) if active_board else ""
         with get_session() as session:
             query = session.query(PlanWorkspace)
@@ -819,11 +710,9 @@ class DeveloperContextAssembler:
                 status=workspace.status or "draft", item_count=len(items),
                 artifact_types=[item.item_type for item in items if item.item_type],
             )
-
     def _fetch_active_project(self) -> DeveloperProjectContext | None:
         from distr.core.db import get_session
         from distr.core.db.projects import Project
-
         with get_session() as session:
             project = (
                 session.query(Project).filter(Project.deleted_at.is_(None))
@@ -833,7 +722,6 @@ class DeveloperContextAssembler:
             )
             if not project:
                 return None
-
             context_items = [
                 {
                     "id": item.id,
@@ -864,20 +752,14 @@ class DeveloperContextAssembler:
                 context_items=context_items,
                 files=files,
             )
-
     def _fetch_active_board(
         self,
         active_project: DeveloperProjectContext | None = None,
     ) -> DeveloperBoardContext | None:
         from distr.core.db import get_session
         from distr.core.db.kanban import KanbanBoard, KanbanTicket
-
         with get_session() as session:
             board = None
-            # The active project's board wins. Work intake routes by the active
-            # project, so chat context must describe that same board instead of
-            # whichever unrelated board happens to be flagged in_use. Otherwise
-            # a question and a work request talk about two different projects.
             if active_project and active_project.kanban_board_id:
                 board = (
                     session.query(KanbanBoard)
@@ -903,15 +785,12 @@ class DeveloperContextAssembler:
                 )
             if not board:
                 return None
-
             settings = {}
             try:
                 from distr.core.utils import load_settings_from_db
-
                 settings = load_settings_from_db()
             except Exception:
                 logger.debug("DeveloperContextAssembler: could not load kanban lane settings", exc_info=True)
-
             source_lane = (
                 getattr(board, "agent_source_lane", None)
                 or settings.get("kanban_agent_source_lane")
@@ -922,7 +801,6 @@ class DeveloperContextAssembler:
                 or settings.get("kanban_agent_done_lane")
                 or ""
             )
-
             lanes: list[dict[str, Any]] = []
             for lane in board.lanes or []:
                 ticket_count = (
@@ -936,7 +814,6 @@ class DeveloperContextAssembler:
                     "position": lane.position,
                     "ticket_count": ticket_count,
                 })
-
             return DeveloperBoardContext(
                 id=board.id,
                 name=board.name or "",
@@ -951,7 +828,6 @@ class DeveloperContextAssembler:
                 done_lane=done_lane,
                 lanes=lanes,
             )
-
     def _fetch_active_tickets(
         self,
         active_board: DeveloperBoardContext | None,
@@ -959,10 +835,8 @@ class DeveloperContextAssembler:
     ) -> list[DeveloperTicketContext]:
         if not active_board:
             return []
-
         from distr.core.db import get_session
         from distr.core.db.kanban import KanbanLane, KanbanTicket
-
         terminal = {"completed", "cancelled"}
         with get_session() as session:
             rows = (
@@ -973,7 +847,6 @@ class DeveloperContextAssembler:
                 .limit(50)
                 .all()
             )
-
             selected: list[tuple[Any, Any]] = []
             for ticket, lane in rows:
                 workflow_status = (ticket.workflow_status or "").lower()
@@ -992,7 +865,6 @@ class DeveloperContextAssembler:
                     selected.append((ticket, lane))
                 if len(selected) >= 10:
                     break
-
             return [
                 DeveloperTicketContext(
                     id=ticket.id,
@@ -1010,17 +882,14 @@ class DeveloperContextAssembler:
                 )
                 for ticket, lane in selected
             ]
-
     def _fetch_active_workflows(
         self,
         active_board: DeveloperBoardContext | None,
         active_tickets: list[DeveloperTicketContext],
     ) -> list[DeveloperWorkflowContext]:
         from sqlalchemy import or_
-
         from distr.core.db import get_session
         from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep
-
         ticket_ids = [ticket.id for ticket in active_tickets]
         with get_session() as session:
             filters = [AutoWorkflowRun.status.in_(["running", "waiting", "failed"])]
@@ -1031,20 +900,17 @@ class DeveloperContextAssembler:
                 scope_filters.append(AutoWorkflowRun.ticket_id.in_(ticket_ids))
             if scope_filters:
                 filters.append(or_(*scope_filters))
-
             query = (
                 session.query(AutoWorkflowRun, AutoWorkflow)
                 .join(AutoWorkflow, AutoWorkflowRun.workflow_id == AutoWorkflow.id)
                 .filter(*filters)
             )
-
             rows = query.order_by(AutoWorkflowRun.started_at.desc()).limit(10).all()
             step_ids = [run.current_step_id for run, _workflow in rows if run.current_step_id]
             step_names: dict[int, str] = {}
             if step_ids:
                 for step in session.query(AutoWorkflowStep).filter(AutoWorkflowStep.id.in_(step_ids)).all():
                     step_names[step.id] = step.name or ""
-
             return [
                 DeveloperWorkflowContext(
                     id=run.id,
@@ -1065,7 +931,6 @@ class DeveloperContextAssembler:
                 )
                 for run, workflow in rows
             ]
-
     def _fetch_active_executions(
         self,
         active_project: DeveloperProjectContext | None = None,
@@ -1073,7 +938,6 @@ class DeveloperContextAssembler:
         from distr.core.db import get_session
         from distr.core.db.kanban import ProjectExecutionSession
         from distr.core.db.projects import Project
-
         with get_session() as session:
             query = (
                 session.query(ProjectExecutionSession, Project)
@@ -1109,10 +973,8 @@ class DeveloperContextAssembler:
                     )
                 )
             return contexts
-
     def _fetch_external_agent_context(self) -> dict[str, Any]:
         from distr.core.external_agent_context import build_external_agent_context
-
         return build_external_agent_context(limit=8)
 
     def _fetch_user_memory_context(

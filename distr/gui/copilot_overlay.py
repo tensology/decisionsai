@@ -13,20 +13,14 @@ Provides Skydive/Freefall-class visual co-pilot feedback on top of the desktop:
   releasing ``desktop_acting_lease``.
 - Imports cleanly in headless / test environments without requiring a display.
 """
-
 from __future__ import annotations
-
 from dataclasses import dataclass
 import math
 import re
 import time
 from typing import Any, Callable, Mapping, Optional
-
 import numpy as np
-
 from distr.core.safety.acting_lease import desktop_acting_lease
-
-
 _DARK_PLATE_BG = "#0f172a"
 _DARK_PLATE_TEXT = "#f8fafc"
 _LIGHT_PLATE_BG = "#ffffff"
@@ -38,7 +32,6 @@ OVERLAY_CARD_FONT_PT = 16
 LIVE_CAPTION_FONT_PT = 23
 LIVE_CAPTION_CARD_TITLE_PT = 18
 LIVE_CAPTION_CARD_BODY_PT = 16
-
 _NAMED_SEMANTIC_COLORS: dict[str, str] = {
     "orange": "#f97316",
     "cyan": "#22d3ee",
@@ -60,8 +53,6 @@ _NAMED_SEMANTIC_COLORS: dict[str, str] = {
     "grey": "#94a3b8",
     "black": "#334155",
 }
-
-# Preserve semantic hue while keeping >= 3:1 UI component contrast on light plates.
 _LIGHT_PLATE_SEMANTIC_BORDER: dict[str, str] = {
     "#f97316": "#c2410c",  # orange
     "#22d3ee": "#0e7490",  # cyan
@@ -79,8 +70,6 @@ _LIGHT_PLATE_SEMANTIC_BORDER: dict[str, str] = {
     "#ec4899": "#be185d",  # pink
     "#f8fafc": "#334155",  # white -> slate on light plate
 }
-
-
 def normalize_semantic_color(color: str, default: str = "#f97316") -> str:
     raw = (color or default).strip().lower()
     if not raw:
@@ -94,8 +83,6 @@ def normalize_semantic_color(color: str, default: str = "#f97316") -> str:
         if len(h) in (6, 8) and all(c in "0123456789abcdef" for c in h):
             return "#" + h[:6]
     return default
-
-
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     h = (hex_color or "").strip().lstrip("#")
     if len(h) == 3:
@@ -106,13 +93,9 @@ def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
     except ValueError:
         return (15, 23, 42)
-
-
 def _srgb_channel_linear(c8: float) -> float:
     c = max(0.0, min(1.0, c8 / 255.0))
     return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-
-
 def relative_luminance_hex(hex_color: str) -> float:
     r, g, b = _hex_to_rgb(hex_color)
     return (
@@ -120,28 +103,21 @@ def relative_luminance_hex(hex_color: str) -> float:
         + 0.7152 * _srgb_channel_linear(g)
         + 0.0722 * _srgb_channel_linear(b)
     )
-
-
 def wcag_contrast_ratio(fg_hex: str, bg_hex: str) -> float:
     """Return WCAG 2.1 contrast ratio between two sRGB hex colors (1.0 to 21.0)."""
     l1 = relative_luminance_hex(fg_hex)
     l2 = relative_luminance_hex(bg_hex)
     lighter, darker = max(l1, l2), min(l1, l2)
     return (lighter + 0.05) / (darker + 0.05)
-
-
 @dataclass(frozen=True)
 class OverlayContrastStyle:
     """Chosen plate/text/border styling for an on-screen annotation."""
-
     plate_bg: str
     plate_alpha: int
     text_color: str
     border_color: str
     mode: str  # light_plate | dark_plate | fallback_dark
     contrast_ratio: float
-
-
 def choose_annotation_contrast(
     image: Any,
     *,
@@ -166,7 +142,6 @@ def choose_annotation_contrast(
         mode="fallback_dark",
         contrast_ratio=wcag_contrast_ratio(_DARK_PLATE_TEXT, _DARK_PLATE_BG),
     )
-
     if image is None or norm_x is None or norm_y is None:
         return fallback
     if not (math.isfinite(norm_x) and math.isfinite(norm_y)) or not (0.0 <= norm_x <= 1.0 and 0.0 <= norm_y <= 1.0):
@@ -175,14 +150,12 @@ def choose_annotation_contrast(
         ts = time.monotonic() if now is None else float(now)
         if ts - float(captured_at) > max(0.1, float(max_age_s)):
             return fallback
-
     try:
         arr = np.asarray(image.convert("RGB"), dtype=np.float32) if hasattr(image, "convert") else np.asarray(image, dtype=np.float32)
     except Exception:
         return fallback
     if arr.ndim != 3 or arr.shape[0] < 2 or arr.shape[1] < 2 or arr.shape[2] < 3:
         return fallback
-
     h, w = arr.shape[0], arr.shape[1]
     cx = int(round(norm_x * (w - 1)))
     cy = int(round(norm_y * (h - 1)))
@@ -193,20 +166,13 @@ def choose_annotation_contrast(
     patch = arr[y0:y1, x0:x1, :3] / 255.0
     if patch.size == 0:
         return fallback
-
-    # Vectorized sRGB relative luminance
     lin = np.where(patch <= 0.03928, patch / 12.92, ((patch + 0.055) / 1.055) ** 2.4)
     lum = 0.2126 * lin[:, :, 0] + 0.7152 * lin[:, :, 1] + 0.0722 * lin[:, :, 2]
     l_mean = float(np.mean(lum))
     l_std = float(np.std(lum))
-
-    # Busy / high-variance or mid-gray ambiguous backdrop -> safe high-contrast dark plate
-    # Note: sRGB mid-gray (128,128,128) has WCAG relative luminance ~0.216.
     if l_std > 0.20 or (0.14 <= l_mean <= 0.50):
         return fallback
-
     if l_mean < 0.14:
-        # Dark backdrop -> crisp light plate with dark text and light-plate-legible semantic border
         light_border = _LIGHT_PLATE_SEMANTIC_BORDER.get(sem, sem)
         if wcag_contrast_ratio(light_border, _LIGHT_PLATE_BG) < 3.0:
             light_border = "#334155"
@@ -218,8 +184,6 @@ def choose_annotation_contrast(
             mode="light_plate",
             contrast_ratio=wcag_contrast_ratio(_LIGHT_PLATE_TEXT, _LIGHT_PLATE_BG),
         )
-
-    # Light backdrop (l_mean > 0.50) -> solid dark plate with white text
     dark_border = sem if wcag_contrast_ratio(sem, _DARK_PLATE_BG) >= 3.0 else "#f8fafc"
     return OverlayContrastStyle(
         plate_bg=_DARK_PLATE_BG,
@@ -229,8 +193,6 @@ def choose_annotation_contrast(
         mode="dark_plate",
         contrast_ratio=wcag_contrast_ratio(_DARK_PLATE_TEXT, _DARK_PLATE_BG),
     )
-
-
 @dataclass(frozen=True)
 class OverlayAnnotation:
     kind: str  # point | circle | arrow | highlight | box | step | card | target_preview | text_reply
@@ -250,11 +212,8 @@ class OverlayAnnotation:
     annotation_id: str = ""
     step_num: int = 0
     stroke_color: str = ""
-
-
 class MouseYieldMonitor:
     """Detects human physical mouse override and yields agent control immediately."""
-
     def __init__(
         self,
         *,
@@ -269,20 +228,17 @@ class MouseYieldMonitor:
         self._last_injected_t: float = 0.0
         self._baseline_xy: tuple[int, int] | None = None
         self.yielded: bool = False
-
     def reset(self, *, current_xy: tuple[int, int] | None = None) -> None:
         self.yielded = False
         self._baseline_xy = current_xy
         self._last_injected_xy = None
         self._last_injected_t = 0.0
-
     def note_injected_move(self, x: int, y: int, *, now: float | None = None) -> None:
         """Record a cursor move initiated by DecisionsAI so it is not mistaken for the user."""
         ts = time.monotonic() if now is None else now
         self._last_injected_xy = (int(x), int(y))
         self._baseline_xy = (int(x), int(y))
         self._last_injected_t = ts
-
     def observe_pointer(self, x: int, y: int, *, now: float | None = None) -> bool:
         """Observe physical pointer position; return True if human override triggered."""
         ts = time.monotonic() if now is None else now
@@ -302,8 +258,6 @@ class MouseYieldMonitor:
                 self.on_yield(f"physical_mouse_override:{int(dist)}px")
             return True
         return False
-
-
 class AgentCursorState:
     """Drawn agent cursor for Decisions Live (visual only, never an OS cursor).
 
@@ -313,13 +267,11 @@ class AgentCursorState:
     the Live session stops or yields. Positions are global desktop points.
     Thread-safe: the runtime updates it from its worker thread while Qt paints.
     """
-
     GLIDE_MIN_S = 0.22
     GLIDE_MAX_S = 0.55
     PULSE_S = 0.45
     IDLE_HIDE_S = 2.0
     FADE_OUT_S = 0.45
-
     def __init__(self) -> None:
         import threading
         self._lock = threading.Lock()
@@ -331,11 +283,9 @@ class AgentCursorState:
         self._anchor: tuple[float, float] = (0.0, 0.0)
         self._last_activity_t: float = 0.0
         self._predictive_lock: Optional[dict[str, Any]] = None
-
     @staticmethod
     def _now(now: Optional[float]) -> float:
         return time.monotonic() if now is None else float(now)
-
     def spawn(self, anchor_xy: tuple[float, float], *, now: Optional[float] = None) -> None:
         t = self._now(now)
         with self._lock:
@@ -345,7 +295,6 @@ class AgentCursorState:
             self._pulse_at = None
             self._last_activity_t = t
             self._visible = True
-
     def glide_to(self, x: float, y: float, *, now: Optional[float] = None, duration_s: Optional[float] = None) -> float:
         """Start an eased arc flight to (x, y). Returns the flight duration in seconds."""
         t = self._now(now)
@@ -371,14 +320,12 @@ class AgentCursorState:
                 self._pos = end
             self._last_activity_t = t + max(0.0, dur)
             return dur
-
     def pulse(self, kind: str = "click", *, now: Optional[float] = None) -> None:
         t = self._now(now)
         with self._lock:
             self._pulse_at = t
             self._pulse_kind = kind
             self._last_activity_t = max(self._last_activity_t, t + self.PULSE_S)
-
     def set_predictive_lock(
         self,
         x: float,
@@ -400,11 +347,9 @@ class AgentCursorState:
                 "expires_at": t + max(0.3, float(ttl_s)),
             }
         return dur
-
     def clear_predictive_lock(self) -> None:
         with self._lock:
             self._predictive_lock = None
-
     def hide(self) -> None:
         with self._lock:
             self._visible = False
@@ -412,7 +357,6 @@ class AgentCursorState:
             self._pulse_at = None
             self._predictive_lock = None
             self._last_activity_t = 0.0
-
     def _position_locked(self, t: float) -> tuple[float, float]:
         if self._flight is None:
             return self._pos
@@ -426,7 +370,6 @@ class AgentCursorState:
             self._flight = None
             return end
         return (x, y)
-
     def snapshot(self, *, now: Optional[float] = None) -> dict[str, Any]:
         t = self._now(now)
         with self._lock:
@@ -460,15 +403,11 @@ class AgentCursorState:
                 "predictive_lock": dict(pred) if pred is not None else None,
                 "anchor": self._anchor,
             }
-
     @property
     def visible(self) -> bool:
         return bool(self.snapshot()["visible"])
-
-
 class CopilotAnnotationState:
     """Headless-safe annotation state store driving the transparent PySide6 overlay."""
-
     def __init__(self, *, default_ttl_s: float = 4.0, backdrop_max_age_s: float = 5.0) -> None:
         self.default_ttl_s = max(0.5, float(default_ttl_s))
         self.backdrop_max_age_s = max(0.5, float(backdrop_max_age_s))
@@ -478,7 +417,6 @@ class CopilotAnnotationState:
         self._backdrop_captured_at: Optional[float] = None
         self.agent_cursor = AgentCursorState()
         self._action_trail: list[dict[str, Any]] = []
-
     def update_backdrop_frame(
         self,
         image: Any,
@@ -498,7 +436,6 @@ class CopilotAnnotationState:
             }
         else:
             self._backdrop_bounds = None
-
     def _resolve_norm_for_xy(self, x: int, y: int) -> tuple[Optional[float], Optional[float]]:
         b = self._backdrop_bounds
         if b is None:
@@ -508,7 +445,6 @@ class CopilotAnnotationState:
         if not (0 <= lx < b["width"] and 0 <= ly < b["height"]):
             return (None, None)
         return (lx / float(max(1, b["width"] - 1)), ly / float(max(1, b["height"] - 1)))
-
     def contrast_for_point(
         self,
         x: int = 0,
@@ -528,7 +464,6 @@ class CopilotAnnotationState:
             semantic_color=semantic_color,
             now=now,
         )
-
     def _style_for(
         self,
         x: int,
@@ -550,7 +485,6 @@ class CopilotAnnotationState:
             max_age_s=self.backdrop_max_age_s,
             semantic_color=semantic_color,
         )
-
     def add(self, item: OverlayAnnotation) -> None:
         exp = item.expires_at if item.expires_at > 0 else (time.monotonic() + self.default_ttl_s)
         aid = str(item.annotation_id or "").strip()
@@ -577,7 +511,6 @@ class CopilotAnnotationState:
                 stroke_color=str(item.stroke_color or item.color),
             )
         )
-
     def remove(self, annotation_id: str) -> int:
         aid = str(annotation_id or "").strip()
         if not aid:
@@ -585,18 +518,14 @@ class CopilotAnnotationState:
         before = len(self._items)
         self._items = [it for it in self._items if it.annotation_id != aid]
         return before - len(self._items)
-
     @staticmethod
     def _freestanding_stroke_for(semantic_color: str, contrast_mode: str, plate_border: str) -> str:
         """Pick high-contrast ink for shapes drawn directly over the screen backdrop (opposite of plate bg)."""
         sem = normalize_semantic_color(semantic_color or "#f97316", default="#f97316")
         if contrast_mode == "dark_plate":
-            # Light screen backdrop -> deeper semantic shade (>= 3:1 against white screen)
             deep = _LIGHT_PLATE_SEMANTIC_BORDER.get(sem, sem)
             return deep if wcag_contrast_ratio(deep, _LIGHT_PLATE_BG) >= 3.0 else "#334155"
-        # Dark or busy/ambiguous screen backdrop -> vivid luminous semantic ink (>= 3:1 against dark screen)
         return sem if wcag_contrast_ratio(sem, _DARK_PLATE_BG) >= 3.0 else plate_border
-
     def show_target_preview(
         self,
         x: int,
@@ -625,7 +554,6 @@ class CopilotAnnotationState:
         )
         self.add(ann)
         return ann
-
     def show_annotation(
         self,
         kind: str,
@@ -678,7 +606,6 @@ class CopilotAnnotationState:
         )
         self.add(ann)
         return ann
-
     def show_text_reply(
         self,
         x: int,
@@ -707,12 +634,10 @@ class CopilotAnnotationState:
         )
         self.add(ann)
         return ann
-
     def active(self, *, now: float | None = None) -> list[OverlayAnnotation]:
         ts = time.monotonic() if now is None else now
         self._items = [it for it in self._items if it.expires_at > ts]
         return list(self._items)
-
     def record_action_step(
         self,
         label: str,
@@ -738,12 +663,10 @@ class CopilotAnnotationState:
         )
         if len(self._action_trail) > 3:
             self._action_trail = self._action_trail[-3:]
-
     def recent_action_steps(self, *, limit: int = 3, now: Optional[float] = None) -> list[dict[str, Any]]:
         ts = time.monotonic() if now is None else float(now)
         self._action_trail = [s for s in self._action_trail if float(s.get("expires_at") or 0.0) > ts]
         return [dict(s) for s in self._action_trail[-max(1, int(limit)) :]]
-
     def clear(self, *, clear_backdrop: bool = True) -> None:
         self._items.clear()
         self._action_trail.clear()
@@ -752,8 +675,6 @@ class CopilotAnnotationState:
             self._backdrop_image = None
             self._backdrop_bounds = None
             self._backdrop_captured_at = None
-
-
 def create_qt_copilot_overlay(
     state: CopilotAnnotationState,
     *,
@@ -763,7 +684,6 @@ def create_qt_copilot_overlay(
     from PySide6.QtCore import QRect, QRectF, Qt, QTimer
     from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
     from PySide6.QtWidgets import QApplication, QWidget
-
     if QApplication.instance() is None:
         return None
 

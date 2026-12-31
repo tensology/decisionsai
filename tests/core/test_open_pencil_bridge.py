@@ -217,3 +217,61 @@ def test_routes_inspect_linked_real_file(tmp_path, monkeypatch):
     assert body["gaps"]["counts"]["empty_slots_gap"] == 3
     assert all(d["dry_run"] for d in body["ticket_drafts"])
     assert "nothing was created" in body["ticket_generation"]
+
+
+def test_scene_editor_round_trip_preserves_structure_and_rejects_stale_revision(tmp_path):
+    """Phase 11: the scene editor service saves, reloads, undoes/redoes and rejects stale saves."""
+    import copy
+    import json
+
+    from distr.core.planning import open_pencil_sync
+
+    planning = tmp_path / "planning"
+    planning.mkdir()
+    elements = {
+        "v": 1,
+        "viewport": {"width": 1280, "height": 720},
+        "elements": [
+            {
+                "id": "el-title",
+                "selector": "h1.title",
+                "tag": "h1",
+                "text": "MerryPak Home",
+                "rect": {"x": 40, "y": 24, "w": 320, "h": 40},
+                "styles": {"fontSize": "28px", "fontWeight": "700", "color": "rgb(15, 23, 42)"},
+            },
+            {
+                "id": "el-card",
+                "selector": ".grid .card",
+                "tag": "div",
+                "rect": {"x": 40, "y": 90, "w": 300, "h": 180},
+                "styles": {"display": "grid", "gap": "16px", "bg": "rgb(255, 255, 255)", "radius": "12px"},
+            },
+        ],
+    }
+    (planning / "merrypak.elements.json").write_text(json.dumps(elements), encoding="utf-8")
+
+    exported = open_pencil_sync.export_screen_scene(tmp_path, "merrypak", label="MerryPak", route="/")
+    scene = exported["scene"]
+    assert exported["revision"] == 1
+
+    edited = copy.deepcopy(scene)
+    edited["document"]["pages"][0]["frames"][0]["children"][0]["characters"] = "MerryPak Saved"
+    saved = open_pencil_sync.save_screen_scene(tmp_path, "merrypak", edited, expected_revision=1)
+    assert saved["revision"] == 2
+
+    loaded = open_pencil_sync.load_screen_scene_status(tmp_path, "merrypak")
+    assert loaded["revision"] == 2
+    assert loaded["root_frame"]["children"][0]["characters"] == "MerryPak Saved"
+    assert open_pencil_sync.render_scene_to_html(saved["scene"]).count("MerryPak Saved") == 1
+
+    stale = copy.deepcopy(scene)
+    stale["document"]["pages"][0]["frames"][0]["children"][0]["characters"] = "Should Not Land"
+    with pytest.raises(open_pencil_sync.SceneRevisionConflict) as exc:
+        open_pencil_sync.save_screen_scene(tmp_path, "merrypak", stale, expected_revision=1)
+    assert exc.value.current_revision == 2
+
+    undone = open_pencil_sync.undo_screen_scene(tmp_path, "merrypak")
+    assert undone["scene"]["document"] == scene["document"]
+    redone = open_pencil_sync.redo_screen_scene(tmp_path, "merrypak")
+    assert redone["scene"]["document"] == saved["scene"]["document"]

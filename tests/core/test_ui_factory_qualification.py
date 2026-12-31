@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from distr.core.qualification import CertificationStatus, ProviderCertificationStore
-from distr.core.ui_factory.qualification import qualify_local_vision_model
+from tests._support.qualification import qualify_local_vision_model
 
 
 def test_vision_qualification_requires_structured_live_probe(tmp_path: Path):

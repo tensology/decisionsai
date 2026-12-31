@@ -1,6 +1,5 @@
 """Development harness module: routing_and_context."""
 from __future__ import annotations
-
 from dataclasses import replace
 import json
 import logging
@@ -8,7 +7,6 @@ import mimetypes
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-
 from distr.core.chat import ChatService, _append_user_turn, _chat_params, record_chat_audit_event
 from distr.core.db import Chat, get_session
 from distr.core.db.projects import Project
@@ -18,11 +16,8 @@ from distr.core.workflow.development_threads import (
     development_scope_identity,
     development_thread_metadata,
 )
-
 from ._runtime import dh as _dh
-
 logger = logging.getLogger("distr.core.workflow.development_harness")
-
 from .local_workers import (
     ACTIVE_EXECUTION_STATUSES,
     CLI_BACKENDS,
@@ -91,17 +86,13 @@ from .state import (
     record_turn_route,
     require_direct_execution_available,
 )
-
 _DIRECT_SCOPE_CHANGED = "The Development project, board or ticket changed before work started. Review its scope and retry."
 _DIRECT_RESULT_HELD = ("The Development project, board or ticket changed while the worker was running. "
                        "Review the original project for any changes before retrying.")
-
-
 def _direct_scope_board(db, root, metadata):
     from distr.core.db.kanban import KanbanTicket
     from distr.core.db.workflow import DevelopmentWorkItem
     from distr.core.workflow.development_sidebar import board_key_for
-
     ticket_id = metadata.get("ticket_id")
     board = development_board(db, ticket_id=ticket_id, board_key=metadata.get("board_key"))
     if root.is_archived or (board and board.archived):
@@ -114,8 +105,6 @@ def _direct_scope_board(db, root, metadata):
         metadata.get("board_provider") == "tensology"
         or any(str(key or "").startswith("tensology:") for key in keys)
     ):
-        # The external identity owns deduplication. The mirror's local board
-        # supplies the execution scope and can legitimately have another key.
         external_key = str(keys[0] or "")
         reference = metadata.get("board_ticket_key")
         project_key = external_key.removeprefix("tensology:")
@@ -133,7 +122,6 @@ def _direct_scope_board(db, root, metadata):
         return board
     local_scope = any(str(key or "").startswith("decisions:") for key in keys)
     if not local_scope:
-        # Older unbound ticket references may inform routing but do not own the thread.
         local_scope = bool(str(board_key or "").startswith("decisions:") and (
             (item and item.local_ticket_id is not None) or (ticket and ticket.source_chat_id == root.id)
         ))
@@ -148,16 +136,12 @@ def _direct_scope_board(db, root, metadata):
     if effective_project != root.project_id:
         raise DevelopmentScopeChanged(_DIRECT_SCOPE_CHANGED)
     return board
-
-
 def _direct_record_owns_scope(db, root, metadata, execution):
     try:
         board = _direct_scope_board(db, root, metadata)
     except (TypeError, ValueError):
         return False
     return "board_id" not in execution or execution["board_id"] == (board.id if board else None)
-
-
 def _require_direct_dispatch_scope(db, root, expected_scope, board_id):
     metadata = development_thread_metadata(root)
     if development_scope_identity(root.project_id, metadata, chat_id=root.id) != expected_scope:
@@ -168,8 +152,6 @@ def _require_direct_dispatch_scope(db, root, expected_scope, board_id):
         root.project_id is not None and (project is None or project.deleted_at is not None)
     ):
         raise DevelopmentScopeChanged(_DIRECT_SCOPE_CHANGED)
-
-
 def _direct_job_can_start(chat_id, job_id, expected_scope, board_id):
     with _dh().get_session() as db:
         root = db.get(Chat, chat_id)
@@ -182,15 +164,12 @@ def _direct_job_can_start(chat_id, job_id, expected_scope, board_id):
         _dh()._require_direct_dispatch_scope(db, root, expected_scope, board_id)
         if metadata.get("worktree") is not None:
             from distr.core.workflow.development_worktree import resolve_development_worktree
-
             project = db.get(Project, root.project_id)
             try:
                 resolve_development_worktree(project.folder_location if project else None, metadata["worktree"])
             except ValueError as exc:
                 raise DevelopmentScopeChanged(str(exc)) from exc
         return True
-
-
 def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, int | None]:
     project_snapshot = None
     with _dh().get_session() as db:
@@ -209,7 +188,6 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
             configured_folder = str(project.folder_location or "").strip()
             if metadata.get("worktree") is not None:
                 from distr.core.workflow.development_worktree import resolve_development_worktree
-
                 try:
                     configured_folder = resolve_development_worktree(configured_folder, metadata["worktree"])
                 except ValueError as exc:
@@ -217,8 +195,6 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
             folder = Path(configured_folder).expanduser() if configured_folder else _organized_work_folder(project.name or title)
             if configured_folder and not folder.is_dir():
                 raise ValueError("The linked project folder is unavailable.")
-            # Copy every value while the SQLAlchemy row is still attached.
-            # get_session commits on exit and expires ORM attributes.
             project_snapshot = SimpleNamespace(
                 id=int(project.id),
                 name=project.name or title,
@@ -229,7 +205,6 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
             )
     if project_snapshot is not None:
         return project_snapshot, metadata, ticket_id, board_id
-
     folder = _organized_work_folder(title)
     return (
         SimpleNamespace(
@@ -243,8 +218,6 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
         ticket_id,
         board_id,
     )
-
-
 def resolve_orchestrator_model_route() -> tuple[str, str, dict[str, Any]] | None:
     """Resolve the active conversational chat agent's model for Thread Orchestrator Mode.
 
@@ -255,7 +228,6 @@ def resolve_orchestrator_model_route() -> tuple[str, str, dict[str, Any]] | None
     from distr.core.agent_groups import orchestrator_id
     from distr.core.settings import load_settings_from_db
     from distr.core.turn_runtime.model_registry import normalize_native_provider, supports_native_provider
-
     provider = ""
     model = ""
     agent_name = ""
@@ -284,7 +256,6 @@ def resolve_orchestrator_model_route() -> tuple[str, str, dict[str, Any]] | None
                     ).strip()
     except Exception:
         logger.debug("Could not load orchestrator ChatAgent", exc_info=True)
-
     if not provider or not model:
         try:
             settings = load_settings_from_db()
@@ -300,7 +271,6 @@ def resolve_orchestrator_model_route() -> tuple[str, str, dict[str, Any]] | None
             ).strip()
         except Exception:
             logger.debug("Could not load fallback conversational settings", exc_info=True)
-
     norm_provider = normalize_native_provider(provider) if provider else ""
     if not norm_provider or not model or model.lower() == "auto" or not supports_native_provider(norm_provider):
         return None

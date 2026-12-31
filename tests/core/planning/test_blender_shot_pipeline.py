@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 
 from distr.core.planning import blender_previz as bp
-from distr.core.planning import blender_shot_pipeline as bsp
+from tests._support import blender_shot_pipeline as bsp
 
 
 def _make_wav(path: Path, duration_s: float = 5.0, rate: int = 24000) -> Path:

@@ -4,22 +4,17 @@ Extracted from StepDispatcher for clarity. All methods remain accessible
 via self because StepDispatcher inherits from this mixin.
 """
 from __future__ import annotations
-
 import json
 import logging
 import os
 from typing import Any, Dict, Optional
-
 from distr.core.db import get_session
 from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep, AutoWorkflowRun, AutoWorkflowStepResult
 from distr.core.workflow.verification import _run_verification
 from distr.core.workflow.runtime_contract import lock_step_result_run, should_pause_after_step
 from distr.core.workflow.chat_trace import record_workflow_chat_event
 from distr.gui.web.workflow_events import increment_workflow_updated
-
 logger = logging.getLogger(__name__)
-
-
 def _read_only_step_action(
     *,
     read_only: bool,
@@ -36,20 +31,12 @@ def _read_only_step_action(
     if verification_only and role in {"planning", "reporting"}:
         return "skip"
     if role == "implementation":
-        # Read-only work may discover defects, but discovery is the requested
-        # outcome—not authorization to repair them. Skip an unneeded mutation
-        # after a passing prior step, but fail closed when a failed review would
-        # otherwise route into a mutation step. Reporting that run as completed
-        # would turn an unresolved test failure into a false success.
         return "skip" if prior_step_passed else "fail"
     if role == "final_polish":
         return "skip"
     return "execute"
-
-
 class PostExecutionMixin:
     """Provides post-execution logic: recording results, routing, waiting, audit."""
-
     def _compact_step_memory_delta(
         self,
         *,

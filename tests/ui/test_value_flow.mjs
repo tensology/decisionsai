@@ -5,7 +5,7 @@ import {
     createValueFlow,
     connectFlowNodes,
     spliceNodeIntoWire,
-} from '../../distr/gui/web/static/development/planning/value-flow-canvas.js';
+} from './support/value-flow-canvas.js';
 
 test('Phase 5: Value-Flow chains Order Help trigger -> Value Rule -> ERD Write -> Outcome and splices cleanly', () => {
     const graph = createValueFlow({

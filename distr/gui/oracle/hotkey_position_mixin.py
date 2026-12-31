@@ -951,11 +951,17 @@ class OracleHotkeyPositionMixin:
         self._apply_skin_geometry()
 
         # Reload the current animation at the new size so frames rescale
-        if self._skin_config:
+        if self._skin_config and self._skin_config.type not in ("visualizer", "3d"):
             current_hook = self._event_dispatcher.get_current_hook() or "idle"
             response = self._skin_config.events.get(current_hook) or self._skin_config.events.get("idle")
             if response:
-                self._play_animation(response)
+                lip_sync = getattr(self, "_lip_sync", None)
+                effective_anim = (
+                    lip_sync.effective_animation(current_hook, response.animation)
+                    if lip_sync is not None
+                    else response.animation
+                )
+                self._play_animation(response, animation_override=effective_anim)
 
         # Force a repaint
         self.update()

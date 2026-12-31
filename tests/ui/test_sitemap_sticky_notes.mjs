@@ -80,7 +80,7 @@ test('note-only layouts re-render after hard reload and refresh awaits its own G
 });
 
 test('iface-model cache-bust version is aligned on all planning imports', () => {
-    const version = '20270111-notes1';
+    const version = '20270112-pencil1';
     for (const file of ['iface-canvas.js', 'conversation.js', 'shot-timeline-host.js']) {
         const source = read(file);
         const match = source.match(/iface-model\.js\?v=([^']+)/);

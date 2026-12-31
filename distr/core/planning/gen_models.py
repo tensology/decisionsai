@@ -22,9 +22,7 @@ Pixazo (Ocp-Apim-Subscription-Key: <pixazo_key>, https://gateway.pixazo.ai; reus
   Nemotron 3.5 Super Text  POST /nemotron-3-5-super-text/v1/text-to-text  (async, answer in output.output)
       https://github.com/Pixazo-AI/skills/blob/main/skills/nemotron/SKILL.md   price: not published (unknown)
 """
-
 from __future__ import annotations
-
 import base64
 import json
 import mimetypes
@@ -36,14 +34,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
-
 KIE_BASE = "https://api.kie.ai"
 PIXAZO_SEEDANCE_FLASH = "https://gateway.pixazo.ai/seedance-2-5-flash/v1"
 PIXAZO_NEMOTRON_TEXT = "https://gateway.pixazo.ai/nemotron-3-5-super-text/v1/text-to-text"
-
-# min_images/max_images: how many wired image (or shot) inputs the model uses. 0/0 = text only.
 GEN_MODEL_CATALOG: list[dict[str, Any]] = [
-    # ---- Kie.ai video ----
     {
         "id": "kie:kling-2.6/text-to-video", "provider": "kie", "kind": "video", "model": "kling-2.6/text-to-video",
         "name": "Kie.ai · Kling 2.6 text to video (5 s)", "cost_usd": 0.315, "cost_label": "$0.315 / 5 s video",
@@ -96,7 +90,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "supported_durations": [3, 5, 10], "supports_last_frame": True, "supports_video_guide": True, "supports_tail_extend": False,
         "notes": "Single-take 3-20 s video conditioned on @video_1 (pre-vis) plus up to 10 @image_1..@image_10 storyboard keyframes.", "source": "https://kie.ai/kling-4-0",
     },
-    # ---- Pixazo video ----
     {
         "id": "pixazo:seedance-2-5-flash/text-to-video", "provider": "pixazo", "kind": "video", "model": "seedance-2-5-flash",
         "endpoint": f"{PIXAZO_SEEDANCE_FLASH}/text-to-video",
@@ -113,7 +106,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "supported_durations": [4, 8], "supports_last_frame": True, "supports_video_guide": False, "supports_tail_extend": True,
         "notes": "First frame, or first + last frame, from wired images; 480p ($0.070616 / s).", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
-    # ---- LLM ----
     {
         "id": "kie:deepseek-v4-1-flash", "provider": "kie", "kind": "llm", "model": "deepseek-v4-1-flash",
         "name": "Kie.ai · DeepSeek V4.1 Flash", "cost_usd": 0.002, "cost_label": "under $0.002 / run (≤4k in, ≤2k out tokens)",
@@ -127,7 +119,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
         "notes": "Pixazo does not publish a price for this model.", "source": "https://github.com/Pixazo-AI/skills/blob/main/skills/nemotron/SKILL.md",
     },
-    # ---- Pixazo audio ----
     {
         "id": "pixazo:voxcpm", "provider": "pixazo", "kind": "audio", "model": "voxcpm",
         "name": "Pixazo · VoxCPM 2 TTS (free)", "cost_usd": 0.0, "cost_label": "Free",
@@ -146,7 +137,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
         "notes": "Text-to-speech via Pixazo gateway.", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
-    # ---- Music & Sound Effects (SFX) supply chain ----
     {
         "id": "kie:suno-v4-5", "provider": "kie", "kind": "music", "model": "suno/v4.5",
         "name": "Kie.ai · Suno v4.5 (Music · Best Value)", "cost_usd": 0.06, "cost_label": "~$0.06 / track",
@@ -209,7 +199,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "supported_durations": [1, 2, 5, 10, 30],
         "notes": "Zero-cost local procedural sound synthesis.",
     },
-    # ---- Additional Video Vendors (Direct Kling, fal.ai, Higgsfield Premium) ----
     {
         "id": "kling:kling-v2-6", "provider": "kling", "kind": "video", "model": "kling-v2-6",
         "name": "Kling AI · Direct v2.6 (5 s)", "cost_usd": 0.45, "cost_label": "~$0.45 / 5 s video (direct)",
@@ -232,7 +221,6 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "notes": "Premium direct Higgsfield cinematic video. Expensive per render; prefer Kie.ai or Pixazo for iterative drafts.",
     },
 ]
-
 _PUBLIC_FIELDS = (
     "id", "provider", "kind", "model", "name", "cost_usd", "cost_label",
     "min_images", "max_images", "duration_s", "supported_durations",
@@ -240,8 +228,6 @@ _PUBLIC_FIELDS = (
 )
 LLM_MAX_TOKENS = 2048
 _KIE_BALANCE_CACHE: dict[str, tuple[float, float | None]] = {}
-
-
 def get_kie_credit_balance(api_key: str, *, ttl_s: float = 60.0) -> float | None:
     """Fetch Kie.ai remaining credit balance with a short in-memory cache (returns None on network failure)."""
     key = str(api_key or "").strip()
@@ -266,8 +252,6 @@ def get_kie_credit_balance(api_key: str, *, ttl_s: float = 60.0) -> float | None
         balance = None
     _KIE_BALANCE_CACHE[key] = (now, balance)
     return balance
-
-
 def quantize_model_duration(spec: dict[str, Any], requested_s: float) -> tuple[int, float]:
     """Return (legal_provider_duration_s, delta_s) for a video model spec."""
     req = max(0.5, float(requested_s or spec.get("duration_s") or 5.0))
@@ -276,8 +260,6 @@ def quantize_model_duration(spec: dict[str, Any], requested_s: float) -> tuple[i
         if cand >= req - 1e-6:
             return cand, round(cand - req, 3)
     return supported[-1], round(supported[-1] - req, 3)
-
-
 def check_provider_preflight(
     model_id: str,
     *,
@@ -303,7 +285,6 @@ def check_provider_preflight(
     warnings: list[str] = []
     if not key:
         blockers.append(f"API key ({spec['setting_key']}) is not configured in Settings.")
-
     min_img = int(spec.get("min_images") or 0)
     max_img = int(spec.get("max_images") or 0)
     if image_count < min_img:
@@ -312,17 +293,14 @@ def check_provider_preflight(
         warnings.append(f"{spec['name']} ignores image references ({image_count} supplied).")
     elif image_count > max_img:
         warnings.append(f"{spec['name']} accepts at most {max_img} reference images; extra {image_count - max_img} will be trimmed.")
-
     if has_video_guide and not spec.get("supports_video_guide"):
         warnings.append(f"{spec['name']} does not support @video_1 pre-vis guidance; only image/prompt conditioning will be sent.")
-
     quantized_s, delta_s = quantize_model_duration(spec, duration_s)
     if abs(delta_s) > 0.05:
         warnings.append(
             f"Requested {duration_s:.2f}s quantizes to provider duration {quantized_s}s "
             f"({'trim' if delta_s > 0 else 'pad'} {abs(delta_s):.2f}s in FFmpeg post-assembly)."
         )
-
     base_dur = float(spec.get("duration_s") or quantized_s or 5.0)
     base_cost = spec.get("cost_usd")
     est_cost = round(float(base_cost) * (quantized_s / max(1.0, base_dur)), 4) if base_cost is not None else None

@@ -70,6 +70,7 @@ def overview(pid, root=None):
                 row["warning"] = "Edit conflict"
             else:
                 row["outline"] = scene["scene"]
+                row["pencil"] = scene["scene"]
                 if scene["unsupported"]:
                     row["warning"] = "Unsupported regions"
                 elif scene["id"] in withheld or scene["status"] != "candidate":

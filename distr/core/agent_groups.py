@@ -11,7 +11,6 @@ Several agents generate at once (one thread each); the live desktop runtime keep
 running its loaded agent independently.
 """
 from __future__ import annotations
-
 import json
 import logging
 import queue
@@ -20,16 +19,12 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable, Iterable, Optional
-
 from sqlalchemy.exc import OperationalError
-
 from distr.core.db import (AgentConversation, Chat, ChatAgent, ChatAgentPrefs, ChatGroupMember,
                            PrimaryChatAgent, get_session)
 from distr.core.db.time import utc_now_naive
 from distr.core.skin_migration import migrate_selected_oracle
-
 logger = logging.getLogger(__name__)
-
 MAX_AGENT_REPLIES = 6      # agent replies per user message (loop guard)
 MAX_DEPTH = 3              # delegation hops per user message
 MAX_PER_AGENT = 2          # replies by one agent per user message
@@ -41,75 +36,57 @@ _BROADCAST_MENTION_RE = re.compile(r"(?<![\w.])@(?:all|everyone|team)(?![\w])", 
 _FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 _TOOL_TAG_RE = re.compile(r"\[\[TOOL:[a-z0-9_]+(?:\s*\{[\s\S]*?\})?\s*\]\]", re.IGNORECASE)
-# Hard cap on one agent's reply. A provider that never returns must not hang the
-# whole group turn or the agent-to-agent tool that is waiting on it.
 AGENT_REPLY_TIMEOUT_SECS = 120.0
-# Wall-clock budget for the whole turn (all hops together). Bounds a chain that
-# keeps handing off even when each individual reply is quick.
 TURN_BUDGET_SECS = 300.0
 HISTORY_LIMIT = 40         # transcript rows sent to the model
-
 _DB_WRITE_LOCK = threading.RLock()
 _DIRECT_THREAD_LOCK = threading.Lock()
 _STREAM_CTX = threading.local()
-
 Emit = Callable[[dict], None]
-
-
 class GroupError(ValueError):
     pass
-
-
-# ---------------------------------------------------------------------------
-# Roster
-# ---------------------------------------------------------------------------
-
 def _owner(default: str) -> str:
     from distr.core.agent.owner_identity import owner_label
-
     return owner_label(default)
-
-
 def _owner_who() -> str:
     name = _owner("")
     return f"{name} (the user)" if name else "the user"
-
-
 def _prefs(session) -> dict[int, ChatAgentPrefs]:
     return {p.agent_id: p for p in session.query(ChatAgentPrefs).all()}
-
-
 def _effective_order(agent: ChatAgent, prefs: dict) -> int:
     pref = prefs.get(agent.id)
     return int(pref.sort_order) if pref is not None else 10_000 + int(agent.id)
-
-
 def next_sort_order(session) -> int:
     prefs = _prefs(session)
     agents = session.query(ChatAgent).all()
     orders = [_effective_order(a, prefs) for a in agents if a.id is not None]
     return (max(orders) + 1) if orders else 0
-
-
 def ordered_agents(session) -> list[ChatAgent]:
     prefs = _prefs(session)
-    return sorted(session.query(ChatAgent).all(), key=lambda a: (_effective_order(a, prefs), a.id))
-
-
+    agents = session.query(ChatAgent).all()
+    chat_ids = [int(a.main_chat_id) for a in agents if a.main_chat_id is not None]
+    live_chats: set[int] = set()
+    if chat_ids:
+        live_chats = {
+            int(row[0])
+            for row in session.query(Chat.id)
+            .filter(Chat.id.in_(chat_ids), Chat.is_archived == False)  # noqa: E712
+            .all()
+        }
+    active = [
+        a for a in agents
+        if a.main_chat_id is None or int(a.main_chat_id) in live_chats
+    ]
+    return sorted(active, key=lambda a: (_effective_order(a, prefs), a.id))
 def primary_agent_id(session) -> Optional[int]:
     row = session.get(PrimaryChatAgent, 1)
     return int(row.agent_id) if row else None
-
-
 def orchestrator_id(session) -> Optional[int]:
     """Use the loaded agent, or the starred agent when no agent is loaded."""
     from distr.core.chat_agents import appearance_owner
     from distr.core.db import Settings
-
     owner, _ = appearance_owner(session, session.query(Settings).first())
     return int(owner.id) if owner else primary_agent_id(session)
-
-
 def agent_payload(agent: ChatAgent, *, primary_id=None, orch_id=None, order=None) -> dict:
     skin = migrate_selected_oracle(agent.skin_name) if agent.skin_name else agent.skin_name
     return {"id": agent.id, "name": agent.name, "role": agent.role or "", "skin_name": skin,
@@ -117,23 +94,18 @@ def agent_payload(agent: ChatAgent, *, primary_id=None, orch_id=None, order=None
             "voice_provider": agent.voice_provider, "voice_model": agent.voice_model,
             "main_chat_id": agent.main_chat_id, "is_primary": agent.id == primary_id,
             "is_orchestrator": agent.id == orch_id, "sort_order": order}
-
-
 def list_agents() -> list[dict]:
     with get_session() as session:
         prefs = _prefs(session)
         pid, oid = primary_agent_id(session), orchestrator_id(session)
         return [agent_payload(a, primary_id=pid, orch_id=oid, order=_effective_order(a, prefs))
                 for a in ordered_agents(session)]
-
-
 def reorder_agents(agent_ids: Iterable[int]) -> list[dict]:
     ids = [int(i) for i in agent_ids]
     with get_session() as session:
         known = {a.id for a in session.query(ChatAgent).all()}
         if len(set(ids)) != len(ids) or not set(ids) <= known:
             raise GroupError("Unknown or duplicate agent in order.")
-        # Agents left out keep their relative order after the given ones.
         rest = [a.id for a in ordered_agents(session) if a.id not in set(ids)]
         prefs = _prefs(session)
         for index, agent_id in enumerate(ids + rest):
@@ -144,13 +116,10 @@ def reorder_agents(agent_ids: Iterable[int]) -> list[dict]:
                 pref.sort_order = index
         session.commit()
     return list_agents()
-
-
 def set_primary(agent_id: int) -> dict:
     """Make this agent primary and persist its main conversation so restarts restore it."""
     from distr.core.chat_agents import primary_agent_payload
     from distr.core.settings import load_settings_from_db, save_settings_to_db
-
     with get_session() as session:
         agent = session.get(ChatAgent, int(agent_id))
         if not agent:
@@ -166,8 +135,6 @@ def set_primary(agent_id: int) -> dict:
         payload = primary_agent_payload(agent)
         main_chat_id = int(agent.main_chat_id)
         skin_name = payload.get("skin_name")
-
-    # Persist active chat & skin in settings so restarting the app boots into this orchestrator
     try:
         settings = load_settings_from_db()
         settings["agent_current_chat_id"] = main_chat_id

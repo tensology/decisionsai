@@ -7,7 +7,7 @@ root="$(git rev-parse --show-toplevel)" || {
   echo "pre-push: cannot find the repository root." >&2
   exit 1
 }
-runner="$root/tests/properties/run_all.py"
+runner="$root/scripts/run_properties.py"
 if [ ! -f "$runner" ]; then
   echo "pre-push: missing $runner. Push blocked." >&2
   exit 1

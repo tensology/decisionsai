@@ -122,6 +122,17 @@ export function normalizePageRoute(route) {
 }
 
 // Saved shots are keyed by sitemap id, wire screen key, or the page's route.
+// Pencil draft thumbnails are keyed by the saved page's screen id, never by a live capture.
+export function pencilThumbFor(captures, node = {}, screenKey = '', screenId = '') {
+    const pencil = captures?.pencil;
+    if (!pencil) return null;
+    for (const key of [screenId, screenKey, node.screenKey, node.sitemapId, node.id]) {
+        if (key && pencil[key]?.src) return pencil[key];
+    }
+    const route = normalizePageRoute(node.route || node.declared_route || '');
+    return route && pencil[route]?.src ? pencil[route] : null;
+}
+
 export function captureFor(captures, node = {}, screenKey = '') {
     if (!captures) return null;
     const pages = captures.pages || {};
@@ -266,6 +277,7 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
         const health = nodeHealthState({ ...base, reality, status }, shot);
         nodes.push({ ...base, outline: base.route && captures?.outlines
             ? (captures.outlines[normalizePageRoute(base.route)] || { status: 'missing' }) : null,
+            pencil: pencilThumbFor(captures, base, screenKey, screen ? String(screen.id) : ''),
             key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, authZone, reality, health,
             sourceFile: base.sourceFile || '', sourceLine: base.sourceLine ?? null, sampleRoute: base.sampleRoute || '', actions: base.actions || [],
             status, summary, stencilBlocks,

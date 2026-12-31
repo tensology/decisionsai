@@ -266,7 +266,7 @@ def test_matched_contract_changes_are_rejected():
 
 
 def test_local_planning_adapter_is_bounded(monkeypatch):
-    from distr.core.workflow import relay_adapters
+    from tests._support import relay_adapters
     requests = []
     class Loopback:
         status = 200

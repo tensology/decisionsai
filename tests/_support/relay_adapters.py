@@ -4,7 +4,7 @@ from __future__ import annotations
 import http.client
 import json
 
-from .execution_router import RelayRoute
+from distr.core.workflow.execution_router import RelayRoute
 
 
 def whitespace_route():
@@ -23,7 +23,7 @@ def whitespace_route():
 
 def local_ollama_route(model, task, *, output_limit=2048):
     """Use a configured local tag (including Glimmer) on loopback only."""
-    from .development_harness.local_workers import LEGACY_LOCAL_WORKER_ALIASES
+    from distr.core.workflow.development_harness.local_workers import LEGACY_LOCAL_WORKER_ALIASES
 
     tag = LEGACY_LOCAL_WORKER_ALIASES.get(model, model)
     if not tag or "cloud" in tag.lower():

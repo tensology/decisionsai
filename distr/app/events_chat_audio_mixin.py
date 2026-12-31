@@ -151,8 +151,9 @@ class EventsChatAudioMixin:
                 time.time() < self._tts_interrupt_barrier_until
                 and self._tts_active_sessions <= 0
                 and (
-                    not playback_id
-                    or playback_id == getattr(self, "_tts_last_interrupted_playback_id", None)
+                    not data.get("playback_id")
+                    or not getattr(self, "_tts_last_interrupted_playback_id", None)
+                    or playback_id == self._tts_last_interrupted_playback_id
                 )
             ):
                 logger.warning(
@@ -462,9 +463,9 @@ class EventsChatAudioMixin:
         hop_ms = int(data.get('hop_ms', 20) or 20)
 
         oracle = getattr(self, 'oracle_window', None)
-        # Re-assert talking hook if lip-sync dropped out mid-utterance (e.g. multi-clause or continuous barge-in)
+        # Re-assert talking hook if lip-sync is enabled for this skin but dropped out mid-utterance
         lip_sync = getattr(oracle, '_lip_sync', None) if oracle is not None else None
-        if lip_sync is not None and not getattr(lip_sync, 'is_active', False):
+        if lip_sync is not None and getattr(lip_sync, 'enabled', False) and not getattr(lip_sync, 'is_active', False):
             if has_audible:
                 self._set_oracle_talking(True, "tts_level_resync")
         push_tts = getattr(oracle, 'push_tts_levels', None) if oracle is not None else None

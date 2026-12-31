@@ -1,0 +1,44 @@
+{
+  "transparent_layers": true,
+  "tracks": {
+    "ah": [
+      "closed.svg",
+      "ah_1.svg",
+      "ah_2.svg",
+      "ah_3.svg",
+      "ah_4.svg",
+      "ah_5.svg",
+      "ah_6.svg",
+      "ah_7.svg",
+      "ah_8.svg",
+      "ah_9.svg",
+      "ah_10.svg"
+    ],
+    "ee": [
+      "closed.svg",
+      "ee_1.svg",
+      "ee_2.svg",
+      "ee_3.svg",
+      "ee_4.svg",
+      "ee_5.svg",
+      "ee_6.svg",
+      "ee_7.svg",
+      "ee_8.svg",
+      "ee_9.svg",
+      "ee_10.svg"
+    ],
+    "oh": [
+      "closed.svg",
+      "oh_1.svg",
+      "oh_2.svg",
+      "oh_3.svg",
+      "oh_4.svg",
+      "oh_5.svg",
+      "oh_6.svg",
+      "oh_7.svg",
+      "oh_8.svg",
+      "oh_9.svg",
+      "oh_10.svg"
+    ]
+  }
+}

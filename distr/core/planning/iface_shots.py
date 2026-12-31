@@ -11,6 +11,7 @@ did not already publish or that is not the project's own production host.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -731,10 +732,13 @@ def interface_shot_status(workspace_id: int) -> dict:
         saved_path = _find_saved(project.folder_location or "", name, root_path)
         if saved_path is not None and isinstance(_read_meta(saved_path).get("layouts"), dict) and _read_meta(saved_path).get("layouts"):
             row["stencil"] = row["image"] + "?stencil=1"
+    thumbnails = interface_thumbnails(int(workspace_id), project.folder_location or "", root_path)
     return {
         **targets,
         "saved": _saved_names(project.folder_location or "", root_path),
         "shots": shots,
+        "pencil_thumbnails": thumbnails,
+        "interface_thumbnails": thumbnails,
     }
 
 
@@ -901,6 +905,254 @@ def _stencil_svg_for(path: Path) -> Path | None:
     tmp.write_text(svg, encoding="utf-8")
     tmp.replace(svg_path)
     return svg_path
+
+
+_PENCIL_THUMB_VERSION = "pencil-outline-thumb-v1"
+
+
+def _stencil_lines_for_meta(meta: dict) -> list[str]:
+    layouts = meta.get("layouts") if isinstance(meta.get("layouts"), dict) else {}
+    if not layouts:
+        return []
+    from distr.core.planning.layout_probe import sanitize_lines
+
+    for tier in sorted(layouts.keys(), key=lambda k: int(k) if str(k).isdigit() else 0, reverse=True):
+        cleaned = sanitize_lines(layouts.get(tier))
+        if cleaned:
+            return cleaned
+    return []
+
+
+def _layout_from_stencil_lines(lines: list[str]) -> dict:
+    """Turn saved layout-v2 stencil lines into the geometry compile_outline expects."""
+    first = lines[0] if lines else ""
+    vw = int(re.search(r"\bvw=(\d+)", first).group(1)) if re.search(r"\bvw=(\d+)", first) else 1440
+    ph = int(re.search(r"\bph=(\d+)", first).group(1)) if re.search(r"\bph=(\d+)", first) else 900
+    vw = max(240, min(vw, 4096))
+    ph = max(240, min(ph, 8192))
+    records = []
+    stack = [{"key": 0, "x": 0, "y": 0, "width": vw, "height": ph, "cursor": 0}]
+
+    def attr(line, name):
+        match = re.search(rf"\b{name}=([^\s]+)", line)
+        if not match:
+            return ""
+        value = match.group(1)
+        return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+
+    heights = {"header": 56, "nav": 32, "footer": 40, "sidebar": 320, "main": 420, "section": 120,
+               "card": 120, "grid": 220, "row": 80, "form": 180, "input": 36, "button": 36,
+               "image": 120, "heading": 28, "text": 16, "link": 16, "table": 140}
+    dark = {"header": [71, 85, 105, 1]}
+    light = {"footer": [226, 232, 240, 1], "sidebar": [226, 232, 240, 1], "card": [241, 245, 249, 1],
+             "section": [248, 250, 252, 1], "grid": [241, 245, 249, 1], "input": [255, 255, 255, 1],
+             "button": [37, 99, 235, 1], "image": [214, 223, 233, 1]}
+    for idx, raw in enumerate(lines[1:], start=1):
+        if not raw.strip():
+            continue
+        depth = max(0, (len(raw) - len(raw.lstrip(" "))) // 2)
+        depth = min(depth, len(stack) - 1)
+        parent = stack[depth]
+        text = raw.strip()
+        tag = (text.split(None, 1)[0] or "section").lower()
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", tag):
+            tag = "section"
+        label = ""
+        quoted = re.search(r'"([^"]{1,120})"', text)
+        if quoted:
+            label = quoted.group(1)
+        gap = int(attr(text, "gap") or 8) if str(attr(text, "gap") or "8").isdigit() else 8
+        gap = max(0, min(gap, 48))
+        width = attr(text, "w")
+        height = attr(text, "h")
+        try:
+            w = int(float(width.rstrip("px"))) if width else 0
+        except ValueError:
+            w = 0
+        try:
+            h = int(float(height.rstrip("px"))) if height else 0
+        except ValueError:
+            h = 0
+        if w <= 0:
+            w = max(120, parent["width"] - 32) if tag not in {"button", "input", "sidebar"} else (180 if tag == "button" else (220 if tag == "input" else 220))
+        if h <= 0:
+            h = heights.get(tag, 72)
+        w = min(w, max(80, parent["width"] - 8))
+        h = max(8, min(h, max(40, parent["height"] - 4)))
+        x = parent["x"] + (12 if depth > 0 else 8)
+        y = parent["y"] + parent["cursor"]
+        if y + h > parent["y"] + parent["height"]:
+            y = parent["y"] + max(0, parent["height"] - h)
+        rec = {"k": idx, "p": parent["key"], "t": tag, "r": [x, y, w, h]}
+        if tag in dark:
+            rec["bg"] = dark[tag]
+        elif tag in light:
+            rec["bg"] = light[tag]
+        if tag in {"card", "section", "grid", "input", "button", "image", "table"}:
+            rec["bd"] = True
+            rec["rad"] = 4
+        if label and tag in {"text", "heading", "link", "button", "input", "select", "textarea", "card", "section"}:
+            rec["lines"] = [[x + 6, y + max(2, (h - 14) / 2), max(4, w - 12), min(max(8, h - 4), 16), label]]
+        records.append(rec)
+        parent["cursor"] += h + gap
+        child = {"key": idx, "x": x, "y": y, "width": w, "height": h, "cursor": 0}
+        stack = stack[:depth + 1] + [child]
+    return {"vw": vw, "ph": ph, "records": records}
+
+
+def _pencil_scene_path(folder: str, root_path: str, screen_id: str) -> Path | None:
+    dirs = []
+    if str(folder or "").strip() or str(root_path or "").strip():
+        try:
+            dirs.append(_planning_dir(folder, root_path))
+        except ValueError:
+            pass
+    legacy = _legacy_dir(folder)
+    if legacy is not None:
+        dirs.append(legacy)
+    for directory in dirs:
+        path = directory / "scenes" / f"{screen_id}.pen"
+        if path.is_file():
+            return path
+    return None
+
+
+def _pencil_thumb_meta_path(folder: str, root_path: str, screen_id: str) -> tuple[Path, Path]:
+    planning = _planning_dir(folder, root_path)
+    return planning / f"{screen_id}.pencil-thumb.svg", planning / f"{screen_id}.pencil-thumb.json"
+
+
+def _render_pencil_outline(folder: str, root_path: str, screen_id: str) -> tuple[str, str] | None:
+    from distr.core.planning.open_pencil_sync import compile_outline, outline_svg, pen_scene_outline_svg
+
+    scene_path = _pencil_scene_path(folder, root_path, screen_id)
+    if scene_path is not None:
+        try:
+            raw = scene_path.read_bytes()
+            scene = json.loads(raw.decode("utf-8"))
+            svg = pen_scene_outline_svg(scene)
+            stat = scene_path.stat()
+            key = hashlib.sha256(
+                _PENCIL_THUMB_VERSION.encode() + b"\n" + raw + str(stat.st_mtime_ns).encode()
+            ).hexdigest()[:24]
+            return svg, key
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            pass
+    saved = _find_saved(folder, screen_id, root_path)
+    meta = _read_meta(saved) if saved is not None else {}
+    if not meta:
+        planning = _planning_dir(folder, root_path)
+        meta_file = planning / f"{screen_id}.json"
+        if meta_file.is_file():
+            try:
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+                meta = data if isinstance(data, dict) else {}
+            except (OSError, json.JSONDecodeError, UnicodeError):
+                meta = {}
+    lines = _stencil_lines_for_meta(meta)
+    if not lines:
+        return None
+    try:
+        layout = _layout_from_stencil_lines(lines)
+        if not layout["records"]:
+            return None
+        doc, _anchors, _unsupported = compile_outline(layout, screen_id)
+        svg = outline_svg(doc, layout["ph"])
+    except (ValueError, KeyError, TypeError, ZeroDivisionError):
+        return None
+    stamp = str(meta.get("captured_at") or "")
+    mtime = saved.stat().st_mtime_ns if saved is not None else 0
+    key = hashlib.sha256(
+        (_PENCIL_THUMB_VERSION + "\n" + stamp + "\n" + str(mtime) + "\n" + "\n".join(lines)).encode()
+    ).hexdigest()[:24]
+    return svg, key
+
+
+def _pencil_thumb_file(folder: str, root_path: str, screen_id: str) -> tuple[Path, str] | None:
+    rendered = _render_pencil_outline(folder, root_path, screen_id)
+    if rendered is None:
+        return None
+    svg, key = rendered
+    svg_path, meta_path = _pencil_thumb_meta_path(folder, root_path, screen_id)
+    try:
+        if svg_path.is_file() and svg_path.stat().st_size > 0 and meta_path.is_file():
+            cached = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("key") == key:
+                return svg_path, key
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        pass
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = svg_path.with_suffix(".tmp.svg")
+    tmp.write_text(svg, encoding="utf-8")
+    os.replace(tmp, svg_path)
+    tmp_meta = meta_path.with_suffix(".tmp.json")
+    tmp_meta.write_text(json.dumps({"key": key, "renderer": _PENCIL_THUMB_VERSION}, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp_meta, meta_path)
+    return svg_path, key
+
+
+def pencil_thumbnail_file(workspace_id: int, screen_id: str) -> tuple[Path, str]:
+    """Revision-cached Pencil outline SVG for one saved page. Never falls back to a live capture."""
+    if not _SCREEN.fullmatch(str(screen_id or "")):
+        raise ValueError("Invalid page id.")
+    folder, root_path = _workspace_dirs(workspace_id)
+    found = _pencil_thumb_file(folder, root_path, screen_id)
+    if found is None:
+        raise LookupError("No Pencil thumbnail for that page.")
+    return found[0], "image/svg+xml"
+
+
+def _pencil_thumb_url(workspace_id: int, screen_id: str) -> str:
+    return f"/api/workflows/studio/plan-workspaces/{int(workspace_id)}/pencil-thumb/{screen_id}"
+
+
+def interface_thumbnails(workspace_id: int, folder: str, root_path: str = "") -> dict[str, dict]:
+    """Per-page Pencil outline thumbnail records, separate from real browser shots."""
+    names: list[str] = []
+    seen: set[str] = set()
+    try:
+        for name in _saved_names(folder, root_path):
+            stem = Path(name).stem
+            if _SCREEN.fullmatch(stem) and stem not in seen:
+                seen.add(stem)
+                names.append(stem)
+    except (OSError, ValueError):
+        pass
+    dirs = []
+    if str(folder or "").strip() or str(root_path or "").strip():
+        try:
+            dirs.append(_planning_dir(folder, root_path))
+        except ValueError:
+            pass
+    legacy = _legacy_dir(folder)
+    if legacy is not None:
+        dirs.append(legacy)
+    for directory in dirs:
+        scenes = directory / "scenes"
+        if not scenes.is_dir():
+            continue
+        for path in sorted(scenes.glob("*.pen")):
+            stem = path.stem
+            if _SCREEN.fullmatch(stem) and stem not in seen:
+                seen.add(stem)
+                names.append(stem)
+    result: dict[str, dict] = {}
+    for name in names[:200]:
+        found = None
+        try:
+            found = _pencil_thumb_file(folder, root_path, name)
+        except (OSError, ValueError):
+            found = None
+        if found is None:
+            result[name] = {"src": "", "status": "missing", "key": ""}
+        else:
+            key = found[1]
+            result[name] = {
+                "src": f"{_pencil_thumb_url(workspace_id, name)}?v={key}",
+                "status": "ready",
+                "key": key,
+            }
+    return result
 
 
 def interface_shot_file(workspace_id: int, screen_id: str, *, thumb: bool = False, phone: bool = False, stencil: bool = False) -> tuple[Path, str]:

@@ -91,3 +91,38 @@ def test_role_reaches_structured_runtime_context():
     context = build_development_context(root, "Review this", {}, project_folder="", autonomy_level="plan")
     assert "Your agent name is Reviewer" in context[0]["content"]
     assert "Check accessibility" in context[0]["content"]
+
+
+def test_deleting_agent_conversation_removes_roster_ghost_and_filters_orphans():
+    from distr.core import agent_groups as ag
+    from distr.gui.web.routes import chat as routes
+
+    app = FastAPI()
+    app.include_router(routes.create_routes(Path(__file__).parents[2] / "distr/gui/web/templates"), prefix="/api")
+    client = TestClient(app)
+
+    root, _ = ChatService.create_new_chat(agent_name="GhostSarah", agent_role="Helper", activate=False)
+    with get_session() as session:
+        agent_id = agent_identity(session, root)["agent_id"]
+    assert any(a["id"] == agent_id for a in ag.list_agents())
+
+    resp = client.delete(f"/api/agents/{root}?confirm={root}")
+    assert resp.status_code == 200, resp.text
+    assert not any(a["id"] == agent_id for a in ag.list_agents())
+
+    # Even if an orphaned ChatAgent row exists whose main_chat_id was already deleted,
+    # ordered_agents / list_agents must never surface it in the New Group picker.
+    with get_session() as session:
+        orphan = ChatAgent(name="DanglingGhost", main_chat_id=999999)
+        session.add(orphan)
+        session.flush()
+        orphan_id = orphan.id
+        session.commit()
+    try:
+        assert not any(a["id"] == orphan_id for a in ag.list_agents())
+    finally:
+        with get_session() as session:
+            row = session.get(ChatAgent, orphan_id)
+            if row is not None:
+                session.delete(row)
+                session.commit()

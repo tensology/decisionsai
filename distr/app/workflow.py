@@ -50,6 +50,23 @@ def _build_steps_summary(steps_data: list) -> list:
         return [{"title": s.get("title", ""), "id": s.get("id")} for s in steps_data]
 
 
+def _sweep_workflow_threads():
+    try:
+        from distr.core.workflow.thread_lifecycle import sweep_thread_states
+
+        sweep_thread_states()
+    except Exception:
+        logger.exception("Thread lifecycle sweep failed")
+    try:
+        from distr.core.workflow.development_control import sweep_idle_thread_timers
+
+        swept = sweep_idle_thread_timers()
+        if swept:
+            logger.info("Auto-paused %d idle thread timer(s): %s", len(swept), swept)
+    except Exception as sweep_err:
+        logger.warning("Thread timer sweep failed: %s", sweep_err)
+
+
 class WorkflowOrchestrationMixin:
     """Handles workflow scheduling, orchestration, and lifecycle.
 
@@ -118,20 +135,14 @@ class WorkflowOrchestrationMixin:
                     _QtTimer.singleShot(index * 2000, timer_obj, lambda item=automation: _dispatch_one_automation(item))
                 else:
                     _dispatch_one_automation(automation)
-            try:
-                from distr.core.workflow.thread_lifecycle import sweep_thread_states
-
-                sweep_thread_states()
-            except Exception:
-                logger.exception("Thread lifecycle sweep failed")
-            try:
-                from distr.core.workflow.development_control import sweep_idle_thread_timers
-
-                swept = sweep_idle_thread_timers()
-                if swept:
-                    logger.info("Auto-paused %d idle thread timer(s): %s", len(swept), swept)
-            except Exception as sweep_err:
-                logger.warning("Thread timer sweep failed: %s", sweep_err)
+            # The lifecycle sweeps scan chat JSON and open their own database
+            # sessions. Keep dispatch and Qt timers here, offload only the scans.
+            worker = getattr(self, "_maintenance_worker", None)
+            if worker is None or not worker.is_alive():
+                self._maintenance_worker = threading.Thread(
+                    target=_sweep_workflow_threads, name="workflow-maintenance", daemon=True,
+                )
+                self._maintenance_worker.start()
             # Recompute the next wake time after runs advance next_run_at (or when idle).
             apply_workflow_scheduler_timer_interval(
                 getattr(self, "workflow_scheduler_timer", None),

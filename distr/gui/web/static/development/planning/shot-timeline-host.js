@@ -2,13 +2,13 @@
 // Pure host module: receives explicit closure dependencies via `ctx` so the
 // shot timeline + shot loader subsystem stays isolated and testable.
 
-import { parseWireframe } from './wireframe.js?v=20261207-stencil-v3';
-import { pageCaptureFor } from './page-captures.js?v=20261003-sitemap-groups';
+import { parseWireframe } from './wireframe.js?v=20270114-deterministic1';
+import { pageCaptureFor } from './page-captures.js?v=20270112-pencil1';
 import { parseReferences } from './film-bible.js?v=20261207-slice3b';
 import { readSidecar, writeSidecar, slugId, updateNodeMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, layoutIface, storyboardOrder } from './iface-model.js?v=20270111-notes1';
+import { buildIfaceModel, layoutIface, storyboardOrder } from './iface-model.js?v=20270112-pencil1';
 import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20270110-lepton1';
-import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
+import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20270114-openpencil1';
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { isGenerativeContent, isMainBoardContent, readBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, sortStoryboards, readGraph } from './generative-board.js?v=20270110-lepton1';

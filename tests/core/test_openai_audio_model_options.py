@@ -22,7 +22,7 @@ from distr.core.agent.services.tts.elevenlabs_config import (
 
 
 def test_openai_tts_descriptor_is_retired_stub():
-    from distr.core.agent.services.tts.openai_descriptor import OpenAIDescriptor
+    from tests._support.openai_descriptor import OpenAIDescriptor
     from distr.core.agent.services.tts.retired_tts_descriptor import RetiredTTSProviderDescriptor
 
     desc = OpenAIDescriptor()

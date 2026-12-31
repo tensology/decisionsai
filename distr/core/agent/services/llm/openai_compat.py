@@ -1101,6 +1101,24 @@ class OpenAICompatibleLLMService(
                 system_tokens + reserve_hint + voice_min_history_tokens(),
             )
             context_window = min(model_context_window, effective_voice_cap)
+        try:
+            from distr.core.agent.working_entity_ledger import (
+                LEDGER_CONTEXT_PREFIX,
+                build_pinned_ledger_message,
+                get_active_ledger_chat_id,
+            )
+
+            ledger_cid = getattr(self, "_active_chat_id", None) or get_active_ledger_chat_id()
+            ledger_msg = build_pinned_ledger_message(ledger_cid)
+            if ledger_msg and not any(
+                LEDGER_CONTEXT_PREFIX in str(m.get("content") or "") for m in messages
+            ):
+                messages = list(messages)
+                insert_at = 1 if messages and messages[0].get("role") == "system" else 0
+                messages.insert(insert_at, ledger_msg)
+        except Exception:
+            pass
+
         selected = select_messages_for_context(
             messages,
             max_tokens=context_window,

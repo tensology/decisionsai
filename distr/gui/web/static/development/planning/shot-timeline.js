@@ -11,7 +11,7 @@ import {
 import { findClosestTimelineSnap, formatTimelineSnapTime } from './cutroom/timelineSnap.js?v=20261208-nle1';
 import { normalizeTimelineMarkers } from './cutroom/timelineMarkers.js?v=20261208-nle1';
 import { IMAGE_SEGMENT_SECONDS } from './cutroom/editor-config.js?v=20261207-timeline1';
-import { openLayerEditor, openLayerMenu, sanitizeSvgOrHtml } from './layer-editor.js?v=20261215-3d1';
+import { openLayerEditor, openLayerMenu, sanitizeSvgOrHtml } from './layer-editor.js?v=20270114-openpencil1';
 import { computeLayerTransition, renderCardInnerHtml } from './cutroom-icons.js?v=20261215-elements1';
 import { BIN_FILTERS, buildMediaLayer, compatibleTracksForKind, defaultMediaDuration, mediaItemMatchesFilter, normalizeMediaItem, thumbnailKindFor, uploadCategoryFor, waveformSvgFromPeaks } from './cutroom/mediaBin.js?v=20261229-media-bin1';
 

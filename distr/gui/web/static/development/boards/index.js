@@ -1,6 +1,6 @@
 // Owns boards rendering, interactions, and private view state.
 import { bindFileDropZone, collectNoteEdits, flattenNote, noteChanged, noteFieldsHtml, parseNoteJson, serializeNote } from '../shared/ticket-modal.js?v=20261102-proposal-files';
-import { createProductionBoard } from './production.js?v=20261214-cutroom2';
+import { createProductionBoard } from './production.js?v=20270114-deterministic1';
 export function createBoards({ context, actions, el }) {
     const productionBoard = createProductionBoard({
         api: actions.api,

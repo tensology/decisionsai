@@ -10,17 +10,11 @@ Unlike the main pipecat voice agent, WorkflowAgent has:
 This keeps workflow execution independent from the main voice pipeline while
 still letting explicitly requested tools reach the same delivery bridges.
 """
-
 import asyncio
 import json
 import logging
 from typing import Any, Dict, List, Optional
-
 logger = logging.getLogger(__name__)
-
-# Tools that physically change the machine state — a screenshot is injected
-# automatically after each one in computer-use mode so the agent always sees
-# the result of its last action before deciding what to do next.
 _CU_ACTION_TOOLS = frozenset({
     "click_at", "double_click_at", "right_click_at",
     "click_element", "move_to_element",
@@ -28,19 +22,16 @@ _CU_ACTION_TOOLS = frozenset({
     "scroll", "drag_to", "mouse_actions",
     "focus_window", "launch_app", "set_window_bounds",
 })
-
 _CU_SUCCESS_SIGNALS = (
     "task complete", "successfully completed", "goal achieved",
     "done.", "finished.", "step complete", "all done",
     "confirmed", "logged in", "submitted", "saved",
 )
-
 _CU_STUCK_SIGNALS = (
     "i cannot", "unable to", "i'm stuck", "cannot proceed",
     "failed to complete", "don't know how", "can't find",
     "not visible", "not found on screen",
 )
-
 _CU_SYSTEM_PROMPT = """\
 You are a computer-use automation agent executing a workflow step on the user's machine.
 
@@ -53,8 +44,6 @@ RULES — read carefully:
 6. Do not explain — act. Use the tools.
 
 GOAL: {goal}"""
-
-
 class WorkflowAgent:
     """Lightweight LLM agent dedicated to a single workflow execution.
 
@@ -63,7 +52,6 @@ class WorkflowAgent:
     sends the instruction to the LLM, collects the full response, and returns
     the response text.
     """
-
     def __init__(
         self,
         settings: Optional[Dict[str, Any]] = None,
@@ -86,51 +74,36 @@ class WorkflowAgent:
         if settings is None:
             from distr.core.settings import load_settings_from_db
             settings = load_settings_from_db()
-
         self._settings = settings
         self._event_queue = event_queue if event_queue is not None else self._resolve_registered_event_queue()
         self._command_queue = command_queue
         self._confirmation_results_dict = confirmation_results_dict
-
-        # Resolve provider and model from settings
         from distr.core.llm_factory import resolve_settings_keys
         self._provider, self._model = resolve_settings_keys(settings)
-
-        # Isolated message history — never touches the main agent's messages
         self._messages: List[Dict[str, str]] = []
-
-        # Load tools (scoped to this agent, with transport queues when available)
         self._tools: list = []
         self._tools_dict: Dict[str, Any] = {}
-        # Match main-session tool availability: warm cache if startup has not run yet
-        # (isolated workflow steps, tests, or early WorkflowAgent construction).
         try:
             from distr.core.agent.tools.loader import ensure_tool_cache_warmed_if_empty
-
             ensure_tool_cache_warmed_if_empty()
         except Exception as exc:
             logger.debug("WorkflowAgent: tool cache warmup skipped: %s", exc)
         self._load_tools()
-
         self._shutdown = False
         self._computer_use_mode = False
         self._computer_use_goal = ""
-
         logger.info(
             "WorkflowAgent initialised: provider=%s model=%s tools=%d",
             self._provider, self._model, len(self._tools),
         )
-
     @staticmethod
     def _resolve_registered_event_queue():
         try:
             from distr.core.signals import get_agent_event_queue
-
             return get_agent_event_queue()
         except Exception as exc:
             logger.debug("WorkflowAgent: registered event queue unavailable: %s", exc)
             return None
-
     def enable_computer_use(self, goal: str) -> None:
         """Switch this agent into computer-use mode for a specific goal.
 
@@ -140,11 +113,6 @@ class WorkflowAgent:
         """
         self._computer_use_mode = True
         self._computer_use_goal = goal
-
-    # ------------------------------------------------------------------
-    #  Tool loading
-    # ------------------------------------------------------------------
-
     def _load_tools(self) -> None:
         """Load the same tool set the main agent uses, scoped to this agent."""
         try:
@@ -165,11 +133,6 @@ class WorkflowAgent:
             logger.warning("WorkflowAgent: failed to load tools: %s", exc)
             self._tools = []
             self._tools_dict = {}
-
-    # ------------------------------------------------------------------
-    #  Execution
-    # ------------------------------------------------------------------
-
     async def execute(self, instruction: str) -> str:
         """Execute an instruction with a full tool-call loop.
 
@@ -184,8 +147,6 @@ class WorkflowAgent:
         """
         if self._shutdown:
             raise RuntimeError("WorkflowAgent has been shut down")
-
-        # Inject system prompt on first call
         if not self._messages or self._messages[0].get("role") != "system":
             if self._computer_use_mode:
                 sys_content = _CU_SYSTEM_PROMPT.format(goal=self._computer_use_goal)
@@ -200,19 +161,15 @@ class WorkflowAgent:
                     "provide a brief summary of completed and blocked items."
                 )
             self._messages.insert(0, {"role": "system", "content": sys_content})
-
         self._messages.append({"role": "user", "content": instruction})
-
         import time
         from distr.core.project_cli_backends.progress_watch import ProgressStopped, ProgressWatch
         from distr.core.workflow.run_limits import resolve_run_limits
-
         watch = ProgressWatch(getattr(self, "_run_limits", None) or resolve_run_limits(), time.monotonic(), {})
         watch.folder = getattr(self, "_progress_folder", None)
         chat_id = getattr(self, "_progress_chat_id", None)
         self.progress_watch = watch
         max_iterations = watch.limits.tool_rounds
-
         iteration = 0
         while True:
             if self._shutdown or watch.cancellation_event.is_set():
@@ -229,11 +186,9 @@ class WorkflowAgent:
             except Exception:
                 self.last_stop_report = await watch.record_stop("crashed", chat_id)
                 raise
-
             if not tool_calls:
                 if text:
                     self._messages.append({"role": "assistant", "content": text})
-                # Computer-use: check for explicit success or stuck signals
                 if self._computer_use_mode and text:
                     tl = text.lower()
                     if any(s in tl for s in _CU_SUCCESS_SIGNALS):
@@ -243,7 +198,6 @@ class WorkflowAgent:
                         logger.warning("WorkflowAgent[CU]: stuck signal detected at iteration %d", iteration + 1)
                         return text
                 return text or "Step completed."
-
             if iteration >= max_iterations:
                 from distr.core.agent.loop_guard import record_round_limit
 

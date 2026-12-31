@@ -1,3 +1,5 @@
+import { createSceneEditorApi, mountOpenPencilEditor } from './open-pencil-editor.js?v=20270114-openpencil1';
+
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
@@ -114,6 +116,7 @@ export function mountLivePageStudio(surface, {
                     <button type="button" class="plan-live-pen-btn" data-pen-export title="Compile DOM to planning/scenes/${esc(screenId)}.pen">Export .pen</button>
                     <button type="button" class="plan-live-pen-btn" data-pen-diff title="Diff edited .pen against baseline and attach to Plan Agent">Sync .pen diff</button>
                     <button type="button" class="plan-live-pen-btn" data-pen-tokens-toggle aria-pressed="false" title="Toggle Design Tokens and Compiled Scene Tree">Tokens</button>
+                    <button type="button" class="plan-live-pen-btn" data-pen-edit title="Open the visual page editor for this scene">Edit page</button>
                 </div>` : ''}
                 ${canDiffCapture ? `<button type="button" class="plan-live-diff-btn" data-live-diff-toggle aria-pressed="false" ${beforeUrlState ? '' : 'hidden'} title="Toggle Before / After wipe comparison">Diff</button>` : ''}
                 ${canDiffCapture ? `<button type="button" class="plan-live-diff-btn${showPostTurnNudge ? ' is-nudge' : ''}" data-live-diff-recapture title="Archive current shot as Before, recapture, and open Before / After diff">${showPostTurnNudge ? 'Agent done · Recapture &amp; Diff' : 'Recapture &amp; Diff'}</button>` : ''}
@@ -124,6 +127,7 @@ export function mountLivePageStudio(surface, {
             <div class="plan-live-stage" data-viewport="${esc(studioState.viewport)}" data-source="${esc(studioState.sourceMode)}"></div>
             <aside class="plan-live-tokens-drawer" data-pen-tokens-drawer aria-label="Design tokens and scene tree" hidden></aside>
         </div>
+        <div class="plan-pen-editor-host" data-pen-editor-host hidden></div>
         <div class="plan-live-inspector" aria-label="Element inspector">
             <div class="plan-live-inspector-main" data-inspector-main>
                 <span class="plan-live-inspector-hint">Hover or click any element to inspect box tokens and source location.</span>
@@ -140,6 +144,8 @@ export function mountLivePageStudio(surface, {
     const metaEl = rootEl.querySelector('[data-live-meta]');
     const penNoticeEl = rootEl.querySelector('[data-pen-notice]');
     const penExportBtn = rootEl.querySelector('[data-pen-export]');
+    const penEditBtn = rootEl.querySelector('[data-pen-edit]');
+    const penEditorHost = rootEl.querySelector('[data-pen-editor-host]');
     const penDiffBtn = rootEl.querySelector('[data-pen-diff]');
     const penTokensToggleBtn = rootEl.querySelector('[data-pen-tokens-toggle]');
     const tokensDrawerEl = rootEl.querySelector('[data-pen-tokens-drawer]');
@@ -926,6 +932,64 @@ export function mountLivePageStudio(surface, {
         }
     };
 
+    const openSceneEditor = async () => {
+        if (!canOpenPencil || !api || !penEditorHost) return;
+        if (!penEditorHost.hidden) return;
+        penEditorHost.hidden = false;
+        penEditorHost.style.cssText = 'position:fixed;inset:0;z-index:9000;background:#0f1220;display:flex;flex-direction:column';
+        penEditorHost.innerHTML = '<div style="padding:24px;color:#e8ebf5">Loading page scene…</div>';
+        const sceneFetch = async (url, options = {}) => {
+            const path = String(url).replace(/^\/api/, '');
+            try {
+                let body = options.body;
+                if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = undefined; } }
+                const data = await api(path, { method: options.method || 'GET', body });
+                return { ok: true, status: 200, json: async () => data };
+            } catch (error) {
+                return {
+                    ok: false,
+                    status: Number(error?.status || 500),
+                    json: async () => ({ detail: error?.message || 'Request failed.', ...(error?.data || {}) }),
+                };
+            }
+        };
+        try {
+            const sceneApi = createSceneEditorApi({ baseUrl: '/api', workspaceId, screenId, fetchImpl: sceneFetch });
+            const loaded = await sceneApi.loadScene();
+            let tokens = sceneStatus?.design_tokens || {};
+            if (!sceneStatus?.design_tokens) {
+                try { const st = await api(`/workflows/studio/plan-workspaces/${encodeURIComponent(workspaceId)}/interface-shots/${encodeURIComponent(screenId)}/scene`); tokens = st?.design_tokens || tokens; } catch {}
+            }
+            penEditorHost.innerHTML = '';
+            mountOpenPencilEditor(penEditorHost, {
+                scene: loaded.scene,
+                revision: loaded.revision,
+                tokens,
+                api: sceneApi,
+                onSaved: async () => {
+                    showPenNotice('Page scene saved');
+                    try {
+                        const st = await api(`/workflows/studio/plan-workspaces/${encodeURIComponent(workspaceId)}/interface-shots/${encodeURIComponent(screenId)}/scene`);
+                        sceneStatus = st;
+                        if (tokensDrawerOpen) renderTokensDrawer();
+                    } catch {}
+                },
+                onClose: () => {
+                    penEditorHost.hidden = true;
+                    penEditorHost.innerHTML = '';
+                    penEditorHost.style.cssText = '';
+                },
+            });
+        } catch (err) {
+            penEditorHost.innerHTML = `<div style="padding:24px;color:#fca5a5">${esc(err?.message || 'Could not open the page editor.')} <button type="button" class="header-button" data-pen-editor-close>Close</button></div>`;
+            penEditorHost.querySelector('[data-pen-editor-close]')?.addEventListener('click', () => {
+                penEditorHost.hidden = true;
+                penEditorHost.innerHTML = '';
+                penEditorHost.style.cssText = '';
+            });
+        }
+    };
+
     const triggerSceneDiff = async () => {
         if (!canOpenPencil) return;
         if (penDiffBtn) {
@@ -961,6 +1025,7 @@ export function mountLivePageStudio(surface, {
     };
 
     if (penExportBtn) penExportBtn.onclick = () => triggerExportScene();
+    if (penEditBtn) penEditBtn.onclick = () => openSceneEditor();
     if (penDiffBtn) penDiffBtn.onclick = () => triggerSceneDiff();
     if (penTokensToggleBtn) {
         penTokensToggleBtn.onclick = () => {

@@ -384,6 +384,23 @@
                         <!-- Real 3D WebGL mesh mounted here -->
                     </div>
                     <div class="flex flex-wrap items-center justify-center gap-2">
+                        <select id="char3d_pose_select" aria-label="Character pose"
+                                class="rounded-md border border-[#565869] bg-[#0d1117] px-3 py-1.5 text-sm text-white focus:outline-none focus:border-[#10a37f] cursor-pointer">
+                            <option value="idle">Idle</option>
+                            <option value="talking">Talking</option>
+                            <option value="tts_response">TTS response</option>
+                            <option value="hands_free_listening">Hands-free listening</option>
+                            <option value="ptt_active">Push-to-talk</option>
+                            <option value="dictation">Dictation</option>
+                            <option value="ticket_dictation">Ticket dictation</option>
+                            <option value="recording_action">Recording action</option>
+                            <option value="file_drop_success">File drop success</option>
+                            <option value="running_action">Running action</option>
+                            <option value="running_step_runner">Step runner</option>
+                            <option value="snippet_copied">Snippet copied</option>
+                            <option value="thinking">Thinking</option>
+                            <option value="needs_attention">Needs attention</option>
+                        </select>
                         <button type="button" id="char3d_test_voice_btn" aria-pressed="false"
                                 class="px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] bg-[#0d1117] text-[#ececf1] hover:border-[#7a7c8c] transition-colors">
                             Preview voice

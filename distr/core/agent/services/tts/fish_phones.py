@@ -1,9 +1,10 @@
-"""Optional local English phone recognition for Hayley's Fish Audio playback."""
+"""Optional local English phone recognition for avatar Fish Audio playback."""
 from __future__ import annotations
 
 import asyncio
 from functools import lru_cache
 import logging
+from time import monotonic
 from pathlib import Path
 
 import numpy as np
@@ -26,10 +27,21 @@ def _session():
 
 
 def _enabled():
+    """Return the target folder or False for a mouthless skin."""
     if not MODEL.is_file():
         return False
     from distr.core.settings import load_settings_from_db
-    return load_settings_from_db().get("selected_oracle") == "hayley"
+    from distr.core.paths import AVATARS_DIR
+    from distr.core.skin_discovery import get_skin_by_name
+    skin = load_settings_from_db().get("selected_oracle")
+    if not skin or Path(skin).name != skin:
+        return False
+    result = get_skin_by_name(AVATARS_DIR, skin)
+    if result:
+        config = result[1]
+        if config.type == "3d" or (config.lip_sync and config.lip_sync.enabled):
+            return skin
+    return False
 
 
 def _intervals(ids, duration):
@@ -73,11 +85,13 @@ def recognize(pcm, rate):
 
 async def timed_frames(stream, rate, cancelled):
     """Preserve transport frames and stamp each block's first frame with local timing."""
+    model_ready = MODEL.is_file()
     try:
-        active = await asyncio.to_thread(_enabled)
+        active = await asyncio.to_thread(_enabled) if model_ready else False
     except Exception:
         logger.warning("Fish phone settings unavailable", exc_info=True)
         active = False
+    last_check = monotonic()
     history = b""
     pending = []
     # Keep context on both sides, but emit each source sample exactly once.
@@ -85,6 +99,21 @@ async def timed_frames(stream, rate, cancelled):
     async for frame in stream:
         if cancelled():
             return
+        if model_ready and (monotonic() - last_check) >= 0.5:
+            last_check = monotonic()
+            try:
+                now_active = await asyncio.to_thread(_enabled)
+                if now_active != active:
+                    active = now_active
+                    if pending:
+                        for item in pending:
+                            if cancelled():
+                                return
+                            yield item
+                        pending.clear()
+                    history = b""
+            except Exception:
+                pass
         if not active:
             yield frame
             continue
@@ -114,7 +143,7 @@ async def timed_frames(stream, rate, cancelled):
                     phones.append((cursor - start, stop - start, "."))
                 if phones:
                     pending[0].avatar_phones = phones
-                    pending[0].avatar_phone_skin = "hayley"
+                    pending[0].avatar_phone_skin = active
             except Exception:
                 logger.warning("Fish phone recognition failed, using audio levels", exc_info=True)
                 active = False

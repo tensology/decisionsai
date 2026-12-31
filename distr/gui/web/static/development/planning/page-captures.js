@@ -35,10 +35,24 @@ function liveShotSet(workspace) {
     return { pages, byRoute };
 }
 
+function pencilThumbSet(workspace) {
+    const rows = workspace?.interface_thumbnails;
+    if (!rows || typeof rows !== 'object') return {};
+    const out = {};
+    for (const [name, meta] of Object.entries(rows)) {
+        if (!meta || meta.status !== 'ready' || !meta.src) continue;
+        out[name] = { src: meta.src, key: meta.key || '', status: 'ready', label: 'Pencil draft' };
+    }
+    return out;
+}
+
 export function pageCaptureFor(workspace) {
     const live = liveShotSet(workspace);
+    const pencil = pencilThumbSet(workspace);
+    for (const [name, page] of Object.entries(live.pages)) if (pencil[name]) page.pencil = pencil[name];
+    if (Object.keys(pencil).length) live.pencil = pencil;
     if (workspace?.interface_outlines && Object.keys(workspace.interface_outlines).length)
         live.outlines = workspace.interface_outlines;
-    if (!Object.keys(live.pages).length && !live.outlines) return null;
+    if (!Object.keys(live.pages).length && !live.outlines && !live.pencil) return null;
     return live;
 }

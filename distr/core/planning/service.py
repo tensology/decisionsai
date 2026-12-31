@@ -909,8 +909,11 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
             row["image"] = iface_shots._image_url(int(workspace_id), name)
             row["thumb"] = row["image"] + "?thumb=1"
         payload["interface_shots"] = shots
+        payload["interface_thumbnails"] = iface_shots.interface_thumbnails(
+            int(workspace_id), folder, payload.get("root_path") or "")
     except Exception:
         payload["interface_shots"] = {}
+        payload["interface_thumbnails"] = {}
     try:
         from distr.core.planning.open_pencil_sync import staged_outlines
         outlines = staged_outlines(payload.get("project_id"))

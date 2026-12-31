@@ -15,13 +15,11 @@ Domain-specific behaviour is composed from separate mixins:
 - FastActionMixin      (fast_action_mixin.py) — fast action execution, read-this, clipboard
 - TelegramMixin        (telegram_mixin.py) — telegram flag propagation, response emission
 """
-
 import json
 import logging
 import re
 import time
 from typing import Optional
-
 from distr.core.signals import signal_manager
 from distr.core.agent.services.llm.text_utils import clean_text_for_tts
 from distr.core.agent.services.llm.reflection import SelfReflectionMixin
@@ -31,11 +29,7 @@ from .mixins.telegram import TelegramMixin
 from .mixins.tool_wiring import ToolWiringMixin
 from .mixins.context_prompt import ContextPromptMixin
 from .mixins.turn_activation import TurnActivationMixin
-
 logger = logging.getLogger(__name__)
-
-# Fast-tool matcher runs tools immediately (before the LLM). These tools return
-# user-facing prose — show the real result instead of the generic "Done" stub.
 _FAST_MATCH_TOOLS_SHOW_FULL_RESULT = frozenset({
     "board_notes",
     "developer_context",
@@ -46,8 +40,6 @@ _FAST_MATCH_TOOLS_SHOW_FULL_RESULT = frozenset({
     "switch_project",
     "system_info",
 })
-
-
 class LLMSharedMixin(
     SelfReflectionMixin,
     VoiceDictationMixin,
@@ -70,14 +62,11 @@ class LLMSharedMixin(
     - _hands_free_before_dictation
     - set_hands_free(enabled)
     """
-
     def _get_provider_name(self) -> str:
         """Return the provider name for chat persistence. Inferred from class name."""
         return self.__class__.__name__.replace("LLMService", "")
-
     def _last_user_text_for_failover(self) -> str:
         from distr.core.agent.services.llm.oracle_context import strip_rag_block
-
         for message in reversed(getattr(self, "_messages", []) or []):
             if message.get("role") != "user":
                 continue
@@ -88,7 +77,6 @@ class LLMSharedMixin(
                 )
             return strip_rag_block(str(content or "")).strip()
         return ""
-
     def _try_provider_failover(self, exc):
         """Hand a provider-down turn to the next keyed provider.
 
@@ -157,12 +145,10 @@ class LLMSharedMixin(
         if not handled:
             return False, provider_down_notice(provider, model, exc, None)
         return True, notice
-
     def _post_provider_notice(self, notice: str) -> None:
         """Show the provider-down notice once (per provider, per 30 minutes)."""
         try:
             from distr.core.provider_failover import classify_provider_error, should_emit_notice
-
             if not should_emit_notice(self._get_provider_name(), classify_provider_error(notice) or "notice"):
                 return
         except Exception:
@@ -171,13 +157,9 @@ class LLMSharedMixin(
             if self.chat_manager:
                 current_chat = self.chat_manager.get_current_chat()
                 if current_chat:
-                    # Not final: the replay on the backup provider is still coming.
-                    # A final save here closed the turn with only the notice, so API
-                    # and remote callers got "switched provider" instead of an answer.
                     self.chat_manager.add_assistant_message(current_chat, notice, is_final=False)
                     try:
                         from distr.core.agent.tool_audit import record_tool_execution
-
                         record_tool_execution(
                             int(current_chat), "provider_failover", notice, "completed",
                             instruction_hint="Switched model provider", chat_visible=True,
@@ -192,18 +174,15 @@ class LLMSharedMixin(
                 self.event_queue.put(("provider_down_notice", {"notice": notice, "chat_id": chat_id}), block=False)
             except Exception:
                 pass
-
     async def _surface_model_error(self, exc, operation: str = "generate a response") -> str:
         """Show model/provider failures in chat; speak a short human line only."""
         from distr.core.agent.libs import ErrorFrame, TextFrame
         from distr.core.llm_errors import format_model_error, format_model_error_for_tts
         from distr.core.agent.services.llm.text_utils import clean_text_for_tts
-
         handled, notice = self._try_provider_failover(exc)
         if handled:
             self._post_provider_notice(notice)
             return ""
-
         self._last_turn_failed = True
         msg = notice or format_model_error(
             exc,
@@ -245,27 +224,19 @@ class LLMSharedMixin(
         if getattr(self, "_is_telegram_request", False):
             self._telegram_fallback_text = msg
         return msg
-
     def _build_tool_index_async(self):
         """Build the semantic tool retriever index in a background thread."""
         from distr.core.agent.tool_retriever import build_index_async
-
         tools = getattr(self, '_tools', None)
         if not tools:
             return
-
         build_index_async(list(tools))
-
-        # Wire RequestToolTool callback now that _tools_dict is populated
         self._wire_request_tool_callback()
-
-
     def _chat_project_id(self, chat_id) -> int | None:
         if not chat_id:
             return None
         try:
             from distr.core.db import Chat, get_session
-
             with get_session() as session:
                 chat = session.get(Chat, int(chat_id))
                 if chat is None:
@@ -279,7 +250,6 @@ class LLMSharedMixin(
         except Exception:
             logger.debug("Could not resolve chat project", exc_info=True)
         return None
-
     def _ground_state_question(self, text: str, user_message_content: str) -> str:
         """Call the read-only Development tools before answering a state question."""
         try:
@@ -300,12 +270,10 @@ class LLMSharedMixin(
             return user_message_content
         self._last_state_grounding = grounding
         return grounding.to_prompt_block(user_message_content)
-
     def _apply_plan_step(self, text: str, user_message_content: str) -> str:
         """Ask for a short numbered plan first when the request has several steps."""
         try:
             from distr.core.agent.plan_step import with_plan_step
-
             content, planned = with_plan_step(text, user_message_content)
         except Exception:
             logger.debug("Plan step skipped", exc_info=True)
@@ -320,10 +288,8 @@ class LLMSharedMixin(
                 except Exception:
                     pass
         return content
-
     def _ground_surface_conversation(self, text: str, content: str) -> str:
         from distr.core.agent.services.llm.oracle_context import RAG_HEADER, USER_REQUEST_MARKER, history_surface
-
         surface = history_surface(text)
         manager = getattr(self, "chat_manager", None)
         if not surface or not manager:
@@ -344,25 +310,20 @@ class LLMSharedMixin(
         if content.startswith(RAG_HEADER) and USER_REQUEST_MARKER in content:
             return content.replace(RAG_HEADER, RAG_HEADER + "\n" + history, 1)
         return RAG_HEADER + "\n" + history + USER_REQUEST_MARKER + content
-
     def _maybe_inject_rag_context(self, text: str) -> str:
         """When a local RAG index exists, prepend retrieved context for chat replies."""
         clean = str(text or "").strip()
         if not clean or len(clean.split()) < 3:
             return clean
-        # MemPalace path when flag ON (LlamaIndex store left intact for rollback).
         try:
             from distr.core.mempalace.wiring import prefer_read_rag_context
-
             from distr.core.agent.services.llm.oracle_context import (
                 RAG_HEADER, USER_REQUEST_MARKER, filter_rag_snippets,
             )
-
             mp_ctx = prefer_read_rag_context(clean)
             if not mp_ctx:
                 try:
                     from distr.core.mempalace.wiring import _enabled as _mempalace_enabled
-
                     enabled = _mempalace_enabled(None)
                 except Exception:
                     enabled = False
@@ -387,7 +348,6 @@ class LLMSharedMixin(
         try:
             from pathlib import Path as _Path
             from distr.core.agent.services.rag.integration import query_rag
-
             index_path = _Path("./llama_index_storage")
             if not index_path.exists() or not any(index_path.iterdir()):
                 return clean
@@ -407,7 +367,6 @@ class LLMSharedMixin(
                 if label:
                     source_bits.append(str(label))
             from distr.core.agent.services.llm.oracle_context import RAG_HEADER
-
             block = RAG_HEADER + "\n" + (answer[:2500] if answer else "(context snippets)")
             if source_bits:
                 block += "\nSources: " + ", ".join(source_bits)
@@ -416,9 +375,7 @@ class LLMSharedMixin(
         except Exception:
             logger.debug("RAG auto-query skipped", exc_info=True)
             return clean
-
     def _try_route_work_intake(self, text: str, *, source: str = "web") -> bool:
-
         """Route work-intent utterances through WorkIntake (voice/oracle front door).
 
         Typed Chat already hits WorkIntake in the desktop signal bridge. Oracle/PTT
@@ -430,14 +387,12 @@ class LLMSharedMixin(
             return False
         try:
             from distr.core.agent.services.llm.fast_action_detector import is_direct_action_playback
-
             if is_direct_action_playback(clean):
                 return False
         except Exception:
             logger.debug("Direct action playback preflight failed", exc_info=True)
         try:
             from distr.core.work_intake import WorkIntake, get_work_intake_service
-
             chat_id = None
             project_hint = ""
             metadata: dict = {}
@@ -450,7 +405,6 @@ class LLMSharedMixin(
                 metadata["chat_id"] = int(chat_id)
                 try:
                     from distr.core.db import Chat, get_session
-
                     with get_session() as session:
                         chat = session.get(Chat, int(chat_id))
                         if chat is not None and getattr(chat, "project_id", None):
@@ -458,7 +412,6 @@ class LLMSharedMixin(
                             metadata["active_project_id"] = int(chat.project_id)
                 except Exception:
                     logger.debug("Agent work-intake project lookup failed", exc_info=True)
-
             intake = WorkIntake(
                 source=source,
                 user_text=clean,
@@ -495,10 +448,8 @@ class LLMSharedMixin(
         except Exception:
             logger.exception("Agent WorkIntake routing failed; continuing conversational path")
             return False
-
     def _recent_user_texts(self, limit: int = 4) -> list[str]:
         from distr.core.agent.services.llm.oracle_context import strip_rag_block
-
         texts: list[str] = []
         for message in reversed(getattr(self, "_messages", []) or []):
             if message.get("role") != "user":
@@ -509,13 +460,11 @@ class LLMSharedMixin(
             if len(texts) >= limit:
                 break
         return list(reversed(texts))
-
     def _defer_anaphoric_fast_action(self, fast_action, text: str) -> bool:
         """Send "read it" to the model when "it" is a thread/message, not the clipboard."""
         try:
             from distr.core.agent.anaphora import should_defer_clipboard_read
             from distr.core.agent.services.llm.fast_action_detector import ActionType
-
             if fast_action is None or fast_action.action_type not in {ActionType.CLIPBOARD_READ, ActionType.CLIPBOARD_GET}:
                 return False
             history = self._recent_user_texts()
@@ -531,21 +480,17 @@ class LLMSharedMixin(
             self._anaphora_referent = referent
             messages = getattr(self, "_messages", None) or []
             from distr.core.agent.services.llm.oracle_context import strip_rag_block
-
             if (
                 messages
                 and messages[-1].get("role") == "user"
                 and isinstance(messages[-1].get("content"), str)
                 and strip_rag_block(messages[-1]["content"]).strip() == clean
             ):
-                # The user turn is already queued for the model: add the hint now.
                 from distr.core.agent.anaphora import referent_hint
-
                 messages[-1]["content"] = messages[-1]["content"].rstrip() + "\n\n" + referent_hint(referent)
                 self._anaphora_referent = ""
             return True
         return False
-
     def _should_defer_type_text_fast_action(self, fast_action, text: str) -> bool:
         """Debounce type_text FAs so partial/growing ASR utterances do not double-fire.
 
@@ -554,17 +499,14 @@ class LLMSharedMixin(
         to a suffix delta when a longer transcript supersedes a recently typed prefix.
         """
         from distr.core.agent.services.llm.fast_action_detector import ActionType
-
         if fast_action is None or fast_action.action_type != ActionType.TYPE_TEXT:
             return False
         clean = str(text or "").strip()
         if not clean:
             return True
-
         tool_args = getattr(fast_action, "tool_args", {}) or {}
         if tool_args.get("source") == "clipboard" or tool_args.get("press_enter"):
             return False
-
         # Very short unpunctuated fragments are often mid-utterance ASR slices —
         # skip FA only (caller should continue without treating as handled).
         has_delimiter = bool(re.search(r'["\u201c\u201d\'\u2018\u2019<>]', clean))
