@@ -54,6 +54,12 @@ def register_routes(router, templates):
         assistant_language = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
         artifact_language = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
         remote_controls_side = normalize_remote_controls_side(settings.get("remote_controls_side"))
+        from distr.core.services.settings_service import normalize_remote_preferences
+        remote_preferences = normalize_remote_preferences(
+            settings.get("remote_preferences"),
+            dictation_mode_fallback=settings.get("remote_dictation_mode"),
+        )
+        remote_dictation_mode = remote_preferences["dictation_mode"]
 
         # Prefer tts_provider (canonical id from chat create / agent) then voice_provider (may be display text)
         _raw_vp = settings.get("tts_provider") or settings.get("voice_provider") or "kokoro"
@@ -75,6 +81,8 @@ def register_routes(router, templates):
             "assistant_language": assistant_language,
             "artifact_language": artifact_language,
             "remote_controls_side": remote_controls_side,
+            "remote_dictation_mode": remote_dictation_mode,
+            "remote_preferences": remote_preferences,
             "supported_languages": list_supported_languages(),
             "seasonal_composer_theme": settings.get("seasonal_composer_theme") or "auto",
             "queue_auto_archive_every": (
@@ -197,6 +205,8 @@ def register_routes(router, templates):
             assistant_language=body.assistant_language,
             artifact_language=body.artifact_language,
             remote_controls_side=body.remote_controls_side,
+            remote_dictation_mode=body.remote_dictation_mode,
+            remote_preferences=body.remote_preferences,
         )
         return JSONResponse({
             "success": True,

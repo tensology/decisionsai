@@ -326,22 +326,127 @@ def save_general_settings(data) -> None:
         _broadcast_ui_preferences(
             ui_language=settings.get("ui_language", "en"),
             remote_controls_side=settings.get("remote_controls_side", "right"),
+            remote_dictation_mode=settings.get("remote_dictation_mode", "dictate"),
+            remote_preferences=normalize_remote_preferences(
+                settings.get("remote_preferences"),
+                dictation_mode_fallback=settings.get("remote_dictation_mode"),
+            ),
         )
 
 
-def _broadcast_ui_preferences(*, ui_language: str, remote_controls_side: str) -> None:
-    """Broadcast UI language and remote controls side to local WS and paired remote app."""
+def _normalize_remote_dictation_mode(value: Optional[str]) -> str:
+    return "mic" if str(value or "").strip().lower() == "mic" else "dictate"
+
+
+_REMOTE_PREFS_DEFAULTS: Dict[str, Any] = {
+    "dictation_mode": "dictate",
+    "ptt_as_mic": False,
+    "ptt_auto_switch_mic": True,
+    "ptt_play_speakers": False,
+    "agent_audio_enabled": True,
+    "stream_audio": False,
+    "clipboard_sync": True,
+    "rtc_quality": "high",
+    "rtc_fps": 15,
+    "stream_mode": "webrtc",
+    "stream_fps_index": 2,
+    "show_keyboard": False,
+    "all_screens": False,
+    "selected_screen": None,
+}
+_VALID_RTC_QUALITIES = {"low", "balanced", "high"}
+_VALID_RTC_FPS = {5, 10, 15, 24, 30}
+_VALID_STREAM_MODES = {"webrtc", "webp"}
+
+
+def normalize_remote_preferences(
+    raw: Any,
+    *,
+    base: Optional[Dict[str, Any]] = None,
+    dictation_mode_fallback: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Normalize remote-app preferences with strict allowlist and safe defaults."""
+    out = dict(_REMOTE_PREFS_DEFAULTS)
+    if isinstance(base, dict):
+        for key, val in base.items():
+            if key in out:
+                out[key] = val
+    if dictation_mode_fallback is not None and (not isinstance(raw, dict) or "dictation_mode" not in raw):
+        out["dictation_mode"] = _normalize_remote_dictation_mode(dictation_mode_fallback)
+    if not isinstance(raw, dict):
+        return out
+    if "dictation_mode" in raw:
+        out["dictation_mode"] = _normalize_remote_dictation_mode(raw["dictation_mode"])
+    for bool_key in (
+        "ptt_as_mic",
+        "ptt_auto_switch_mic",
+        "ptt_play_speakers",
+        "agent_audio_enabled",
+        "stream_audio",
+        "clipboard_sync",
+        "show_keyboard",
+        "all_screens",
+    ):
+        if bool_key in raw and raw[bool_key] is not None:
+            out[bool_key] = bool(raw[bool_key])
+    if "selected_screen" in raw:
+        val = raw["selected_screen"]
+        if val is None or val == "":
+            out["selected_screen"] = None
+        else:
+            try:
+                num = int(val)
+                if num > 0:
+                    out["selected_screen"] = num
+            except (TypeError, ValueError):
+                pass
+    if "rtc_quality" in raw:
+        q = str(raw["rtc_quality"] or "").strip().lower()
+        if q in _VALID_RTC_QUALITIES:
+            out["rtc_quality"] = q
+    if "rtc_fps" in raw:
+        try:
+            fps = int(raw["rtc_fps"])
+            if fps in _VALID_RTC_FPS:
+                out["rtc_fps"] = fps
+        except (TypeError, ValueError):
+            pass
+    if "stream_mode" in raw:
+        sm = str(raw["stream_mode"] or "").strip().lower()
+        if sm in _VALID_STREAM_MODES:
+            out["stream_mode"] = sm
+    if "stream_fps_index" in raw:
+        try:
+            idx = int(raw["stream_fps_index"])
+            out["stream_fps_index"] = max(0, min(7, idx))
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _broadcast_ui_preferences(
+    *,
+    ui_language: str,
+    remote_controls_side: str,
+    remote_dictation_mode: str = "dictate",
+    remote_preferences: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Broadcast UI language, remote controls side, and remote preferences to local WS and paired remote app."""
     try:
         from distr.core.i18n import get_ui_direction, normalize_language, normalize_remote_controls_side
         from distr.core.integrations.telegram import remote_chat_events
 
         lang = normalize_language(ui_language)
         side = normalize_remote_controls_side(remote_controls_side)
+        prefs = normalize_remote_preferences(remote_preferences, dictation_mode_fallback=remote_dictation_mode)
+        dictation_mode = prefs["dictation_mode"]
         payload = {
             "type": "settings_updated",
             "ui_language": lang,
             "ui_direction": get_ui_direction(lang),
             "remote_controls_side": side,
+            "remote_dictation_mode": dictation_mode,
+            "remote_preferences": prefs,
         }
         remote_chat_events.forward_topic_event("settings", payload)
         try:
@@ -362,8 +467,10 @@ def update_ui_preferences(
     assistant_language: Optional[str] = None,
     artifact_language: Optional[str] = None,
     remote_controls_side: Optional[str] = None,
+    remote_dictation_mode: Optional[str] = None,
+    remote_preferences: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Persist UI language profile and/or remote controls side and broadcast in real time."""
+    """Persist UI language profile, remote controls side, and/or remote preferences and broadcast in real time."""
     from distr.core.i18n import (
         get_ui_direction,
         normalize_language,
@@ -380,13 +487,37 @@ def update_ui_preferences(
         settings["artifact_language"] = normalize_optional_language(artifact_language, allow_auto=False)
     if remote_controls_side is not None:
         settings["remote_controls_side"] = normalize_remote_controls_side(remote_controls_side)
+
+    merged_remote_prefs = normalize_remote_preferences(
+        remote_preferences,
+        base=normalize_remote_preferences(
+            settings.get("remote_preferences"),
+            dictation_mode_fallback=settings.get("remote_dictation_mode"),
+        ),
+    )
+    if remote_dictation_mode is not None:
+        merged_remote_prefs["dictation_mode"] = _normalize_remote_dictation_mode(remote_dictation_mode)
+    if remote_preferences is not None or remote_dictation_mode is not None:
+        settings["remote_preferences"] = merged_remote_prefs
+        settings["remote_dictation_mode"] = merged_remote_prefs["dictation_mode"]
+
     save_settings_to_db(settings)
 
     lang = normalize_language(settings.get("ui_language"))
     asst_lang = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
     art_lang = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
     side = normalize_remote_controls_side(settings.get("remote_controls_side"))
-    _broadcast_ui_preferences(ui_language=lang, remote_controls_side=side)
+    prefs = normalize_remote_preferences(
+        settings.get("remote_preferences"),
+        dictation_mode_fallback=settings.get("remote_dictation_mode"),
+    )
+    dictation_mode = prefs["dictation_mode"]
+    _broadcast_ui_preferences(
+        ui_language=lang,
+        remote_controls_side=side,
+        remote_dictation_mode=dictation_mode,
+        remote_preferences=prefs,
+    )
     try:
         from distr.gui.i18n_qt import notify_qt_language_changed
 
@@ -401,6 +532,8 @@ def update_ui_preferences(
         "artifact_language": art_lang,
         "effective_artifact_language": art_lang or lang,
         "remote_controls_side": side,
+        "remote_dictation_mode": dictation_mode,
+        "remote_preferences": prefs,
     }
 
 

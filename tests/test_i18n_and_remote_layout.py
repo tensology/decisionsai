@@ -175,7 +175,9 @@ def test_preferences_namespace_etag_and_3axis_routes(monkeypatch):
     monkeypatch.setattr(
         settings_service,
         "_broadcast_ui_preferences",
-        lambda *, ui_language, remote_controls_side: broadcasts.append((ui_language, remote_controls_side)),
+        lambda *, ui_language, remote_controls_side, remote_dictation_mode="dictate", remote_preferences=None: broadcasts.append(
+            (ui_language, remote_controls_side, remote_dictation_mode, remote_preferences)
+        ),
     )
     monkeypatch.setattr("distr.core.settings.load_settings_from_db", lambda: dict(store))
 
@@ -223,7 +225,64 @@ def test_preferences_namespace_etag_and_3axis_routes(monkeypatch):
     assert saved["artifact_language"] == "en"
     assert saved["effective_artifact_language"] == "en"
     assert saved["remote_controls_side"] == "left"
-    assert broadcasts == [("es", "left")]
+    assert saved["remote_dictation_mode"] == "dictate"
+    assert broadcasts[-1][:3] == ("es", "left", "dictate")
+
+    # Remote dictation vs microphone mode and all remote preferences persist via /api/preferences and /api/general
+    r_mic = client.post(
+        "/api/preferences",
+        json={
+            "remote_dictation_mode": "mic",
+            "remote_preferences": {
+                "show_keyboard": True,
+                "selected_screen": 2,
+                "all_screens": False,
+                "rtc_quality": "balanced",
+                "rtc_fps": 24,
+                "stream_mode": "webp",
+                "stream_fps_index": 5,
+                "agent_audio_enabled": False,
+                "stream_audio": True,
+                "clipboard_sync": False,
+                "ptt_as_mic": True,
+                "ptt_auto_switch_mic": False,
+                "ptt_play_speakers": True,
+            },
+        },
+    )
+    assert r_mic.status_code == 200
+    assert r_mic.json()["remote_dictation_mode"] == "mic"
+    prefs = r_mic.json()["remote_preferences"]
+    assert prefs["dictation_mode"] == "mic"
+    assert prefs["show_keyboard"] is True
+    assert prefs["selected_screen"] == 2
+    assert prefs["all_screens"] is False
+    assert prefs["rtc_quality"] == "balanced"
+    assert prefs["rtc_fps"] == 24
+    assert prefs["stream_mode"] == "webp"
+    assert prefs["stream_fps_index"] == 5
+    assert prefs["agent_audio_enabled"] is False
+    assert prefs["stream_audio"] is True
+    assert prefs["clipboard_sync"] is False
+    assert prefs["ptt_as_mic"] is True
+    assert prefs["ptt_auto_switch_mic"] is False
+    assert prefs["ptt_play_speakers"] is True
+    assert broadcasts[-1][:3] == ("es", "left", "mic")
+
+    # Partial update preserves all other saved preferences
+    r_partial = client.post("/api/preferences", json={"remote_preferences": {"all_screens": True}})
+    assert r_partial.status_code == 200
+    r_gen = client.get("/api/general")
+    assert r_gen.status_code == 200
+    gen_prefs = r_gen.json()["remote_preferences"]
+    assert gen_prefs["all_screens"] is True
+    assert gen_prefs["show_keyboard"] is True
+    assert gen_prefs["selected_screen"] == 2
+    assert gen_prefs["rtc_quality"] == "balanced"
+    assert r_gen.json()["remote_dictation_mode"] == "mic"
+
+    r_bad_mode = client.post("/api/preferences", json={"remote_dictation_mode": "invalid"})
+    assert r_bad_mode.status_code == 422
 
     # Dynamic validation accepts Tier 1 languages and rejects unknown codes
     r_ja = client.post("/api/preferences", json={"ui_language": "ja"})

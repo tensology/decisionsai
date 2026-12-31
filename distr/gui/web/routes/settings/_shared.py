@@ -480,6 +480,8 @@ class UiPreferencesUpdate(BaseModel):
     assistant_language: Optional[str] = Field(default=None)
     artifact_language: Optional[str] = Field(default=None)
     remote_controls_side: Optional[str] = Field(default=None, pattern="^(left|right)$")
+    remote_dictation_mode: Optional[str] = Field(default=None, pattern="^(dictate|mic)$")
+    remote_preferences: Optional[Dict[str, Any]] = Field(default=None)
 
     @field_validator("ui_language")
     @classmethod
