@@ -314,3 +314,199 @@ def plan_cutroom_diff(
         "duration_delta_s": round(after["total_duration_s"] - before["total_duration_s"], 3),
         "next_content": next_content,
     }
+
+
+# ---------------------------------------------------------------------------
+# 16-T2 / 16-T3 / 16-T4: Overlays with stacking, Keyframes, and Captions
+# ---------------------------------------------------------------------------
+
+
+def upsert_overlay_layer(content: str, layer: dict[str, Any]) -> str:
+    """Persist a layered video, image, or text overlay with position, size, opacity, and z_index stacking."""
+    if not isinstance(layer, dict) or not str(layer.get("id") or "").strip():
+        raise ValueError("Overlay layer requires a non-empty id.")
+    kind = str(layer.get("kind") or "text").strip().lower()
+    if kind not in {"video", "image", "text", "captions", "audio"}:
+        raise ValueError(f"Unsupported overlay kind: {kind!r}")
+    layers = _read_json_header(content, LAYERS_PREFIX, [])
+    if not isinstance(layers, list):
+        layers = []
+    clean = dict(layer)
+    clean["id"] = str(layer["id"]).strip()
+    clean["kind"] = kind
+    clean["x"] = round(max(0.0, min(100.0, float(layer.get("x", 0.0)))), 3)
+    clean["y"] = round(max(0.0, min(100.0, float(layer.get("y", 0.0)))), 3)
+    clean["w"] = round(max(1.0, min(100.0, float(layer.get("w", 30.0)))), 3)
+    clean["h"] = round(max(1.0, min(100.0, float(layer.get("h", 20.0)))), 3)
+    clean["opacity"] = round(max(0.0, min(1.0, float(layer.get("opacity", 1.0)))), 3)
+    clean["z_index"] = int(layer.get("z_index", 0))
+    replaced = False
+    for i, existing in enumerate(layers):
+        if isinstance(existing, dict) and existing.get("id") == clean["id"]:
+            layers[i] = clean
+            replaced = True
+            break
+    if not replaced:
+        layers.append(clean)
+    layers.sort(key=lambda item: int(item.get("z_index", 0)) if isinstance(item, dict) else 0)
+    return _write_json_header(content, LAYERS_PREFIX, layers)
+
+
+def _find_layer(layers: list[dict[str, Any]], layer_id: str) -> dict[str, Any]:
+    for item in layers:
+        if isinstance(item, dict) and str(item.get("id") or "") == str(layer_id):
+            return item
+    raise LookupError(f"Layer {layer_id!r} not found.")
+
+
+def add_layer_keyframe(
+    content: str,
+    layer_id: str,
+    *,
+    time_s: float,
+    x: float | None = None,
+    y: float | None = None,
+    scale: float | None = None,
+    opacity: float | None = None,
+) -> str:
+    """Add or update a position/scale/opacity keyframe at time_s on a layer."""
+    t = round(max(0.0, float(time_s)), 4)
+    layers = _read_json_header(content, LAYERS_PREFIX, [])
+    layer = _find_layer(layers, layer_id)
+    kfs = [dict(k) for k in (layer.get("keyframes") or []) if isinstance(k, dict)]
+    entry: dict[str, Any] = {"t": t}
+    if x is not None:
+        entry["x"] = round(float(x), 3)
+    if y is not None:
+        entry["y"] = round(float(y), 3)
+    if scale is not None:
+        entry["scale"] = round(max(0.05, float(scale)), 4)
+    if opacity is not None:
+        entry["opacity"] = round(max(0.0, min(1.0, float(opacity))), 4)
+    kfs = [k for k in kfs if round(float(k.get("t", -1)), 4) != t]
+    kfs.append(entry)
+    kfs.sort(key=lambda k: float(k.get("t", 0.0)))
+    layer["keyframes"] = kfs
+    return _write_json_header(content, LAYERS_PREFIX, layers)
+
+
+def move_layer_keyframe(content: str, layer_id: str, *, from_time_s: float, to_time_s: float) -> str:
+    """Move an existing keyframe from from_time_s to to_time_s."""
+    src = round(float(from_time_s), 4)
+    dst = round(max(0.0, float(to_time_s)), 4)
+    layers = _read_json_header(content, LAYERS_PREFIX, [])
+    layer = _find_layer(layers, layer_id)
+    kfs = [dict(k) for k in (layer.get("keyframes") or []) if isinstance(k, dict)]
+    target = next((k for k in kfs if round(float(k.get("t", -1)), 4) == src), None)
+    if target is None:
+        raise LookupError(f"No keyframe at {from_time_s}s on layer {layer_id!r}.")
+    target["t"] = dst
+    kfs.sort(key=lambda k: float(k.get("t", 0.0)))
+    layer["keyframes"] = kfs
+    return _write_json_header(content, LAYERS_PREFIX, layers)
+
+
+def delete_layer_keyframe(content: str, layer_id: str, *, time_s: float) -> str:
+    """Delete a keyframe at time_s from a layer."""
+    target_t = round(float(time_s), 4)
+    layers = _read_json_header(content, LAYERS_PREFIX, [])
+    layer = _find_layer(layers, layer_id)
+    kfs = [dict(k) for k in (layer.get("keyframes") or []) if isinstance(k, dict)]
+    kept = [k for k in kfs if round(float(k.get("t", -1)), 4) != target_t]
+    if len(kept) == len(kfs):
+        raise LookupError(f"No keyframe at {time_s}s on layer {layer_id!r}.")
+    layer["keyframes"] = kept
+    return _write_json_header(content, LAYERS_PREFIX, layers)
+
+
+def interpolate_layer_keyframes(layer: dict[str, Any], time_s: float) -> dict[str, float]:
+    """Linearly interpolate x, y, scale, and opacity at time_s across a layer's keyframes."""
+    base = {
+        "x": float(layer.get("x", 0.0)),
+        "y": float(layer.get("y", 0.0)),
+        "scale": float(layer.get("scale", 1.0)),
+        "opacity": float(layer.get("opacity", 1.0)),
+    }
+    kfs = sorted(
+        (k for k in (layer.get("keyframes") or []) if isinstance(k, dict) and k.get("t") is not None),
+        key=lambda k: float(k["t"]),
+    )
+    if not kfs:
+        return base
+    t = float(time_s)
+    result = dict(base)
+    for prop in ("x", "y", "scale", "opacity"):
+        pts = [(float(k["t"]), float(k[prop])) for k in kfs if k.get(prop) is not None]
+        if not pts:
+            continue
+        if t <= pts[0][0]:
+            result[prop] = round(pts[0][1], 4)
+            continue
+        if t >= pts[-1][0]:
+            result[prop] = round(pts[-1][1], 4)
+            continue
+        for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+            if t0 <= t <= t1:
+                frac = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+                result[prop] = round(v0 + (v1 - v0) * frac, 4)
+                break
+    return result
+
+
+def _fmt_vtt_ts(seconds: float) -> str:
+    ms = max(0, int(round(float(seconds) * 1000)))
+    hrs, rem = divmod(ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, msec = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d}.{msec:03d}"
+
+
+def update_caption_cues_and_style(
+    content: str,
+    layer_id: str,
+    *,
+    cues: list[dict[str, Any]] | None = None,
+    style: dict[str, Any] | None = None,
+) -> str:
+    """Persist edited caption cue timing and style on a captions layer without modifying source files."""
+    layers = _read_json_header(content, LAYERS_PREFIX, [])
+    layer = _find_layer(layers, layer_id)
+    if cues is not None:
+        clean_cues = []
+        for cue in cues:
+            start = max(0.0, float(cue["start"]))
+            end = max(start + 0.05, float(cue["end"]))
+            text = str(cue.get("text") or "").strip()
+            if not text:
+                raise ValueError("Caption cue text cannot be empty.")
+            clean_cues.append({"start": round(start, 3), "end": round(end, 3), "text": text})
+        clean_cues.sort(key=lambda c: c["start"])
+        layer["cues"] = clean_cues
+    if style is not None:
+        clean_style = dict(layer.get("caption_style") or {})
+        for k in ("font_size", "color", "bg_color", "position", "font_family"):
+            if k in style and style[k] is not None:
+                clean_style[k] = style[k]
+        layer["caption_style"] = clean_style
+    return _write_json_header(content, LAYERS_PREFIX, layers)
+
+
+def render_caption_vtt(layer: dict[str, Any]) -> str:
+    """Render a captions layer's cues and style into a WebVTT document."""
+    lines = ["WEBVTT", ""]
+    style = layer.get("caption_style") if isinstance(layer.get("caption_style"), dict) else {}
+    if style:
+        css_parts = []
+        if style.get("color"):
+            css_parts.append(f"color: {style['color']};")
+        if style.get("bg_color"):
+            css_parts.append(f"background-color: {style['bg_color']};")
+        if style.get("font_size"):
+            css_parts.append(f"font-size: {style['font_size']}px;")
+        if css_parts:
+            lines.extend(["STYLE", f"::cue {{ {' '.join(css_parts)} }}", ""])
+    for cue in layer.get("cues") or []:
+        lines.append(f"{_fmt_vtt_ts(cue['start'])} --> {_fmt_vtt_ts(cue['end'])}")
+        lines.append(str(cue["text"]))
+        lines.append("")
+    return "\n".join(lines)

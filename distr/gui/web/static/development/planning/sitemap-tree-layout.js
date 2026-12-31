@@ -59,41 +59,119 @@ export function buildSitemapTree(model) {
         .sort((a, b) => edgePriority(b) - edgePriority(a));
 
     const assignedParent = new Map();
-    for (const e of sortedEdges) {
-        const fromNode = byKey.get(e.from);
-        const toNode = byKey.get(e.to);
+    const assignParent = (fromKey, toKey, reason = 'edge') => {
+        if (!fromKey || !toKey || fromKey === toKey) return false;
+        const fromNode = byKey.get(fromKey);
+        const toNode = byKey.get(toKey);
+        if (!fromNode || !toNode) return false;
         // Keep staff/admin entry points separately rooted from public/customer pages.
-        if (isStaffNode(toNode) !== isStaffNode(fromNode)) continue;
-        if (assignedParent.has(e.to)) {
-            if (assignedParent.get(e.to) !== e.from) {
-                const list = competingParents.get(e.to) || [];
-                if (!list.includes(e.from)) list.push(e.from);
-                competingParents.set(e.to, list);
+        if (isStaffNode(toNode) !== isStaffNode(fromNode)) return false;
+        if (assignedParent.has(toKey)) {
+            if (assignedParent.get(toKey) !== fromKey && reason === 'edge') {
+                const list = competingParents.get(toKey) || [];
+                if (!list.includes(fromKey)) list.push(fromKey);
+                competingParents.set(toKey, list);
             }
-            continue;
+            return false;
         }
-        // Break immediate cycles via reachability check from e.to to e.from
-        const stack = [e.to];
+        // Break immediate cycles via reachability check from toKey to fromKey
+        const stack = [toKey];
         const visited = new Set();
-        let createsCycle = false;
         while (stack.length) {
             const cur = stack.pop();
-            if (cur === e.from) { createsCycle = true; break; }
+            if (cur === fromKey) return false;
             if (visited.has(cur)) continue;
             visited.add(cur);
             for (const ch of childrenMap.get(cur) || []) stack.push(ch);
         }
-        if (createsCycle) continue;
-        childrenMap.get(e.from).push(e.to);
-        assignedParent.set(e.to, e.from);
-        indegree.set(e.to, (indegree.get(e.to) || 0) + 1);
+        childrenMap.get(fromKey).push(toKey);
+        assignedParent.set(toKey, fromKey);
+        indegree.set(toKey, (indegree.get(toKey) || 0) + 1);
+        return true;
+    };
+
+    for (const e of sortedEdges) {
+        assignParent(e.from, e.to, 'edge');
     }
 
     for (const n of nodes) {
         n.branch = sitemapBranch({ route: String(n.route || ''), access: String(n.access || n.authZone || '') });
+    }
+
+    // Secondary parentage when explicit hierarchy edges are absent:
+    // 1. Canonical route-prefix parent (e.g. /shop/orders -> /shop/orders/:id, /blog -> /blog/:slug)
+    // 2. Verified commerce/account journey pairs (Category -> Product, Basket -> Checkout, Profile -> Orders/Returns)
+    // 3. Observed in-branch link edges (never crossing staff/public boundary or attaching to Home)
+    const byNormRoute = new Map();
+    for (const n of nodes) {
+        const r = String(n.route || '').replace(/\/+$/, '') || (n.route ? '/' : '');
+        if (r && !byNormRoute.has(r)) byNormRoute.set(r, n);
+    }
+    const routeParentCandidates = (route) => {
+        const clean = String(route || '').replace(/\/+$/, '');
+        if (!clean || clean === '/') return [];
+        const parts = clean.split('/').filter(Boolean);
+        const out = [];
+        for (let i = parts.length - 1; i >= 1; i -= 1) {
+            out.push('/' + parts.slice(0, i).join('/'));
+        }
+        return out;
+    };
+    const JOURNEY_PARENT_RULES = [
+        { child: /^\/catalogue\/:/, parents: ['/category/:ids/*', '/category', '/shop'] },
+        { child: /^\/shop\/checkout(\/|$)/, parents: ['/shop/checkout', '/shop/basket', '/cart'] },
+        { child: /^\/shop\/basket\/(success|failed)$/, parents: ['/shop/basket', '/shop/checkout'] },
+        { child: /^\/shop\/quote$/, parents: ['/shop/basket', '/shop/checkout'] },
+        { child: /^\/shop\/orders$/, parents: ['/account/profile', '/account'] },
+        { child: /^\/shop\/order$/, parents: ['/shop/orders'] },
+        { child: /^\/shop\/returns$/, parents: ['/account/profile', '/shop/orders'] },
+        { child: /^\/account\/(valuecard|payment-methods|change-email|change-password)$/, parents: ['/account/profile', '/account'] },
+        { child: /^\/change-email\/confirm\//, parents: ['/account/change-email'] },
+    ];
+    for (const n of nodes) {
+        if (assignedParent.has(n.key) || n.route === '/') continue;
+        const clean = String(n.route || '').replace(/\/+$/, '');
+        let matched = false;
+        for (const cand of routeParentCandidates(clean)) {
+            const p = byNormRoute.get(cand);
+            if (p && p.key !== n.key && assignParent(p.key, n.key, 'route-prefix')) {
+                matched = true;
+                break;
+            }
+        }
+        if (matched) continue;
+        for (const rule of JOURNEY_PARENT_RULES) {
+            if (!rule.child.test(clean)) continue;
+            for (const pRoute of rule.parents) {
+                const p = byNormRoute.get(pRoute);
+                if (p && p.key !== n.key && assignParent(p.key, n.key, 'journey-rule')) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) break;
+        }
+    }
+    // Observed non-chrome links within the same branch (e.g. Login -> Register / Forgot password)
+    for (const e of edges) {
+        if (e.chrome || !e.from || !e.to || assignedParent.has(e.to)) continue;
+        const fromNode = byKey.get(e.from);
+        const toNode = byKey.get(e.to);
+        if (!fromNode || !toNode || fromNode.route === '/' || toNode.route === '/') continue;
+        if (fromNode.branch && fromNode.branch === toNode.branch) {
+            assignParent(e.from, e.to, 'branch-link');
+        }
+    }
+
+    for (const n of nodes) {
         const competing = competingParents.get(n.key);
         if (competing?.length) n.competingParents = competing;
         else delete n.competingParents;
+        if (!assignedParent.has(n.key) && n.route !== '/' && !isStaffNode(n)) {
+            n.unresolvedParentReason = 'Top-level entry in section (no explicit parent menu or route prefix)';
+        } else {
+            delete n.unresolvedParentReason;
+        }
     }
 
     const roots = nodes
@@ -215,36 +293,61 @@ function countVisibleNodes(tree, hiddenKeys) {
     return 1 + (tree.children || []).reduce((acc, child) => acc + countVisibleNodes(child, hiddenKeys), 0);
 }
 
+const SECTION_ORDER = [
+    'Catalogue',
+    'Shopping',
+    'Customer account',
+    'Public website',
+    'Support',
+    'Authentication',
+    'Administration',
+    'Other pages',
+];
+
+function sectionPriority(tree) {
+    const route = String(tree?.node?.route || '').replace(/\/+$/, '');
+    const keyRoutes = ['/category/:ids/*', '/shop/basket', '/shop/checkout', '/account/profile', '/shop/orders', '/login', '/contact', '/blog', '/admin'];
+    const idx = keyRoutes.indexOf(route);
+    return idx >= 0 ? idx : 100 + route.split('/').length;
+}
+
 function buildSections(forest) {
     const homeTree = forest.find(tree => tree.node.route === '/') || null;
-    if (!homeTree) {
-        const connected = forest.filter(tree => tree.children.length > 0);
-        const detached = forest.filter(tree => tree.children.length === 0);
-        const sections = [];
-        for (const tree of connected) {
-            sections.push({ id: `section-${tree.node.key}`, label: tree.node.section || tree.node.label || 'Section', trees: [tree] });
-        }
-        if (detached.length || !sections.length) {
-            sections.push({ id: 'section-other', label: 'Other pages', trees: detached.length ? detached : forest });
-        }
-        return sections;
-    }
-    const home = { node: homeTree.node, children: [] };
-    const sections = [{ id: 'section-home', label: 'Home', trees: [home] }];
+    const sections = [];
     const bySection = new Map();
-    for (const child of homeTree.children) {
-        const label = child.node.section || child.node.label || 'Section';
-        if (!bySection.has(label)) bySection.set(label, []);
-        bySection.get(label).push(child);
+    const pushToSection = (label, tree) => {
+        const name = label || 'Other pages';
+        if (!bySection.has(name)) bySection.set(name, []);
+        bySection.get(name).push(tree);
+    };
+
+    if (homeTree) {
+        sections.push({ id: 'section-home', label: 'Home', trees: [{ node: homeTree.node, children: [] }] });
+        for (const child of homeTree.children) {
+            pushToSection(child.node.section || child.node.branch || child.node.label || 'Other pages', child);
+        }
     }
+
+    const remaining = forest.filter(tree => tree !== homeTree);
+    for (const tree of remaining) {
+        const label = tree.node.section || tree.node.branch || 'Other pages';
+        pushToSection(label, tree);
+    }
+
+    const orderedLabels = [
+        ...SECTION_ORDER.filter(name => bySection.has(name)),
+        ...[...bySection.keys()].filter(name => !SECTION_ORDER.includes(name)).sort((a, b) => a.localeCompare(b)),
+    ];
+
     let sectionIndex = 0;
-    for (const [label, trees] of bySection) {
+    for (const label of orderedLabels) {
+        const trees = bySection.get(label) || [];
+        if (!trees.length) continue;
+        trees.sort((a, b) => sectionPriority(a) - sectionPriority(b) || (a.node.label || '').localeCompare(b.node.label || ''));
         sectionIndex += 1;
         const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
         sections.push({ id: `section-${sectionIndex}-${slug}`, label, trees });
     }
-    const others = forest.filter(tree => tree !== homeTree);
-    if (others.length) sections.push({ id: 'section-other', label: 'Other pages', trees: others });
     return sections;
 }
 

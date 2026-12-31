@@ -1,4 +1,4 @@
-import { createConversationContext } from './conversation-context.js?v=20270115-ratchet1';
+import { createConversationContext, fetchBuildSceneRef } from './conversation-context.js?v=20270115-ratchet1';
 import { scanWarnings, rebuildStatusHtml, startRebuildProgress as startRebuildProgressView, paintRebuildPercent as paintRebuildPercentView, concretePageRoute, mountShotEye as mountShotEyeView, shotSlug, matchSavedShot } from './conversation-rebuild.js?v=20270115-ratchet1';
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20270114-deterministic1';
@@ -2560,10 +2560,11 @@ export function createPlanConversation(host, root) {
                             const stencilSnippet = stencilText
                                 ? `\n\n## Page Stencil\n\`\`\`wire\n${stencilText.slice(0, 4000)}\n\`\`\``
                                 : '';
-                            const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${changeBlock}${fracBlock}${stencilSnippet}`;
+                            const { sceneRef, block: sceneRefBlock } = await fetchBuildSceneRef(api, screenKey ? path(session, `/interface-shots/${encodeURIComponent(screenKey)}/scene-document`) : '', screenKey);
+                            const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${sceneRefBlock}${changeBlock}${fracBlock}${stencilSnippet}`;
                             const res = await api(path(session, '/build-sitemap-tickets'), {
                                 method: 'POST',
-                                body: { pages: [{ route, label, changeState: changeLines.some((l) => l.includes('change=add')) ? 'new' : 'updating', description }] },
+                                body: { pages: [{ route, label, changeState: changeLines.some((l) => l.includes('change=add')) ? 'new' : 'updating', description, ...(sceneRef || {}) }] },
                             });
                             const createdTicket = res?.created?.[0] || res?.skipped?.[0] || null;
                             if (createdTicket?.id) {
@@ -3580,14 +3581,14 @@ export function createPlanConversation(host, root) {
                 if (endpoint && !/^\/(?!\/)[^\s\\#]*$/.test(route)) throw new Error('Use a local endpoint route, such as /api/items.');
                 const source = endpoint
                     ? `screen ${JSON.stringify(name)} id=${id} layer=ajax method=${form.elements.method.value} route=${JSON.stringify(route)}\n`
-                    : newScreenSource({ label: name, route, id });
+                    : newScreenSource({ label: name, route, id, parentId: linkFrom?.screenId || '', backLabel: linkFrom?.label ? `Back to ${linkFrom.label.toLowerCase()}` : '', backRoute: linkFrom?.route || '' });
                 const added = `${body ? `${body}\n` : ''}${source}`;
                 let content = !sidecar.error && Object.keys(sidecar.nodes).length ? writeSidecar(added, 'wire', sidecar.nodes) : added;
                 if (linkFrom?.screenId) {
                     const parsedNext = parseWireframe(content).screens || [];
                     const srcScreen = parsedNext.find((s) => s.id === linkFrom.screenId || s.attrs?.id === linkFrom.screenId);
                     if (srcScreen) {
-                        const links = { ...(linkFrom.links || {}), [id]: '' };
+                        const links = { ...(linkFrom.links || {}), [id]: name };
                         const updated = updateNodeMeta(content, 'wire', {
                             key: srcScreen.attrs?.id || srcScreen.id,
                             line: srcScreen.line,

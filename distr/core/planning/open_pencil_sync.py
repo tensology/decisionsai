@@ -11,6 +11,7 @@ so the read-only fail-closed @open-pencil/cli inspection bridge remains untouche
 from __future__ import annotations
 
 import copy
+import hashlib
 import html as _html
 import json
 import os
@@ -47,8 +48,51 @@ _TEXT_TAGS = {
 _COMPONENT_TAGS = {"button", "input", "select", "textarea"}
 _COMPONENT_ROLES = {"button", "tab", "checkbox", "radio", "switch", "textbox", "combobox", "searchbox"}
 _MEDIA_TAGS = {"img", "svg", "video", "canvas", "picture"}
+_UNSUPPORTED_TAGS = {"canvas", "iframe", "object", "embed"}
+_ROUTE_META_RE = re.compile(
+    r"^(?:route\s*:\s*/|page\s*:\s*|generated from decisionsai|screen_id\s*:|role\s*=\s*)",
+    re.IGNORECASE,
+)
 
 _MOVE_RESIZE_THRESHOLD_PX = 2.0
+
+
+def _is_route_metadata_element(el: dict[str, Any]) -> bool:
+    """Exclude route-metadata banners/labels from artwork nodes."""
+    if not isinstance(el, dict):
+        return False
+    if el.get("route_metadata") is True or str(el.get("kind") or "").lower() == "route_metadata":
+        return True
+    role = str(el.get("role") or "").lower()
+    if role == "route-metadata":
+        return True
+    text = str(el.get("text") or "").strip()
+    if text and _ROUTE_META_RE.match(text):
+        return True
+    return False
+
+
+def _detect_flattened_image_scene(top_nodes: list[dict[str, Any]], vp: dict[str, Any]) -> dict[str, Any] | None:
+    """Reject a screen flattened to a single full-viewport image by emitting an explicit repair item."""
+    if len(top_nodes) != 1:
+        return None
+    only = top_nodes[0]
+    if only.get("children"):
+        return None
+    tag = str((only.get("provenance") or {}).get("tag") or "").lower()
+    is_img = tag in {"img", "picture", "canvas"} or bool(only.get("src") or only.get("imageUrl"))
+    if not is_img:
+        return None
+    vw = max(1.0, float(vp.get("width") or 1280))
+    vh = max(1.0, float(vp.get("height") or 720))
+    area_ratio = (float(only.get("width") or 0) * float(only.get("height") or 0)) / (vw * vh)
+    if area_ratio >= 0.85:
+        return {
+            "id": str(only.get("id") or "root-image"),
+            "status": "repair_required",
+            "reason": "flattened_screen_image_forbidden",
+        }
+    return None
 
 
 def _validate_screen_id(screen_id: str) -> str:
@@ -241,14 +285,28 @@ def compile_dom_to_pen_scene(
     label: str = "",
     route: str = "",
     source_file: str = "",
+    state: str = "populated",
+    permissions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compile a captured DOM elements map into an OpenPencil-compatible .pen scene document."""
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(screen_id or "screen"))[:64] or "screen"
-    norm = normalize_element_map(element_map, source_file=source_file)
+    raw_elements = (element_map or {}).get("elements") if isinstance(element_map, dict) else []
+    raw_by_idx: dict[int, dict[str, Any]] = {}
+    filtered_raw: list[dict[str, Any]] = []
+    if isinstance(raw_elements, list):
+        for raw_el in raw_elements:
+            if not isinstance(raw_el, dict) or _is_route_metadata_element(raw_el):
+                continue
+            raw_by_idx[len(filtered_raw)] = raw_el
+            filtered_raw.append(raw_el)
+    clean_map = dict(element_map) if isinstance(element_map, dict) else {}
+    clean_map["elements"] = filtered_raw
+    norm = normalize_element_map(clean_map, source_file=source_file)
     vp = norm["viewport"]
     elements = norm["elements"]
     resolved_source = str(source_file or norm.get("source_file") or "").strip()
     page_name = str(label or sid).strip()
+    repair_items: list[dict[str, Any]] = []
 
     # Build containment tree using bounding boxes + original DOM z-order.
     # Each item tracks its original index, rect, and area.
@@ -308,6 +366,7 @@ def compile_dom_to_pen_scene(
     def _build_node(item_idx: int) -> dict[str, Any]:
         info = indexed[item_idx]
         el = info["el"]
+        raw_el = raw_by_idx.get(info["idx"], {})
         rect = info["rect"]
         st = el.get("styles") if isinstance(el.get("styles"), dict) else {}
         child_indices = sorted(children_by_parent.get(item_idx, []), key=lambda i: indexed[i]["idx"])
@@ -325,7 +384,7 @@ def compile_dom_to_pen_scene(
 
         node: dict[str, Any] = {
             "id": node_id,
-            "name": _node_display_name(tag, el.get("text") or "", role, info["idx"] + 1),
+            "name": _node_display_name(tag, el.get("text") or raw_el.get("placeholder") or "", role, info["idx"] + 1),
             "type": node_type,
             "x": rect["x"],
             "y": rect["y"],
@@ -333,6 +392,35 @@ def compile_dom_to_pen_scene(
             "height": rect["h"],
             "provenance": provenance,
         }
+        # Preserve rich interactive/semantic metadata without flattening.
+        for raw_key, out_key in (
+            ("placeholder", "placeholder"),
+            ("href", "href"),
+            ("route", "targetRoute"),
+            ("icon", "icon"),
+            ("sharedComponent", "sharedComponent"),
+            ("componentRef", "sharedComponent"),
+            ("binding", "binding"),
+            ("src", "src"),
+            ("ariaLabel", "ariaLabel"),
+        ):
+            val = raw_el.get(raw_key)
+            if isinstance(val, str) and val.strip():
+                node[out_key] = val.strip()
+        if raw_el.get("repeat") is not None:
+            node["repeat"] = raw_el["repeat"]
+        if isinstance(raw_el.get("permissions"), dict):
+            node["permissions"] = dict(raw_el["permissions"])
+
+        unsupported_reason = ""
+        if raw_el.get("unsupported"):
+            unsupported_reason = str(raw_el.get("unsupported") if isinstance(raw_el.get("unsupported"), str) else "unsupported_widget")
+        elif tag in _UNSUPPORTED_TAGS and not child_nodes:
+            unsupported_reason = f"unsupported_{tag}"
+        if unsupported_reason:
+            repair = {"status": "repair_required", "reason": unsupported_reason}
+            node["repairState"] = repair
+            repair_items.append({"id": node_id, "name": node["name"], **repair})
 
         radius = _parse_px(st.get("radius"), 0.0)
         padding = _parse_padding(st.get("padding"))
@@ -348,6 +436,12 @@ def compile_dom_to_pen_scene(
             node["fills"] = _make_fills(st.get("bg"))
             node["cornerRadius"] = radius
             node["children"] = child_nodes
+            if not child_nodes and el.get("text"):
+                node["characters"] = str(el.get("text") or "")
+                if font_size > 0:
+                    node["fontSize"] = font_size
+                if font_weight:
+                    node["fontWeight"] = font_weight
         elif node_type == "TEXT":
             node["characters"] = str(el.get("text") or "")
             node["fontSize"] = font_size or 14.0
@@ -372,6 +466,10 @@ def compile_dom_to_pen_scene(
 
     top_indices = sorted(children_by_parent[None], key=lambda i: indexed[i]["idx"])
     top_nodes = [_build_node(i) for i in top_indices]
+    flattened_issue = _detect_flattened_image_scene(top_nodes, vp)
+    if flattened_issue:
+        top_nodes[0]["repairState"] = {"status": "repair_required", "reason": flattened_issue["reason"]}
+        repair_items.append(flattened_issue)
 
     root_frame: dict[str, Any] = {
         "id": f"frame-{sid}",
@@ -397,27 +495,114 @@ def compile_dom_to_pen_scene(
 
     design_tokens = _collect_design_tokens(elements)
     exported_at = datetime.now(timezone.utc).isoformat()
+    state_name = str(state or "populated").strip().lower() or "populated"
+
+    doc_payload: dict[str, Any] = {
+        "id": f"doc-{sid}",
+        "name": page_name,
+        "screen_id": sid,
+        "route": str(route or "").strip(),
+        "source_file": resolved_source,
+        "viewport": {"width": int(vp["width"]), "height": int(vp["height"])},
+        "states": [state_name],
+        "viewports": [int(vp["width"])],
+        "pages": [
+            {
+                "id": f"page-{sid}",
+                "name": page_name,
+                "state": state_name,
+                "viewport": int(vp["width"]),
+                "frames": [root_frame],
+            }
+        ],
+        "design_tokens": design_tokens,
+        "repair_items": repair_items,
+    }
+    if isinstance(permissions, dict) and permissions:
+        doc_payload["permissions"] = dict(permissions)
 
     return {
         "format": "open-pencil-scene",
         "version": "1.0",
         "exported_at": exported_at,
-        "document": {
-            "id": f"doc-{sid}",
-            "name": page_name,
-            "screen_id": sid,
-            "route": str(route or "").strip(),
-            "source_file": resolved_source,
-            "viewport": {"width": int(vp["width"]), "height": int(vp["height"])},
-            "pages": [
-                {
-                    "id": f"page-{sid}",
-                    "name": page_name,
-                    "frames": [root_frame],
-                }
-            ],
-            "design_tokens": design_tokens,
-        },
+        "document": doc_payload,
+    }
+
+
+def compile_multi_state_pen_scene(
+    variants: list[dict[str, Any]],
+    *,
+    screen_id: str,
+    label: str = "",
+    route: str = "",
+    source_file: str = "",
+    permissions: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compile multiple (state, viewport) DOM captures into one structured .pen scene."""
+    if not variants:
+        return compile_dom_to_pen_scene(
+            None, screen_id=screen_id, label=label, route=route, source_file=source_file, permissions=permissions
+        )
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(screen_id or "screen"))[:64] or "screen"
+    pages: list[dict[str, Any]] = []
+    states_seen: list[str] = []
+    viewports_seen: list[int] = []
+    all_repairs: list[dict[str, Any]] = []
+    merged_tokens: dict[str, list[str]] = {"colors": [], "font_sizes": [], "spacing": [], "radii": []}
+    primary_vp = {"width": 1280, "height": 900}
+
+    for idx, var in enumerate(variants):
+        v_state = str(var.get("state") or "populated").strip().lower() or "populated"
+        em = var.get("element_map") if isinstance(var.get("element_map"), dict) else {}
+        compiled = compile_dom_to_pen_scene(
+            em,
+            screen_id=f"{sid}-{v_state}-{int((em.get('viewport') or {}).get('width') or 1280)}" if idx > 0 else sid,
+            label=f"{label or sid} ({v_state})" if idx > 0 else (label or sid),
+            route=route,
+            source_file=source_file,
+            state=v_state,
+            permissions=permissions,
+        )
+        doc = compiled["document"]
+        v_width = int((doc.get("viewport") or {}).get("width") or 1280)
+        if idx == 0:
+            primary_vp = dict(doc["viewport"])
+        if v_state not in states_seen:
+            states_seen.append(v_state)
+        if v_width not in viewports_seen:
+            viewports_seen.append(v_width)
+        for p in doc.get("pages") or []:
+            p["id"] = f"page-{sid}-{v_state}-{v_width}"
+            p["state"] = v_state
+            p["viewport"] = v_width
+            pages.append(p)
+        for item in doc.get("repair_items") or []:
+            all_repairs.append({**item, "state": v_state, "viewport": v_width})
+        for tk_key in merged_tokens:
+            for val in (doc.get("design_tokens") or {}).get(tk_key) or []:
+                if val not in merged_tokens[tk_key]:
+                    merged_tokens[tk_key].append(val)
+
+    doc_payload: dict[str, Any] = {
+        "id": f"doc-{sid}",
+        "name": str(label or sid).strip(),
+        "screen_id": sid,
+        "route": str(route or "").strip(),
+        "source_file": str(source_file or "").strip(),
+        "viewport": primary_vp,
+        "states": states_seen,
+        "viewports": viewports_seen,
+        "pages": pages,
+        "design_tokens": merged_tokens,
+        "repair_items": all_repairs,
+    }
+    if isinstance(permissions, dict) and permissions:
+        doc_payload["permissions"] = dict(permissions)
+    return {
+        "format": "open-pencil-scene",
+        "version": "1.0",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "document": doc_payload,
     }
 
 
@@ -536,14 +721,18 @@ def export_screen_scene(
     exported_at = str(scene.get("exported_at") or "")
 
     _atomic_write_json(_history_path(scenes_dir, sid), {"undo": [], "redo": []}, prefix=".pen-hist-")
+    _invalidate_scene_thumbnails(root, sid)
+    envelope = scene_revision_envelope(scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
 
     return {
-        "scene_path": scene_path.relative_to(root).as_posix(),
+        "scene_path": envelope["scene_path"],
         "baseline_path": baseline_path.relative_to(root).as_posix(),
         "node_count": node_count,
         "token_count": token_count,
         "exported_at": exported_at,
-        "revision": 1,
+        "revision": envelope["revision"],
+        "digest": envelope["digest"],
+        "layer_ids": envelope["layer_ids"],
         "scene": scene,
     }
 
@@ -645,6 +834,52 @@ def _scene_revision(scene: dict[str, Any] | None) -> int:
         return 1
 
 
+def scene_digest(scene: dict[str, Any] | None) -> str:
+    """Deterministic SHA-256 content digest for a .pen scene document."""
+    canonical = json.dumps(scene if isinstance(scene, dict) else {}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def scene_layer_ids(scene: dict[str, Any] | None) -> list[str]:
+    """Stable ordered list of layer IDs present in a .pen scene."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for node in _iter_scene_nodes(scene):
+        nid = str(node.get("id") or "").strip()
+        if nid and nid not in seen:
+            seen.add(nid)
+            ordered.append(nid)
+    return ordered
+
+
+def scene_revision_envelope(
+    scene: dict[str, Any] | None,
+    *,
+    screen_id: str,
+    scene_path: str = "",
+) -> dict[str, Any]:
+    """Canonical revision identity binding card, editor, compare, and build input."""
+    return {
+        "screen_id": str(screen_id or "").strip(),
+        "revision": _scene_revision(scene),
+        "digest": scene_digest(scene),
+        "scene_path": str(scene_path or ""),
+        "layer_ids": scene_layer_ids(scene),
+    }
+
+
+def _invalidate_scene_thumbnails(project_root: Path, screen_id: str) -> None:
+    """Remove cached derived Pencil thumbnails so the sitemap card reflects the latest scene revision."""
+    for base in (project_root / ".planning", project_root / "planning"):
+        for suffix in (".pencil-thumb.svg", ".pencil-thumb.json"):
+            candidate = base / f"{screen_id}{suffix}"
+            try:
+                if candidate.is_file():
+                    candidate.unlink()
+            except OSError:
+                pass
+
+
 def _history_path(scenes_dir: Path, sid: str) -> Path:
     return scenes_dir / f"{sid}.history.json"
 
@@ -717,10 +952,14 @@ def save_screen_scene(
         next_scene["revision"] = next_rev
         _atomic_write_json(scene_path, next_scene, prefix=".pen-scene-")
         _atomic_write_json(_history_path(scenes_dir, sid), history, prefix=".pen-hist-")
+        _invalidate_scene_thumbnails(root, sid)
+    envelope = scene_revision_envelope(next_scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
     return {
         "screen_id": sid,
-        "scene_path": scene_path.relative_to(root).as_posix(),
+        "scene_path": envelope["scene_path"],
         "revision": next_rev,
+        "digest": envelope["digest"],
+        "layer_ids": envelope["layer_ids"],
         "scene": next_scene,
         "can_undo": bool(history["undo"]),
         "can_redo": False,
@@ -748,10 +987,14 @@ def _step_screen_scene(project_root: str | Path, screen_id: str, direction: str)
         restored["revision"] = next_rev
         _atomic_write_json(scene_path, restored, prefix=".pen-scene-")
         _atomic_write_json(_history_path(scenes_dir, sid), history, prefix=".pen-hist-")
+        _invalidate_scene_thumbnails(root, sid)
+    envelope = scene_revision_envelope(restored, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
     return {
         "screen_id": sid,
-        "scene_path": scene_path.relative_to(root).as_posix(),
+        "scene_path": envelope["scene_path"],
         "revision": next_rev,
+        "digest": envelope["digest"],
+        "layer_ids": envelope["layer_ids"],
         "scene": restored,
         "can_undo": bool(history["undo"]),
         "can_redo": bool(history["redo"]),
@@ -766,6 +1009,67 @@ def redo_screen_scene(project_root: str | Path, screen_id: str) -> dict[str, Any
     return _step_screen_scene(project_root, screen_id, "redo")
 
 
+_CHAT_LAYER_ALLOWED_FIELDS = {
+    "characters", "text", "placeholder", "fill", "fontSize", "fontWeight", "x", "y", "width", "height",
+}
+
+
+def apply_chat_scene_layer_edit(
+    project_root: str | Path,
+    screen_id: str,
+    *,
+    layer_id: str,
+    patch: dict[str, Any],
+    expected_revision: int | None,
+    tool_name: str = "edit_scene_layer",
+    authorized_tools: set[str] | list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Apply a single targeted chat edit to one scene layer with auth, validation, and revision checks."""
+    if authorized_tools is not None and tool_name not in set(authorized_tools):
+        raise PermissionError(f"Tool {tool_name!r} is not authorised for this surface.")
+    target_id = str(layer_id or "").strip()
+    if not target_id:
+        raise ValueError("layer_id is required.")
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("patch must be a non-empty object.")
+    bad_keys = sorted(set(patch.keys()) - _CHAT_LAYER_ALLOWED_FIELDS)
+    if bad_keys:
+        raise ValueError(f"Unsupported layer patch fields: {', '.join(bad_keys)}")
+
+    sid = _validate_screen_id(screen_id)
+    root = Path(project_root).expanduser().resolve()
+    scene_path = _scenes_dir(root) / f"{sid}.pen"
+    current = _read_pen_json(scene_path)
+    updated = copy.deepcopy(current)
+    target = next((n for n in _iter_scene_nodes(updated) if str(n.get("id") or "") == target_id), None)
+    if target is None:
+        raise LookupError(f"Layer {target_id!r} not found in screen {sid!r}.")
+
+    if "text" in patch or "characters" in patch:
+        val = str(patch.get("characters") if "characters" in patch else patch.get("text") or "").strip()
+        if not val:
+            raise ValueError("Text value cannot be empty.")
+        target["characters"] = val
+    if "placeholder" in patch:
+        target["placeholder"] = str(patch["placeholder"] or "").strip()
+    if "fill" in patch:
+        color = _normalize_color(patch["fill"])
+        if not color:
+            raise ValueError("Invalid fill colour.")
+        target["fills"] = [{"type": "SOLID", "color": color}]
+    for num_key in ("fontSize", "x", "y", "width", "height"):
+        if num_key in patch:
+            try:
+                target[num_key] = round(float(patch[num_key]), 2)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {num_key}.") from exc
+    if "fontWeight" in patch:
+        target["fontWeight"] = str(patch["fontWeight"]).strip()
+
+    saved = save_screen_scene(root, sid, updated, expected_revision=expected_revision)
+    return {**saved, "edited_layer_id": target_id}
+
+
 def _scene_color(fills: Any, fallback: str = "transparent") -> str:
     if not isinstance(fills, list):
         return fallback
@@ -775,18 +1079,122 @@ def _scene_color(fills: Any, fallback: str = "transparent") -> str:
     return fallback
 
 
-def render_scene_to_html(scene: dict[str, Any]) -> str:
-    """Re-render a .pen scene to static HTML so saved edits are visible to consumers."""
+def _resolve_project_theme_tokens(
+    project_root: str | Path | None = None,
+    project_id: int | None = None,
+) -> tuple[dict[str, str], str]:
+    """Resolve real project tokens and CSS variables from BaseTemplate + project_theme."""
+    from distr.core.planning import base_template, project_theme
+
+    bt = base_template.load(project_id) if project_id is not None else base_template.default_base()
+    tokens = dict(bt.tokens)
+    if project_root:
+        derived = project_theme.derive_base_template(project_root)
+        if isinstance(derived, dict):
+            derived_tokens = (derived.get("config") or {}).get("tokens")
+            if isinstance(derived_tokens, dict):
+                tokens.update({str(k): str(v) for k, v in derived_tokens.items() if v})
+    merged = base_template.BaseTemplate(
+        name=bt.name,
+        tokens=tokens,
+        contracts=dict(bt.contracts),
+        grid=dict(bt.grid),
+    )
+    return tokens, base_template.to_css(merged)
+
+
+def _semantic_tag_for_node(node: dict[str, Any], *, top: bool = False) -> str:
+    if top:
+        return "main"
+    prov = node.get("provenance") if isinstance(node.get("provenance"), dict) else {}
+    tag = str(prov.get("tag") or node.get("tag") or "").strip().lower()
+    if tag in {"header", "nav", "main", "footer", "aside", "section", "article", "form"}:
+        return tag
+    name = str(node.get("name") or "").strip().lower()
+    if name.startswith("header:") or "site header" in name or name == "header":
+        return "header"
+    if name.startswith("nav:") or name == "nav":
+        return "nav"
+    if name.startswith("footer:") or "site footer" in name or name == "footer":
+        return "footer"
+    return "div"
+
+
+def _resolve_asset_url(raw_url: str, asset_base_url: str = "") -> str:
+    url = str(raw_url or "").strip()
+    if not url:
+        return ""
+    if re.match(r"^(?:https?:|data:image/)", url, re.IGNORECASE):
+        return url
+    if asset_base_url and url.startswith("/"):
+        return asset_base_url.rstrip("/") + url
+    return url
+
+
+def _select_root_frame(
+    scene: dict[str, Any],
+    *,
+    state: str | None = None,
+    viewport: int | None = None,
+) -> dict[str, Any] | None:
     doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
-    root = _root_frame_of(scene)
+    pages = doc.get("pages") if isinstance(doc.get("pages"), list) else []
+    if state or viewport:
+        want_state = str(state or "").strip().lower()
+        for page in pages:
+            if not isinstance(page, dict):
+                continue
+            p_state = str(page.get("state") or "").strip().lower()
+            p_vp = int(page.get("viewport") or 0)
+            if want_state and p_state != want_state:
+                continue
+            if viewport and p_vp and p_vp != int(viewport):
+                continue
+            frames = page.get("frames") if isinstance(page.get("frames"), list) else []
+            if frames and isinstance(frames[0], dict):
+                return frames[0]
+    return _root_frame_of(scene)
+
+
+def render_scene_to_html(
+    scene: dict[str, Any],
+    *,
+    project_root: str | Path | None = None,
+    project_id: int | None = None,
+    asset_base_url: str = "",
+    state: str | None = None,
+    viewport: int | None = None,
+) -> str:
+    """Re-render a .pen scene to static HTML using the project's shell, fonts, tokens, assets and responsive rules."""
+    doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
+    root = _select_root_frame(scene, state=state, viewport=viewport)
     title = _html.escape(str(doc.get("name") or "Page"))
+    rev = _scene_revision(scene)
+    dig = scene_digest(scene)
+    theme_tokens, theme_css = _resolve_project_theme_tokens(project_root=project_root, project_id=project_id)
+    font_family = theme_tokens.get("font.family", "Inter, system-ui, sans-serif")
+    page_bg = theme_tokens.get("color.surface", "#ffffff")
+    ink = theme_tokens.get("color.ink", "#1f2430")
+    accent = theme_tokens.get("color.accent", "#3b6ef5")
+    base_tag = f'<base href="{_html.escape(asset_base_url.rstrip("/") + "/", quote=True)}">' if asset_base_url else ""
     parts: list[str] = [
         "<!doctype html>",
         '<html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+        base_tag,
         f"<title>{title}</title>",
-        "<style>body{margin:0;font-family:Inter,system-ui,sans-serif;background:#fff}"
-        ".scene-frame{position:relative;overflow:hidden}"
-        ".scene-node{position:absolute;box-sizing:border-box;overflow:hidden}"
+        f"<style>{theme_css}\n"
+        f":root{{--scene-font:{font_family};--scene-bg:{page_bg};--scene-ink:{ink};--scene-accent:{accent};}}\n"
+        "body{margin:0;font-family:var(--wf-font-family,var(--scene-font));background:var(--wf-color-surface,var(--scene-bg));color:var(--wf-color-ink,var(--scene-ink))}\n"
+        ".scene-frame{position:relative;overflow:hidden;margin:0 auto;max-width:100%}\n"
+        ".scene-node{position:absolute;box-sizing:border-box;overflow:hidden}\n"
+        ".scene-node img{display:block;width:100%;height:100%;object-fit:contain}\n"
+        ".scene-input{width:100%;height:100%;box-sizing:border-box;padding:6px 10px;border:1px solid var(--wf-color-line,#d9dee8);border-radius:inherit;font:inherit;color:inherit;background:inherit}\n"
+        ".scene-repair{border:2px dashed var(--wf-color-danger,#c0392b);background:rgba(192,57,43,0.08);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--wf-color-danger,#c0392b)}\n"
+        "@media (max-width:768px){"
+        ".scene-frame{width:100% !important;height:auto !important;min-height:100vh;display:flex;flex-direction:column;gap:var(--wf-space-2,8px);padding:var(--wf-space-2,8px);box-sizing:border-box}"
+        ".scene-frame>.scene-node{position:relative !important;left:0 !important;top:0 !important;width:100% !important;height:auto !important;min-height:32px}"
+        "}\n"
         "</style></head><body>",
     ]
 
@@ -802,7 +1210,7 @@ def render_scene_to_html(scene: dict[str, Any]) -> str:
         height = _num(node.get("height", node.get("h")))
         x = 0.0 if top else _num(node.get("x"))
         y = 0.0 if top else _num(node.get("y"))
-        fill = _scene_color(node.get("fills"), "#ffffff" if top else "transparent")
+        fill = _scene_color(node.get("fills"), page_bg if top else "transparent")
         radius = _num(node.get("cornerRadius"))
         style = [
             f"left:{x}px", f"top:{y}px", f"width:{width}px", f"height:{height}px",
@@ -816,17 +1224,64 @@ def render_scene_to_html(scene: dict[str, Any]) -> str:
         weight = str(node.get("fontWeight") or "").strip()
         if weight:
             style.append(f"font-weight:{_html.escape(weight)}")
+        tag = _semantic_tag_for_node(node, top=top)
+        prov = node.get("provenance") if isinstance(node.get("provenance"), dict) else {}
+        prov_tag = str(prov.get("tag") or "").lower()
+        comp_kind = str(node.get("componentKind") or "").lower()
+        asset_src = _resolve_asset_url(
+            str(node.get("src") or node.get("imageUrl") or prov.get("src") or ""),
+            asset_base_url=asset_base_url,
+        )
+        repair_state = node.get("repairState") if isinstance(node.get("repairState"), dict) else None
+        extra_attrs = f' data-scene-revision="{rev}" data-scene-digest="{_html.escape(dig)}"' if top else ""
+        if node.get("binding"):
+            extra_attrs += f' data-binding="{_html.escape(str(node["binding"]), quote=True)}"'
+        if node.get("sharedComponent"):
+            extra_attrs += f' data-shared-component="{_html.escape(str(node["sharedComponent"]), quote=True)}"'
+        if node.get("icon"):
+            extra_attrs += f' data-icon="{_html.escape(str(node["icon"]), quote=True)}"'
+        if repair_state:
+            extra_attrs += f' data-repair-state="{_html.escape(str(repair_state.get("status") or "repair_required"), quote=True)}"'
+
+        cls = "scene-node scene-frame" if top else "scene-node"
+        if repair_state:
+            cls += " scene-repair"
+            reason = _html.escape(str(repair_state.get("reason") or "unsupported_content"))
+            return f'<{tag} class="{cls}" data-node-id="{nid}" data-layer-id="{nid}"{extra_attrs} style="{_html.escape(";".join(style), quote=True)}">Repair required: {reason}</{tag}>'
+
+        if prov_tag == "input" or comp_kind in {"input", "textbox", "searchbox"} or node.get("placeholder"):
+            placeholder = _html.escape(str(node.get("placeholder") or node.get("characters") or ""), quote=True)
+            aria = _html.escape(str(node.get("ariaLabel") or node.get("placeholder") or node.get("name") or ""), quote=True)
+            itype = "search" if comp_kind == "searchbox" or "search" in placeholder.lower() else "text"
+            return (
+                f'<div class="{cls}" data-node-id="{nid}" data-layer-id="{nid}"{extra_attrs} style="{_html.escape(";".join(style), quote=True)}">'
+                f'<input class="scene-input" type="{itype}" placeholder="{placeholder}" aria-label="{aria}">'
+                f'</div>'
+            )
+
+        if (prov_tag == "a" or node.get("href")) and not node.get("children"):
+            href = _html.escape(str(node.get("href") or node.get("targetRoute") or "#"), quote=True)
+            text = _html.escape(str(node.get("characters") or node.get("name") or ""))
+            return f'<a class="{cls}" href="{href}" data-node-id="{nid}" data-layer-id="{nid}"{extra_attrs} style="{_html.escape(";".join(style), quote=True)}">{text}</a>'
+
+        if (prov_tag == "button" or comp_kind == "button") and not node.get("children"):
+            aria = _html.escape(str(node.get("ariaLabel") or node.get("characters") or node.get("name") or ""), quote=True)
+            text = _html.escape(str(node.get("characters") or ""))
+            return f'<button type="button" class="{cls}" aria-label="{aria}" data-node-id="{nid}" data-layer-id="{nid}"{extra_attrs} style="{_html.escape(";".join(style), quote=True)}">{text}</button>'
+
         if node.get("type") == "TEXT":
             style.append(f"color:{_html.escape(fill)}")
             style.append("background:transparent")
             text = _html.escape(str(node.get("characters") or ""))
             children_html = text
+        elif asset_src:
+            alt = _html.escape(str(node.get("name") or node.get("characters") or ""))
+            children_html = f'<img src="{_html.escape(asset_src, quote=True)}" alt="{alt}">'
         else:
             children_html = "".join(_render(child) for child in node.get("children") or [] if isinstance(child, dict))
             if node.get("characters"):
                 children_html = _html.escape(str(node.get("characters"))) + children_html
-        cls = "scene-node scene-frame" if top else "scene-node"
-        return f'<div class="{cls}" data-node-id="{nid}" style="{_html.escape(";".join(style), quote=True)}">{children_html}</div>'
+        return f'<{tag} class="{cls}" data-node-id="{nid}" data-layer-id="{nid}"{extra_attrs} style="{_html.escape(";".join(style), quote=True)}">{children_html}</{tag}>'
 
     if root is not None:
         parts.append(_render(root, top=True))
@@ -1216,10 +1671,13 @@ def workspace_scene_document(workspace_id: int, screen_id: str) -> dict[str, Any
     if not scene_path.is_file():
         raise LookupError(f"No .pen scene found for screen '{sid}'. Export .pen first.")
     scene = _read_pen_json(scene_path)
+    envelope = scene_revision_envelope(scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
     return {
         "screen_id": sid,
-        "scene_path": scene_path.relative_to(root).as_posix(),
-        "revision": _scene_revision(scene),
+        "scene_path": envelope["scene_path"],
+        "revision": envelope["revision"],
+        "digest": envelope["digest"],
+        "layer_ids": envelope["layer_ids"],
         "scene": scene,
     }
 
@@ -1247,16 +1705,34 @@ def workspace_scene_redo(workspace_id: int, screen_id: str) -> dict[str, Any]:
 
 
 def workspace_scene_html(workspace_id: int, screen_id: str) -> dict[str, Any]:
-    """Re-render the saved screen scene to HTML so edits flow into rendered output."""
+    """Re-render the saved screen scene to HTML using project tokens, shell, and responsive rules."""
+    from distr.core.planning.iface_shots import _load
+
     sid = _validate_screen_id(screen_id)
-    root, _planning_dir = _workspace_project_root(workspace_id)
+    _workspace, project = _load(workspace_id)
+    folder = str(project.folder_location or "").strip()
+    if not folder:
+        raise ValueError("Project has no local folder configured.")
+    root = Path(folder).expanduser().resolve()
     scene_path = _scenes_dir(root) / f"{sid}.pen"
     scene = _read_pen_json(scene_path)
+    project_id = getattr(project, "id", None)
+    asset_base_url = str(getattr(project, "url", "") or getattr(project, "dev_url", "") or "").strip()
+    theme_tokens, _ = _resolve_project_theme_tokens(project_root=root, project_id=project_id)
+    envelope = scene_revision_envelope(scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
     return {
         "screen_id": sid,
-        "revision": _scene_revision(scene),
-        "scene_path": scene_path.relative_to(root).as_posix(),
-        "html": render_scene_to_html(scene),
+        "revision": envelope["revision"],
+        "digest": envelope["digest"],
+        "layer_ids": envelope["layer_ids"],
+        "scene_path": envelope["scene_path"],
+        "theme_tokens": theme_tokens,
+        "html": render_scene_to_html(
+            scene,
+            project_root=root,
+            project_id=project_id,
+            asset_base_url=asset_base_url,
+        ),
     }
 
 

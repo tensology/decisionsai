@@ -842,11 +842,13 @@ def register_routes(router, templates):
                         prefix = "Build new page" if change_state == "new" else "Update page"
                         custom_desc = str(page.get("description") or "").strip()
                         default_desc = f"Change state: {change_state}\nRoute: {route}\nGenerated from Planning sitemap delta."
+                        from distr.core.planning.build_handoff import build_ticket_context_notes
                         ticket = KanbanTicket(
                             lane_id=backlog.id,
                             linked_project_id=ws.project_id or board.default_project_id,
                             title=f"{prefix}: {label}"[:200],
                             description=(custom_desc or default_desc)[:12000],
+                            context_notes=build_ticket_context_notes(workspace_id, page),
                             source_provider="plan_sitemap",
                             source_external_id=ext_id,
                         )

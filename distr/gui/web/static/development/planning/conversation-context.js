@@ -255,3 +255,21 @@ export function createConversationContext({ root, esc, current, selected, isStor
 
     return { studioClip, liveStudioContext, buildVisualContextPayload, formatVisualContextChip, paintStudioContext, canvasNodeFields, timelineClipFields, setStudioContext, studioContextPrefix, withoutBoardOutline, plural, websiteSitemapModel, fitOutline, computeBoardOutline, buildBoardSitemapSummary, buildCutroomContextPrefix };
 }
+
+export async function fetchBuildSceneRef(api, url, screenKey) {
+    if (!screenKey) return { sceneRef: null, block: '' };
+    try {
+        const docRes = await api(url);
+        if (!docRes?.revision) return { sceneRef: null, block: '' };
+        const sceneRef = {
+            screen_id: docRes.screen_id || screenKey,
+            scene_revision: docRes.revision,
+            scene_digest: docRes.digest || '',
+            scene_path: docRes.scene_path || '',
+        };
+        const block = `\n\n## Selected Design Revision\n- Screen ID: \`${sceneRef.screen_id}\`\n- Revision: \`${sceneRef.scene_revision}\`\n- Digest: \`${sceneRef.scene_digest}\`\n- Scene path: \`${sceneRef.scene_path}\``;
+        return { sceneRef, block };
+    } catch {
+        return { sceneRef: null, block: '' };
+    }
+}

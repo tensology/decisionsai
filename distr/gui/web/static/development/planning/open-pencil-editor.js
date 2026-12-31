@@ -35,7 +35,14 @@ export function artboardFor(scene, device = 'desktop') {
     const frames = framesOf(scene);
     if (!frames.length) return null;
     if (device === 'phone') {
-        return frames.find(frame => frame.artboard === 'phone') || frames[0];
+        const inlinePhone = frames.find(frame => frame.artboard === 'phone');
+        if (inlinePhone) return inlinePhone;
+        for (const page of scene?.document?.pages || []) {
+            if (Number(page?.viewport || 0) > 0 && Number(page.viewport) <= 420 && page.frames?.[0]) {
+                return page.frames[0];
+            }
+        }
+        return frames[0];
     }
     return frames.find(frame => frame.artboard !== 'phone') || frames[0];
 }
@@ -237,6 +244,9 @@ export function applyNodeProps(scene, ids, props = {}, { device = 'desktop', tok
             const patch = applySceneText(node, props.text ?? props.characters);
             if (patch) node.characters = patch.characters;
         }
+        if (props.placeholder !== undefined) {
+            node.placeholder = String(props.placeholder ?? '').trim();
+        }
         if (props.fill !== undefined) {
             const color = resolveColour(props.fill, tokens);
             if (color) {
@@ -289,6 +299,41 @@ export function applyNodeProps(scene, ids, props = {}, { device = 'desktop', tok
         if (props.componentId !== undefined) node.componentId = String(props.componentId);
     }
     return next;
+}
+
+export function sharedEditImpact(scene, ids, { device = 'desktop' } = {}) {
+    const { byId, parentOf } = indexFor(scene, device);
+    const idList = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    const components = new Set();
+    for (const id of idList) {
+        let cur = byId.get(id);
+        while (cur) {
+            const comp = String(cur.sharedComponent || cur.componentId || '').trim();
+            if (comp) components.add(comp);
+            const parent = parentOf.get(cur.id);
+            cur = typeof parent === 'string' ? byId.get(parent) : (parent || null);
+        }
+    }
+    if (!components.size) {
+        return { shared: false, components: [], affectedIds: [], message: '' };
+    }
+    const affectedIds = [];
+    const visit = (node) => {
+        if (!node || typeof node !== 'object') return;
+        const comp = String(node.sharedComponent || node.componentId || '').trim();
+        if (comp && components.has(comp) && node.id) affectedIds.push(node.id);
+        for (const child of node.children || []) visit(child);
+    };
+    for (const page of scene?.document?.pages || []) {
+        for (const frame of page?.frames || []) visit(frame);
+    }
+    const list = [...components];
+    return {
+        shared: true,
+        components: list,
+        affectedIds,
+        message: `Shared component (${list.join(', ')}) · affects ${affectedIds.length} instance${affectedIds.length === 1 ? '' : 's'} across artboards and pages sharing it.`,
+    };
 }
 
 export function addNodeToFrame(scene, parentId, node, { device = 'desktop', index } = {}) {
@@ -436,11 +481,11 @@ export function createSceneEditorApi({ baseUrl = '/api', workspaceId, screenId, 
         async loadScene() {
             try {
                 const res = await request('/scene-document');
-                return { revision: Number(res.revision || 1), scene: res.scene, scene_path: res.scene_path || '' };
+                return { revision: Number(res.revision || 1), digest: res.digest || '', scene: res.scene, scene_path: res.scene_path || '' };
             } catch (error) {
                 if (error.status !== 404) throw error;
                 const res = await request('/export-scene', { method: 'POST', body: {} });
-                return { revision: Number(res.revision || 1), scene: res.scene, scene_path: res.scene_path || '' };
+                return { revision: Number(res.revision || 1), digest: res.digest || '', scene: res.scene, scene_path: res.scene_path || '' };
             }
         },
         saveScene(scene, expectedRevision) {
@@ -521,10 +566,12 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             <aside class="ope-inspector" aria-label="Properties">
                 <h4>Properties</h4>
                 <p class="ope-hint" data-ope-selection>Select a layer</p>
+                <p class="ope-hint" data-ope-shared-impact role="status" hidden></p>
                 <div class="ope-buttons" role="group" aria-label="Align">
                     ${ALIGN_MODES.map(mode => `<button type="button" data-ope-align="${mode}" title="${mode}">${mode}</button>`).join('')}
                 </div>
                 <label class="ope-field"><span>Text</span><input data-ope-prop="text" maxlength="500" autocomplete="off"></label>
+                <label class="ope-field"><span>Placeholder</span><input data-ope-prop="placeholder" maxlength="200" autocomplete="off"></label>
                 <div class="ope-row">
                     <label class="ope-field"><span>Fill</span><input data-ope-prop="fill" type="color" value="#ffffff"></label>
                     <label class="ope-field"><span>Border</span><input data-ope-prop="border" type="color" value="#cbd5e1"></label>
@@ -565,6 +612,8 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
     const tree = root.querySelector('[data-ope-tree]');
     const statusEl = root.querySelector('[data-ope-status]');
     const selectionEl = root.querySelector('[data-ope-selection]');
+    const sharedImpactEl = root.querySelector('[data-ope-shared-impact]');
+    let savedSnapshot = JSON.stringify(history.scene);
     const undoBtn = root.querySelector('[data-ope-undo]');
     const redoBtn = root.querySelector('[data-ope-redo]');
     const saveBtn = root.querySelector('[data-ope-save]');
@@ -646,10 +695,16 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
         const index = indexFor(history.scene, device);
         const node = ids.length === 1 ? index.byId.get(ids[0]) : null;
         selectionEl.textContent = ids.length > 1 ? `${ids.length} layers selected` : (node ? nodeName(node) : 'Select a layer');
+        if (sharedImpactEl) {
+            const impact = sharedEditImpact(history.scene, ids, { device });
+            sharedImpactEl.textContent = impact.message;
+            sharedImpactEl.hidden = !impact.shared;
+        }
         for (const input of propInputs) {
             const key = input.dataset.opeProp;
             input.disabled = !node && ids.length === 0;
             if (key === 'text') input.value = node?.characters || node?.name || '';
+            else if (key === 'placeholder') input.value = node?.placeholder || '';
             else if (key === 'fill') input.value = safeColour(String(node?.fills?.[0]?.color || '')) || '#ffffff';
             else if (key === 'border') input.value = safeColour(String(node?.strokes?.[0]?.color || '')) || '#cbd5e1';
             else if (key === 'borderWidth') input.value = String(node?.borderWidth ?? '');
@@ -883,8 +938,9 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             currentRevision = Number(res.revision || currentRevision + 1);
             const savedScene = res.scene ? clone(res.scene) : history.scene;
             history.replacePresent(savedScene);
+            savedSnapshot = JSON.stringify(history.scene);
             setStatus(`Saved · revision ${currentRevision}`);
-            onSaved(savedScene, currentRevision);
+            onSaved(savedScene, currentRevision, res);
         } catch (error) {
             setStatus(error.status === 409
                 ? `Save conflict: revision ${error.current_revision ?? '?'} is newer. Your edits are kept.`
@@ -900,6 +956,7 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
     return {
         get scene() { return history.scene; },
         get revision() { return currentRevision; },
+        get dirty() { return JSON.stringify(history.scene) !== savedSnapshot; },
         undo,
         redo,
         select,

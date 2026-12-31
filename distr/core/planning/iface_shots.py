@@ -597,6 +597,130 @@ def _saved_names(folder: str, root_path: str = "") -> list[str]:
     return names
 
 
+_AUTH_SCREEN_WORDS = (
+    "login", "log-in", "signin", "sign-in", "register", "signup", "sign-up",
+    "password", "activate", "activation", "reset", "oauth", "sso", "auth",
+)
+_LOGIN_PATH_RE = re.compile(r"(^|/)(login|log-in|signin|sign-in|accounts/login|admin/login)(/|$)", re.I)
+
+
+def _is_auth_screen_or_route(screen_id: str, route: str) -> bool:
+    sid = str(screen_id or "").strip().lower()
+    rt = str(route or "").strip().lower()
+    return any(w in sid for w in _AUTH_SCREEN_WORDS) or any(w in rt for w in _AUTH_SCREEN_WORDS)
+
+
+def _control_button_texts(meta: dict) -> set[str]:
+    controls = meta.get("controls") if isinstance(meta, dict) else None
+    if not isinstance(controls, dict):
+        return set()
+    buttons = controls.get("buttons")
+    if not isinstance(buttons, list):
+        return set()
+    return {
+        str(btn.get("text") or "").strip().lower()
+        for btn in buttons
+        if isinstance(btn, dict) and str(btn.get("text") or "").strip()
+    }
+
+
+def evaluate_shot_identity(screen_id: str, meta: dict | None) -> dict:
+    """Verify whether a saved capture actually represents the requested page, role, and destination.
+
+    A guest redirect to a customer or admin login form must never masquerade as a signed-in preview.
+    """
+    data = meta if isinstance(meta, dict) else {}
+    url = str(data.get("url") or "").strip()
+    requested_route = (urlparse(url).path or "/").rstrip("/") or "/" if url else ""
+    health = data.get("health") if isinstance(data.get("health"), dict) else {}
+    final_url = str(health.get("concrete_url") or data.get("final_url") or url).strip()
+    final_route = (urlparse(final_url).path or "/").rstrip("/") or "/" if final_url else ""
+    status_code = health.get("status_code")
+    try:
+        status_int = int(status_code) if status_code is not None else None
+    except (TypeError, ValueError):
+        status_int = None
+
+    is_auth_target = _is_auth_screen_or_route(screen_id, requested_route)
+    btn_texts = _control_button_texts(data)
+    quarantine_reason = ""
+
+    if health.get("redirected_to_login") is True:
+        quarantine_reason = "redirected_to_login"
+    elif status_int is not None and status_int >= 400:
+        quarantine_reason = f"http_{status_int}"
+    elif final_route and not is_auth_target and _LOGIN_PATH_RE.search(final_route):
+        quarantine_reason = "redirected_to_login"
+    elif not is_auth_target:
+        # Legacy captures (before health metadata) can still hold a customer or Django-admin login form.
+        if "login" in btn_texts and "toggle password visibility" in btn_texts:
+            quarantine_reason = "guest_login_redirect"
+        elif "log in arrow_forward" in btn_texts or ("log in" in btn_texts and str(screen_id or "").lower().startswith("admin-")):
+            quarantine_reason = "admin_login_redirect"
+
+    host = _host(final_url or url)
+    source = str(data.get("source") or health.get("source") or ("local" if host in _LOCAL_HOSTS else ("live" if host else "unknown")))
+    role = str(data.get("role") or health.get("role") or ("guest" if quarantine_reason in {"redirected_to_login", "guest_login_redirect", "admin_login_redirect"} else "unknown"))
+    state = str(data.get("state") or health.get("state") or "default")
+    viewport = data.get("viewport") or health.get("viewport") or dict(_SHOT_VIEWPORT)
+    revision = str(data.get("wire_hash") or "")
+
+    return {
+        "valid": not bool(quarantine_reason),
+        "quarantined": bool(quarantine_reason),
+        "quarantine_reason": quarantine_reason,
+        "requested_route": requested_route,
+        "final_url": final_url,
+        "role": role,
+        "state": state,
+        "viewport": viewport,
+        "source": source,
+        "revision": revision,
+    }
+
+
+def invalidate_quarantined_thumbnails(folder: str, root_path: str = "") -> dict:
+    """Remove derived Pencil thumbnail caches for captures that fail identity validation.
+
+    Manual .pen scene files and wire documents are never modified or deleted.
+    """
+    dirs = []
+    if str(folder or "").strip() or str(root_path or "").strip():
+        try:
+            dirs.append(_planning_dir(folder, root_path))
+        except ValueError:
+            pass
+    legacy = _legacy_dir(folder)
+    if legacy is not None:
+        dirs.append(legacy)
+    quarantined: dict[str, str] = {}
+    removed_files = 0
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.iterdir()):
+            if not path.is_file() or path.suffix.lower() not in _IMAGE:
+                continue
+            sid = path.stem
+            if not _SCREEN.fullmatch(sid) or sid in quarantined:
+                continue
+            if _pencil_scene_path(folder, root_path, sid) is not None:
+                continue
+            meta = _read_meta(path)
+            ident = evaluate_shot_identity(sid, meta)
+            if not ident["quarantined"]:
+                continue
+            quarantined[sid] = ident["quarantine_reason"]
+            for derived in (
+                directory / f"{sid}.pencil-thumb.svg",
+                directory / f"{sid}.pencil-thumb.json",
+            ):
+                if derived.is_file():
+                    derived.unlink(missing_ok=True)
+                    removed_files += 1
+    return {"quarantined": quarantined, "removed_files": removed_files}
+
+
 def _shot_records(folder: str, root_path: str = "", hashes: dict[str, str] | None = None) -> dict[str, dict]:
     records = {}
     hashes = hashes or {}
@@ -618,16 +742,25 @@ def _shot_records(folder: str, root_path: str = "", hashes: dict[str, str] | Non
             captured = str(meta.get("captured_at") or "")
             wire_hash = str(meta.get("wire_hash") or "")
             expected = hashes.get(path.stem)
-            current = bool(captured) and (not expected or not wire_hash or wire_hash == expected)
+            identity = evaluate_shot_identity(path.stem, meta)
+            current = (
+                bool(captured)
+                and identity["valid"]
+                and (not expected or not wire_hash or wire_hash == expected)
+            )
             url = str(meta.get("url") or "")
-            from urllib.parse import urlparse
             route = urlparse(url).path or ""
-            health = meta.get("health") if isinstance(meta.get("health"), dict) else {}
+            health = dict(meta.get("health")) if isinstance(meta.get("health"), dict) else {}
+            if identity["quarantine_reason"] in {"redirected_to_login", "guest_login_redirect", "admin_login_redirect"}:
+                health["redirected_to_login"] = True
             records[path.stem] = {
                 "captured_at": captured, "current": current, "name": path.name,
                 "url": url, "route": route,
                 "concrete_url": str(health.get("concrete_url") or url),
                 "health": health,
+                "identity": identity,
+                "quarantined": identity["quarantined"],
+                "quarantine_reason": identity["quarantine_reason"],
             }
     return records
 
@@ -1049,6 +1182,8 @@ def _render_pencil_outline(folder: str, root_path: str, screen_id: str) -> tuple
                 meta = data if isinstance(data, dict) else {}
             except (OSError, json.JSONDecodeError, UnicodeError):
                 meta = {}
+    if meta and evaluate_shot_identity(screen_id, meta)["quarantined"]:
+        return None
     lines = _stencil_lines_for_meta(meta)
     if not lines:
         return None
@@ -1138,6 +1273,22 @@ def interface_thumbnails(workspace_id: int, folder: str, root_path: str = "") ->
                 names.append(stem)
     result: dict[str, dict] = {}
     for name in names[:200]:
+        scene_path = _pencil_scene_path(folder, root_path, name)
+        has_scene = scene_path is not None
+        if not has_scene:
+            saved = _find_saved(folder, name, root_path)
+            meta = _read_meta(saved) if saved is not None else {}
+            ident = evaluate_shot_identity(name, meta) if meta else None
+            if ident and ident["quarantined"]:
+                result[name] = {
+                    "src": "",
+                    "status": "quarantined",
+                    "key": "",
+                    "source": "capture",
+                    "quarantine_reason": ident["quarantine_reason"],
+                    "identity": ident,
+                }
+                continue
         found = None
         try:
             found = _pencil_thumb_file(folder, root_path, name)
@@ -1147,11 +1298,22 @@ def interface_thumbnails(workspace_id: int, folder: str, root_path: str = "") ->
             result[name] = {"src": "", "status": "missing", "key": ""}
         else:
             key = found[1]
-            result[name] = {
+            entry = {
                 "src": f"{_pencil_thumb_url(workspace_id, name)}?v={key}",
                 "status": "ready",
                 "key": key,
+                "source": "scene" if has_scene else "capture",
             }
+            if has_scene and scene_path is not None:
+                try:
+                    from distr.core.planning.open_pencil_sync import scene_revision_envelope
+                    scene_obj = json.loads(scene_path.read_text(encoding="utf-8"))
+                    env = scene_revision_envelope(scene_obj, screen_id=name, scene_path=scene_path.name)
+                    entry["revision"] = env["revision"]
+                    entry["digest"] = env["digest"]
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    pass
+            result[name] = entry
     return result
 
 
@@ -1580,6 +1742,10 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                     "failed_requests": int(failed_requests[0]),
                     "mobile_overflow": mobile_overflow,
                     "concrete_url": str(page.url or url),
+                    "role": "authenticated" if state else "guest",
+                    "state": "default",
+                    "viewport": dict(_SHOT_VIEWPORT),
+                    "source": "local" if _host(url) in _LOCAL_HOSTS else "live",
                 }
                 try:
                     from distr.core.planning.dom_cues import _JS_READ, _normalise
@@ -1727,7 +1893,12 @@ def shot_payload(cue: dict, *, url: str, screen_id: str, wire_hash: str, stamp: 
             "mobile_overflow": bool(merged_health.get("mobile_overflow")),
             "concrete_url": str(merged_health.get("concrete_url") or url),
             "captured_at": str(merged_health.get("captured_at") or stamp),
+            "role": str(merged_health.get("role") or "unknown"),
+            "state": str(merged_health.get("state") or "default"),
+            "viewport": merged_health.get("viewport") or dict(_SHOT_VIEWPORT),
+            "source": str(merged_health.get("source") or ("local" if _host(url) in _LOCAL_HOSTS else "live")),
         }
+    payload["identity"] = evaluate_shot_identity(screen_id, payload)
     return payload
 
 
@@ -1806,7 +1977,22 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
             logger.debug("Interface shot: DOM element map not persisted", exc_info=True)
     payload = shot_payload(cue, url=plan["url"], screen_id=screen_id, wire_hash=expected or "", stamp=stamp)
     _write_meta(dest, payload)
-    return {"image": image, "reason": "", "captured_at": stamp, "current": True, "health": payload.get("health") or {}}
+    ident = payload.get("identity") or evaluate_shot_identity(screen_id, payload)
+    if ident.get("quarantined"):
+        svg_path, meta_path = _pencil_thumb_meta_path(folder, root_path, screen_id)
+        if _pencil_scene_path(folder, root_path, screen_id) is None:
+            svg_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+    return {
+        "image": image if ident.get("valid", True) else "",
+        "reason": ident.get("quarantine_reason") or "",
+        "captured_at": stamp,
+        "current": bool(ident.get("valid", True)),
+        "quarantined": bool(ident.get("quarantined")),
+        "quarantine_reason": str(ident.get("quarantine_reason") or ""),
+        "identity": ident,
+        "health": payload.get("health") or {},
+    }
 
 
 def interface_shot_stencil(workspace_id: int, screen_id: str) -> dict:

@@ -159,6 +159,156 @@ def score(
     return out
 
 
+_ACTION_ROLES = {"button", "link", "searchbox", "textbox", "combobox", "tab", "a", "input"}
+
+
+def _region_iou(a: dict[str, Any], b: dict[str, Any]) -> float:
+    ax1, ay1 = float(a.get("x", 0)), float(a.get("y", 0))
+    ax2, ay2 = ax1 + max(0.0, float(a.get("w", a.get("width", 0)))), ay1 + max(0.0, float(a.get("h", a.get("height", 0))))
+    bx1, by1 = float(b.get("x", 0)), float(b.get("y", 0))
+    bx2, by2 = bx1 + max(0.0, float(b.get("w", b.get("width", 0)))), by1 + max(0.0, float(b.get("h", b.get("height", 0))))
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return float(inter / union) if union > 0 else 0.0
+
+
+def _region_alignment_error(a: dict[str, Any], b: dict[str, Any]) -> float:
+    ax, ay = float(a.get("x", 0)), float(a.get("y", 0))
+    aw, ah = float(a.get("w", a.get("width", 0))), float(a.get("h", a.get("height", 0)))
+    bx, by = float(b.get("x", 0)), float(b.get("y", 0))
+    bw, bh = float(b.get("w", b.get("width", 0))), float(b.get("h", b.get("height", 0)))
+    return float(max(abs(ax - bx), abs(ay - by), abs((ax + aw) - (bx + bw)), abs((ay + ah) - (by + bh))))
+
+
+def evaluate_compare_fidelity(
+    reference_regions: list[dict[str, Any]],
+    candidate_regions: list[dict[str, Any]],
+    *,
+    width: int,
+    role: str = "",
+    state: str = "",
+    scroll_y: int = 0,
+    identity_ok: bool = True,
+    candidate_meta: dict[str, Any] | None = None,
+    min_region_pass_ratio: float = 0.90,
+    min_region_overlap: float = 0.85,
+    max_median_error_px: float = 8.0,
+) -> dict[str, Any]:
+    """Enforce Compare thresholds (>=90% regions at >=0.85 IoU, <=8px median error) and hard fails."""
+    hard_failures: list[str] = []
+    meta = candidate_meta if isinstance(candidate_meta, dict) else {}
+    if not identity_ok:
+        hard_failures.append("wrong_identity")
+    if meta:
+        if meta.get("width") is not None and int(meta["width"]) != int(width):
+            hard_failures.append("wrong_identity:width_mismatch")
+        if role and meta.get("role") and str(meta["role"]) != str(role):
+            hard_failures.append("wrong_identity:role_mismatch")
+        if state and meta.get("state") and str(meta["state"]) != str(state):
+            hard_failures.append("wrong_identity:state_mismatch")
+        if meta.get("scroll_y") is not None and int(meta["scroll_y"]) != int(scroll_y):
+            hard_failures.append("wrong_identity:scroll_mismatch")
+
+    cand_by_id = {str(r.get("id") or ""): r for r in candidate_regions if isinstance(r, dict) and r.get("id")}
+    overlaps: list[float] = []
+    errors: list[float] = []
+    worst_overlap = 1.0
+    worst_error = 0.0
+    worst_region_id = ""
+
+    for ref in reference_regions:
+        rid = str(ref.get("id") or "")
+        cand = cand_by_id.get(rid)
+        is_action = (
+            bool(ref.get("action"))
+            or str(ref.get("role") or "").lower() in _ACTION_ROLES
+            or str(ref.get("tag") or "").lower() in _ACTION_ROLES
+        )
+        if cand is None:
+            overlaps.append(0.0)
+            errors.append(float(width))
+            if 0.0 < worst_overlap:
+                worst_overlap = 0.0
+                worst_region_id = rid
+            if float(width) > worst_error:
+                worst_error = float(width)
+            if is_action:
+                hard_failures.append(f"missing_action:{rid}")
+            continue
+
+        iou = _region_iou(ref, cand)
+        err = _region_alignment_error(ref, cand)
+        overlaps.append(iou)
+        errors.append(err)
+        if iou < worst_overlap:
+            worst_overlap = iou
+            worst_region_id = rid
+        if err > worst_error:
+            worst_error = err
+
+        ref_label = str(ref.get("label") or "").strip()
+        cand_label = str(cand.get("label") or "").strip()
+        if ref_label and (not cand_label or cand_label.lower() != ref_label.lower()):
+            hard_failures.append(f"misleading_label:{rid}")
+
+        cx = float(cand.get("x", 0))
+        cw = float(cand.get("w", cand.get("width", 0)))
+        if cand.get("clipped") is True or cx < -1.0 or (cx + cw) > float(width) + 1.0:
+            hard_failures.append(f"clipping:{rid}")
+
+    total = len(reference_regions)
+    pass_count = sum(1 for v in overlaps if v >= min_region_overlap)
+    pass_ratio = float(pass_count / total) if total else 0.0
+    median_error = float(np.median(errors)) if errors else float(width)
+    passed = (
+        total > 0
+        and pass_ratio >= min_region_pass_ratio
+        and median_error <= max_median_error_px
+        and not hard_failures
+    )
+    return {
+        "passed": passed,
+        "width": int(width),
+        "role": role,
+        "state": state,
+        "scroll_y": int(scroll_y),
+        "region_count": total,
+        "pass_region_ratio": round(pass_ratio, 4),
+        "median_alignment_error_px": round(median_error, 2),
+        "worst_overlap": round(worst_overlap, 4),
+        "worst_alignment_error_px": round(worst_error, 2),
+        "worst_region_id": worst_region_id,
+        "hard_failures": hard_failures,
+    }
+
+
+def summarize_compare_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate repeated Compare runs per width and record worst results."""
+    by_width: dict[int, list[dict[str, Any]]] = {}
+    for run in runs:
+        by_width.setdefault(int(run["width"]), []).append(run)
+    per_width: dict[int, dict[str, Any]] = {}
+    for width, group in sorted(by_width.items()):
+        per_width[width] = {
+            "runs": len(group),
+            "all_passed": all(bool(r.get("passed")) for r in group),
+            "worst_pass_region_ratio": min(float(r["pass_region_ratio"]) for r in group),
+            "worst_overlap": min(float(r["worst_overlap"]) for r in group),
+            "worst_median_alignment_error_px": max(float(r["median_alignment_error_px"]) for r in group),
+            "worst_alignment_error_px": max(float(r["worst_alignment_error_px"]) for r in group),
+            "hard_failures": [f for r in group for f in (r.get("hard_failures") or [])],
+        }
+    return {
+        "total_runs": len(runs),
+        "all_passed": all(v["all_passed"] for v in per_width.values()) if per_width else False,
+        "per_width": per_width,
+    }
+
+
 def main() -> None:
     import argparse
     import json

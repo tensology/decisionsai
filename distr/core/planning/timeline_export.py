@@ -546,7 +546,16 @@ def _collect_timed_overlays(
     overlays: list[dict[str, Any]] = []
     browser_el_queue: list[tuple[int, dict[str, Any]]] = []
     idx = 0
-    for layer in visual_layers:
+    ordered_layers = [
+        layer for _, layer in sorted(
+            enumerate(visual_layers),
+            key=lambda pair: (
+                int(pair[1].get("z_index", 0)) if isinstance(pair[1], dict) else 0,
+                pair[0],
+            ),
+        )
+    ]
+    for layer in ordered_layers:
         if cancel_event and cancel_event.is_set():
             raise RuntimeError("Export cancelled.")
         if not isinstance(layer, dict) or layer.get("hidden"):

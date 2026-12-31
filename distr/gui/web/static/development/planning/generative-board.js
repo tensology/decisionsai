@@ -216,6 +216,40 @@ export function readShotSource(source) {
     if (!m || boardId <= 0) return null;
     return { boardId, nodeId: m[2], key: outputKey(boardId, m[2]) };
 }
+
+/**
+ * Reconcile legacy/foreign storyboard outputs without guessing ownership.
+ * Only outputs whose explicit gen-<boardId>-<nodeId> stamp matches this board
+ * and an existing node are marked 'owned'; foreign or unstamped outputs stay
+ * unowned/foreign so they are never silently reassigned.
+ */
+export function reconcileLegacyOutputs(outputs = [], { boardId, knownNodeIds = [] } = {}) {
+    const known = new Set(Array.isArray(knownNodeIds) ? knownNodeIds : []);
+    const targetBoard = Number(boardId);
+    const owned = [];
+    const foreign = [];
+    const unowned = [];
+    for (const item of outputs || []) {
+        const key = typeof item === 'string' ? item : String(item?.key || item?.outputKey || '');
+        const m = /^gen-([1-9]\d*)-(n\d{1,6})$/.exec(key.trim());
+        if (!m) {
+            unowned.push({ key, status: 'unowned_legacy', reason: 'missing_ownership_stamp', item });
+            continue;
+        }
+        const outBoard = Number(m[1]);
+        const nodeId = m[2];
+        if (outBoard !== targetBoard) {
+            foreign.push({ key, status: 'foreign_board', boardId: outBoard, nodeId, item });
+            continue;
+        }
+        if (!known.has(nodeId)) {
+            unowned.push({ key, status: 'unowned_legacy', boardId: outBoard, nodeId, reason: 'unknown_node_id', item });
+            continue;
+        }
+        owned.push({ key, status: 'owned', boardId: outBoard, nodeId, item });
+    }
+    return { owned, foreign, unowned };
+}
 // Smooth cubic wire between two port points; bend bows the controls so wires sharing a port stay legible.
 export function wireCurve([x1, y1], [x2, y2], bend = 0) {
     const dx = Math.max(40, Math.abs(x2 - x1) / 2);

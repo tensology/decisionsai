@@ -38,6 +38,10 @@ export function compareVariantReason(v) {
     if (!v.capture || !v.outline || v.synthetic || v.capture === v.outline) {
         return v.reason || v.status !== 'verified' && v.status || 'Missing independent pair';
     }
+    if (v.identity_mismatch) return 'Wrong identity';
+    if (v.clipping) return 'Clipping detected';
+    if (Array.isArray(v.missing_actions) && v.missing_actions.length) return `Missing actions: ${v.missing_actions.join(', ')}`;
+    if (Array.isArray(v.misleading_labels) && v.misleading_labels.length) return `Misleading labels: ${v.misleading_labels.join(', ')}`;
     return '';
 }
 

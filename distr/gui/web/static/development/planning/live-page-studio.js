@@ -85,6 +85,7 @@ export function mountLivePageStudio(surface, {
     let showPostTurnNudge = Boolean(agentTurnCompleted);
     let cacheStamp = Date.now();
     let sceneStatus = null;
+    let selectedSceneRev = null;
     let tokensDrawerOpen = false;
     let penNoticeTimer = null;
     const withCache = (url) => {
@@ -98,7 +99,7 @@ export function mountLivePageStudio(surface, {
     const canDiffCapture = Boolean(workspaceId && screenId && isConcreteRoute(route) && api);
     const canOpenPencil = Boolean(workspaceId && screenId && api);
 
-    surface.innerHTML = `<section class="plan-live-studio" aria-label="Live Page Studio">
+    surface.innerHTML = `<section class="plan-live-studio" style="position:relative" aria-label="Live Page Studio">
         <div class="plan-live-subbar">
             <div class="plan-live-source-group">
                 <span class="plan-live-dot${canLive ? ' is-online' : ''}" aria-hidden="true"></span>
@@ -163,6 +164,11 @@ export function mountLivePageStudio(surface, {
                 route,
                 viewport: studioState.viewport || 'wide',
                 source_file: elementMap.source_file || '',
+                ...(selectedSceneRev ? {
+                    scene_revision: selectedSceneRev.revision,
+                    scene_digest: selectedSceneRev.digest,
+                    scene_path: selectedSceneRev.scene_path,
+                } : {}),
             },
             elements: selectedElement ? [selectedElement] : [],
             pins: pins.slice(),
@@ -936,7 +942,8 @@ export function mountLivePageStudio(surface, {
         if (!canOpenPencil || !api || !penEditorHost) return;
         if (!penEditorHost.hidden) return;
         penEditorHost.hidden = false;
-        penEditorHost.style.cssText = 'position:fixed;inset:0;z-index:9000;background:#0f1220;display:flex;flex-direction:column';
+        // Keep the editor scoped inside the workspace pane so the right-hand Plan chat remains usable alongside the inspector.
+        penEditorHost.style.cssText = 'position:absolute;inset:0;z-index:40;background:#0f1220;display:flex;flex-direction:column';
         penEditorHost.innerHTML = '<div style="padding:24px;color:#e8ebf5">Loading page scene…</div>';
         const sceneFetch = async (url, options = {}) => {
             const path = String(url).replace(/^\/api/, '');
@@ -956,6 +963,11 @@ export function mountLivePageStudio(surface, {
         try {
             const sceneApi = createSceneEditorApi({ baseUrl: '/api', workspaceId, screenId, fetchImpl: sceneFetch });
             const loaded = await sceneApi.loadScene();
+            selectedSceneRev = {
+                revision: Number(loaded.revision || 1),
+                digest: loaded.digest || '',
+                scene_path: loaded.scene_path || '',
+            };
             let tokens = sceneStatus?.design_tokens || {};
             if (!sceneStatus?.design_tokens) {
                 try { const st = await api(`/workflows/studio/plan-workspaces/${encodeURIComponent(workspaceId)}/interface-shots/${encodeURIComponent(screenId)}/scene`); tokens = st?.design_tokens || tokens; } catch {}
@@ -966,8 +978,18 @@ export function mountLivePageStudio(surface, {
                 revision: loaded.revision,
                 tokens,
                 api: sceneApi,
-                onSaved: async () => {
-                    showPenNotice('Page scene saved');
+                onSaved: async (_savedScene, savedRevision, savedRes) => {
+                    selectedSceneRev = {
+                        revision: Number(savedRes?.revision || savedRevision || selectedSceneRev?.revision || 1),
+                        digest: savedRes?.digest || selectedSceneRev?.digest || '',
+                        scene_path: savedRes?.scene_path || selectedSceneRev?.scene_path || '',
+                    };
+                    showPenNotice(`Page scene saved · rev ${selectedSceneRev?.revision || ''}`.trim());
+                    rootEl.dispatchEvent(new CustomEvent('decisions:scene-revision-changed', {
+                        bubbles: true,
+                        detail: { workspaceId, screenId, ...selectedSceneRev },
+                    }));
+                    emitSelectionContext();
                     try {
                         const st = await api(`/workflows/studio/plan-workspaces/${encodeURIComponent(workspaceId)}/interface-shots/${encodeURIComponent(screenId)}/scene`);
                         sceneStatus = st;
@@ -978,6 +1000,7 @@ export function mountLivePageStudio(surface, {
                     penEditorHost.hidden = true;
                     penEditorHost.innerHTML = '';
                     penEditorHost.style.cssText = '';
+                    penEditBtn?.focus?.();
                 },
             });
         } catch (err) {

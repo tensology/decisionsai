@@ -29,6 +29,7 @@ MAX_CSS_BYTES = 400_000
 _SKIP_DIRS = {
     "node_modules", ".git", "dist", "build", "__pycache__", ".next", ".nuxt",
     "venv", ".venv", "coverage", "out", "target", "vendor", "vendors",
+    "artifacts", "staticfiles", "collected_static",
 }
 
 # The project's name for a decision -> ours. Ordered, first match wins.
@@ -49,6 +50,17 @@ _RGB = re.compile(r"^rgba?\([0-9 ,.%]{3,40}\)$", re.IGNORECASE)
 _HSL = re.compile(r"^hsla?\([0-9 ,.%deg]{3,40}\)$", re.IGNORECASE)
 
 
+def _is_theme_candidate(path: Path) -> bool:
+    name = path.name.lower()
+    if path.suffix.lower() == ".css":
+        return True
+    if name.startswith("tailwind.config"):
+        return True
+    if path.suffix.lower() == ".json" and any(tok in name for tok in ("brand-color", "brand_color", "design-token", "design_token", "theme-token", "tokens")):
+        return True
+    return False
+
+
 def _walk(root: Path) -> list[Path]:
     out: list[Path] = []
     try:
@@ -59,7 +71,8 @@ def _walk(root: Path) -> list[Path]:
                 continue
             if any(part in _SKIP_DIRS or part.startswith(".") for part in path.relative_to(root).parts):
                 continue
-            out.append(path)
+            if _is_theme_candidate(path):
+                out.append(path)
     except Exception:
         logger.debug("project-theme: could not walk %s", root, exc_info=True)
     return out
@@ -73,10 +86,15 @@ def _is_colour(value: str) -> bool:
 def _css_variables(root: Path, files: Iterable[Path]) -> dict[str, str]:
     """Every `--name: value` the project declares, plus a font family."""
     found: dict[str, str] = {}
-    # Prefer a tokens file when there is one; it is usually the source of truth.
+    def _css_rank(p: Path) -> tuple[int, int, str]:
+        low = str(p).lower()
+        is_admin_or_email = 1 if ("/admin/" in low or "/emails/" in low or "/mailer/" in low) else 0
+        is_token_or_frontend = 0 if ("token" in p.name.lower() or "/frontend/" in low) else 1
+        return (is_admin_or_email, is_token_or_frontend, low)
+    # Prefer storefront/frontend token files over Django admin or email CSS.
     ordered = sorted(
         (p for p in files if p.suffix.lower() == ".css"),
-        key=lambda p: (0 if "token" in p.name.lower() else 1, str(p)),
+        key=_css_rank,
     )
     for path in ordered:
         try:
@@ -88,9 +106,13 @@ def _css_variables(root: Path, files: Iterable[Path]) -> dict[str, str]:
         for name, value in _VAR.findall(text):
             found.setdefault(f"--{name.lower()}", value.strip())
         if "--font" not in found:
-            match = _FONT_FAMILY.search(text)
-            if match and "var(" not in match.group(1):
-                found["--font"] = match.group(1).strip()
+            for match in _FONT_FAMILY.finditer(text):
+                fam = match.group(1).strip()
+                low_fam = fam.lower()
+                if "var(" in low_fam or "monospace" in low_fam or "courier" in low_fam or low_fam in {"inherit", "initial", "unset", "revert"}:
+                    continue
+                found["--font"] = fam
+                break
     return found
 
 
@@ -114,9 +136,47 @@ def _tailwind(root: Path, files: Iterable[Path]) -> dict[str, Any]:
     return out
 
 
-def _tokens(vars_: dict[str, str], tailwind: dict[str, Any]) -> dict[str, Any]:
+def _brand_json(files: Iterable[Path]) -> dict[str, str]:
+    """Read brand-colors.json / design-tokens.json when present."""
+    import json
+    out: dict[str, str] = {}
+    for path in files:
+        if path.suffix.lower() != ".json":
+            continue
+        try:
+            if path.stat().st_size > 100_000:
+                continue
+            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        brand = data.get("brand") if isinstance(data.get("brand"), dict) else data
+        for key, target in (
+            ("blue", "color.accent"),
+            ("primary", "color.accent"),
+            ("accent", "color.accent"),
+            ("ink", "color.ink"),
+            ("foreground", "color.ink"),
+            ("on-blue", "color.surface"),
+            ("surface", "color.surface"),
+            ("background", "color.background"),
+        ):
+            val = brand.get(key)
+            if isinstance(val, str) and _is_colour(val):
+                out.setdefault(target, val.strip())
+    return out
+
+
+def _tokens(vars_: dict[str, str], tailwind: dict[str, Any], brand_json: dict[str, str] | None = None) -> dict[str, Any]:
     tokens: dict[str, Any] = {}
+    # Explicit brand-colors.json / design-tokens.json is highest-confidence storefront identity.
+    for ours, value in (brand_json or {}).items():
+        if value and _is_colour(str(value)):
+            tokens[ours] = str(value)
     for ours, aliases in _COLOUR_ALIASES.items():
+        if ours in tokens:
+            continue
         for alias in aliases:
             value = vars_.get(alias)
             if value and _is_colour(value):
@@ -132,6 +192,12 @@ def _tokens(vars_: dict[str, str], tailwind: dict[str, Any]) -> dict[str, Any]:
         if value and ours not in tokens and _is_colour(str(value)):
             tokens[ours] = str(value)
     font = vars_.get("--font")
+    if not font and tailwind.get("fontFamily"):
+        m = re.search(r"sans\s*:\s*\[([^\]]+)\]", str(tailwind["fontFamily"]))
+        if m:
+            parts = [p.strip().strip("'\"") for p in m.group(1).split(",") if p.strip()]
+            if parts:
+                font = ", ".join(parts)
     if font:
         tokens["font.family"] = font[:120]
     return tokens
@@ -150,7 +216,8 @@ def derive_base_template(root: str | Path) -> dict[str, Any] | None:
     files = _walk(project)
     vars_ = _css_variables(project, files)
     tailwind = _tailwind(project, files)
-    tokens = _tokens(vars_, tailwind)
+    brand_json = _brand_json(files)
+    tokens = _tokens(vars_, tailwind, brand_json)
 
     if len(tokens) < 2:
         logger.info("project-theme: %s states too little to derive a base template", project)

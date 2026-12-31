@@ -101,3 +101,39 @@ test('capture images report missing, failed, timed-out and closed loads without 
     assert.equal(ok.src, '/ok.png');
     assert.equal(ok.listenerCount('load'), 0);
 });
+
+test('Compare runs Home, Orders, and Checkout 3x each, handles close/reopen cancellation, and rejects hard-fail variants', async () => {
+    const routes = ['/', '/shop/orders', '/shop/checkout'];
+    for (const route of routes) {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            const c1 = new AbortController();
+            let passedSignal = null;
+            const first = loadCompareEvidence((signal) => {
+                passedSignal = signal;
+                return new Promise(() => {});
+            }, { project: 2, route, timeoutMs: 500, signal: c1.signal });
+            await Promise.resolve();
+            c1.abort();
+            await assert.rejects(timed(first, 150, `close mid-render ${route}#${attempt}`), error => error.name === 'AbortError');
+            assert.equal(passedSignal?.aborted, true);
+
+            // Reopen succeeds cleanly with independent matched pair
+            const reopened = await timed(loadCompareEvidence(async () => ({
+                project: 2,
+                pages: [{
+                    route,
+                    aliases: [],
+                    variants: [{ role: route === '/' ? 'guest' : 'customer', state: 'populated', viewport: 'desktop', capture: `${route}-cap`, outline: `${route}-out`, status: 'verified' }],
+                }],
+            }), { project: 2, route, timeoutMs: 200 }), 300, `reopen ${route}#${attempt}`);
+            assert.equal(reopened.status, 'ready');
+            assert.equal(compareVariantReason(reopened.page.variants[0]), '');
+        }
+    }
+
+    // Hard-fail checks always reject regardless of capture/outline presence
+    assert.match(compareVariantReason({ capture: 'c', outline: 'o', status: 'verified', identity_mismatch: true }), /Wrong identity/);
+    assert.match(compareVariantReason({ capture: 'c', outline: 'o', status: 'verified', clipping: true }), /Clipping/);
+    assert.match(compareVariantReason({ capture: 'c', outline: 'o', status: 'verified', missing_actions: ['order-pdf-btn'] }), /Missing actions/);
+    assert.match(compareVariantReason({ capture: 'c', outline: 'o', status: 'verified', misleading_labels: ['orders-h1'] }), /Misleading labels/);
+});

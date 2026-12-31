@@ -841,6 +841,15 @@ export function createIfaceCanvas(opts) {
             ? (vw - b.w * zoom) / 2 - b.x * zoom
             : pad - b.x * zoom;
         let y = layout.strip ? stripCenterY(zoom, b) : Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
+        if (!layout.strip && b.h * zoom > vh - pad * 2 && model.nodes.length) {
+            // Tall horizontal trees center their root/leftmost spine vertically, so opening at y=0
+            // shows empty canvas above Home. Frame the root or leftmost node at vertical center instead.
+            const anchor = (layout.rootKey && model.byKey.get(layout.rootKey))
+                || model.nodes.reduce((best, n) => (!best || n.x < best.x || (n.x === best.x && n.y < best.y) ? n : best), null);
+            if (anchor && Number.isFinite(anchor.y)) {
+                y = Math.round(vh / 2 - (anchor.y + (anchor.h || NODE.h) / 2) * zoom);
+            }
+        }
         if (!layout.strip) {
             [x, y] = avoidMinimap(x, y, zoom, b);
         }

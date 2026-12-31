@@ -43,7 +43,14 @@ export function classifyAuthZone(node = {}, screen = null, access = '') {
     return 'public';
 }
 
-export function nodeHealthState(node = {}, shot = null) {
+export function nodeHealthState(node = {}, shot = null, quarantined = null) {
+    if (quarantined?.quarantined) {
+        const reason = String(quarantined.reason || '');
+        if (/login|auth/i.test(reason)) {
+            return { status: 'auth', label: 'Auth-gated', details: 'Quarantined capture (redirected to login; needs signed-in recapture)' };
+        }
+        return { status: 'error', label: 'Needs recapture', details: `Quarantined capture (${reason || 'identity mismatch'})` };
+    }
     const health = shot?.health && typeof shot.health === 'object' ? shot.health : null;
     if (health) {
         const statusCode = Number(health.status_code || 200);
@@ -99,6 +106,73 @@ export function isJourneyMap(label, route = '', layer = '') {
     const ly = String(layer || '').toLowerCase();
     if (ly === 'guidance' || r === '' || r === '/') return true;
     return /[·]|journey\s*map/i.test(String(label || ''));
+}
+
+export function isFlowMap(label, route = '', layer = '') {
+    const text = String(label || '').trim();
+    if (!/^flow\s*map\b/i.test(text)) return false;
+    const r = String(route || '').trim();
+    const ly = String(layer || '').toLowerCase();
+    return ly === 'guidance' || r === '' || /[·]/.test(text);
+}
+
+export function isBaseTemplate(label, route = '', layer = '') {
+    const text = String(label || '').trim();
+    if (!/^base\s*template\b/i.test(text)) return false;
+    const r = String(route || '').trim();
+    const ly = String(layer || '').toLowerCase();
+    return ly === 'guidance' || r === '' || /[·]/.test(text);
+}
+
+export function mergeRouteAliases(nodes, edges) {
+    const mergedAliases = [];
+    const byNormRoute = new Map();
+    const remap = new Map();
+    const kept = [];
+    for (const node of nodes) {
+        const rawRoute = String(node.route || '').trim();
+        if (!rawRoute || node.lane === 'guidance') {
+            kept.push(node);
+            continue;
+        }
+        const norm = normalizePageRoute(rawRoute);
+        const existing = byNormRoute.get(norm);
+        if (!existing) {
+            byNormRoute.set(norm, node);
+            kept.push(node);
+            continue;
+        }
+        // Keep the richer/canonical node (prefer one with sitemapId, then shot, then earlier order).
+        const keepNew = (!existing.sitemapId && Boolean(node.sitemapId)) || (!existing.shot?.image && Boolean(node.shot?.image) && Boolean(existing.sitemapId) === Boolean(node.sitemapId));
+        const canonical = keepNew ? node : existing;
+        const alias = keepNew ? existing : node;
+        if (keepNew) {
+            const idx = kept.indexOf(existing);
+            if (idx >= 0) kept[idx] = canonical;
+            byNormRoute.set(norm, canonical);
+        }
+        remap.set(alias.key, canonical.key);
+        canonical.aliases = [...(canonical.aliases || []), { key: alias.key, screenKey: alias.screenKey || '', label: alias.label, route: alias.route }];
+        if (alias.note && !String(canonical.note || '').includes(alias.note)) {
+            canonical.note = canonical.note ? `${canonical.note}\n${alias.note}` : alias.note;
+        }
+        if (alias.links && Object.keys(alias.links).length) {
+            canonical.links = { ...alias.links, ...(canonical.links || {}) };
+        }
+        mergedAliases.push({ canonical: canonical.label, alias: alias.label, route: norm, reason: 'same canonical route' });
+    }
+    const remappedEdges = [];
+    const seen = new Set();
+    for (const e of edges) {
+        const from = remap.get(e.from) || e.from;
+        const to = remap.get(e.to) || e.to;
+        if (!from || !to || from === to) continue;
+        const sig = `${from}>${to}:${e.kind || 'link'}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        remappedEdges.push(from === e.from && to === e.to ? e : { ...e, from, to });
+    }
+    return { nodes: kept, edges: remappedEdges, mergedAliases };
 }
 
 function screenSlug(label, route, taken) {
@@ -259,7 +333,7 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
         const access = pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
         const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
         const authZone = classifyAuthZone({ ...base, screenKey }, screen, access);
-        const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' ? 'endpoint' : 'page');
+        const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' || EXIT.test(String(base.route || '')) ? 'endpoint' : 'page');
         const summary = [];
         const stencilBlocks = [];
         const BLOCK_TYPES = new Set(['header', 'nav', 'hero', 'heading', 'form', 'input', 'textarea', 'select', 'button', 'card', 'section', 'list', 'table', 'image', 'footer']);
@@ -272,9 +346,11 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
             for (const child of node.children || []) if (summary.length < 12 || stencilBlocks.length < 10) collect(child);
         };
         if (screen) collect(screen);
+        const quarantinedMap = captures?.quarantined || {};
+        const quarantined = quarantinedMap[base.sitemapId] || quarantinedMap[screenKey] || quarantinedMap[base.screenKey] || quarantinedMap[base.id] || (base.route ? quarantinedMap[normalizePageRoute(base.route)] : null) || null;
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
         const reality = base.reality || (shot?.image ? 'live' : (base.view || base.template ? 'code' : 'planned'));
-        const health = nodeHealthState({ ...base, reality, status }, shot);
+        const health = nodeHealthState({ ...base, reality, status }, shot, quarantined);
         nodes.push({ ...base, outline: base.route && captures?.outlines
             ? (captures.outlines[normalizePageRoute(base.route)] || { status: 'missing' }) : null,
             pencil: pencilThumbFor(captures, base, screenKey, screen ? String(screen.id) : ''),
@@ -305,8 +381,15 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
     const hidden = hideJunkPages(nodes);
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
         const node = nodes[i];
-        if (!isJourneyMap(node.label, node.route, node.lane)) continue;
-        hidden.unshift({ label: node.label, route: node.route, reason: 'journey map' });
+        const reason = isJourneyMap(node.label, node.route, node.lane)
+            ? 'journey map'
+            : isFlowMap(node.label, node.route, node.lane)
+            ? 'flow map'
+            : isBaseTemplate(node.label, node.route, node.lane)
+            ? 'base template'
+            : '';
+        if (!reason) continue;
+        hidden.unshift({ label: node.label, route: node.route, reason });
         nodes.splice(i, 1);
     }
     const byKey = new Map(nodes.map((n) => [n.key, n]));
@@ -403,16 +486,36 @@ const a = bySitemap.get(e.from), b = bySitemap.get(e.to);
             activeNodes.push(node);
         }
     }
-    const activeByKey = new Map(activeNodes.map((n) => [n.key, n]));
-    const activeEdges = quarantinedKeys.size
+    const preAliasEdges = quarantinedKeys.size
         ? edges.filter((e) => !quarantinedKeys.has(e.from) && !quarantinedKeys.has(e.to))
         : edges;
-    const relationships = journeys ? journeyRelationships(activeNodes, journeys, reviews) : [];
+    const aliased = mergeRouteAliases(activeNodes, preAliasEdges);
+    const finalNodes = aliased.nodes;
+    const finalEdges = aliased.edges;
+    const activeByKey = new Map(finalNodes.map((n) => [n.key, n]));
+    const relationships = journeys ? journeyRelationships(finalNodes, journeys, reviews) : [];
+    const hiddenByReason = {};
+    for (const h of hidden) hiddenByReason[h.reason] = (hiddenByReason[h.reason] || 0) + 1;
+    const pageCount = countSitemapPages(finalNodes);
+    const endpointCount = finalNodes.filter((n) => n.kind === 'endpoint').length;
+    const guidanceCount = finalNodes.filter((n) => n.lane === 'guidance' && n.kind !== 'endpoint').length;
+    const inventory = {
+        rawScreens: screens.length,
+        canvasObjects: finalNodes.length,
+        pageCount,
+        endpointCount,
+        guidanceCount,
+        orphanCount: orphans.length,
+        hiddenCount: hidden.length,
+        hiddenByReason,
+        mergedAliases: aliased.mergedAliases,
+    };
     // Outlined counts real pages only (guidance and endpoints are not pages).
-    return { nodes: activeNodes, relationships, edges: journeys
-        ? [...activeEdges.map(e => ({ ...e, kind: e.kind === 'parent' ? 'parent' : 'inferred', verified: false, journey: false })),
-           ...relationships.filter(e => e.verified && e.from !== e.to)] : activeEdges, byKey: activeByKey, orphans, coverage: graph.coverage, note: graph.note, hidden,
-        outlined: activeNodes.filter((n) => n.screenId && n.lane !== 'guidance' && n.kind !== 'endpoint').length };
+    return { nodes: finalNodes, relationships, edges: journeys
+        ? [...finalEdges.map(e => ({ ...e, kind: e.kind === 'parent' ? 'parent' : 'inferred', verified: false, journey: false })),
+           ...relationships.filter(e => e.verified && e.from !== e.to)] : finalEdges, byKey: activeByKey, orphans, coverage: graph.coverage, note: graph.note, hidden,
+        inventory,
+        outlined: finalNodes.filter((n) => n.screenId && n.lane !== 'guidance' && n.kind !== 'endpoint').length };
 }
 
 export function focusIfaceJourney(model, anchor) {
@@ -1004,8 +1107,56 @@ export function countSitemapPages(nodes) {
 }
 
 // Stable page id for a new screen (same rule as flow-meta slugId: letters first, 64 max).
-export function newScreenSource({ label, route = '', id }) {
+export function newScreenSource({
+    label,
+    route = '',
+    id,
+    parentId = '',
+    backLabel = '',
+    backRoute = '',
+    shell = '',
+    binding = '',
+    summaryFields = [],
+    states = [],
+} = {}) {
     const safe = String(label || 'New page').replace(/["\n\r]/g, '').trim().slice(0, 80) || 'New page';
     const r = routeKey(route.trim().startsWith('/') ? route.trim() : (route.trim() ? `/${route.trim()}` : ''));
-    return `screen "${safe}" id=${id}${r ? ` route=${r}` : ''}\n  heading "${safe}"\n`;
+    const safeParent = String(parentId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    const safeShell = String(shell || '').replace(/["\n\r]/g, '').trim();
+    const safeBind = String(binding || '').replace(/["\n\r]/g, '').trim();
+    const headerAttrs = [
+        `id=${id}`,
+        r ? `route=${r}` : '',
+        safeParent ? `parent=${safeParent}` : '',
+        safeShell ? `project_shell=${JSON.stringify(safeShell)}` : '',
+        safeBind ? `bind=${JSON.stringify(safeBind)}` : '',
+    ].filter(Boolean).join(' ');
+    const lines = [`screen "${safe}" ${headerAttrs}`];
+    if (backLabel && backRoute) {
+        const cleanBack = String(backLabel).replace(/["\n\r]/g, '').trim();
+        const cleanBackRoute = routeKey(String(backRoute).trim());
+        if (cleanBack && cleanBackRoute) {
+            lines.push(`  link "${cleanBack}" route=${cleanBackRoute}`);
+        }
+    }
+    lines.push(`  heading "${safe}"`);
+    if (Array.isArray(summaryFields) && summaryFields.length) {
+        lines.push(`  card "Order summary"${safeBind ? ` bind=${JSON.stringify(safeBind)}` : ''}`);
+        for (const f of summaryFields) {
+            const fl = String(f?.label || '').replace(/["\n\r]/g, '').trim();
+            const fb = String(f?.binding || '').replace(/["\n\r]/g, '').trim();
+            if (fl) lines.push(`    text "${fl}"${fb ? ` bind=${JSON.stringify(fb)}` : ''}`);
+        }
+    }
+    if (Array.isArray(states) && states.length) {
+        for (const st of states) {
+            const sName = String(st?.name || '').replace(/[^a-z0-9_-]/gi, '').toLowerCase();
+            const sText = String(st?.text || '').replace(/["\n\r]/g, '').trim();
+            if (sName && sText) {
+                lines.push(`  section "${sName} state" state=${sName}`);
+                lines.push(`    text "${sText}"`);
+            }
+        }
+    }
+    return `${lines.join('\n')}\n`;
 }

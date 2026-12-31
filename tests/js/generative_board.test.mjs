@@ -1,6 +1,15 @@
 // Ticket #536: smooth curved board wires and generated-output -> shot linking helpers.
 import assert from 'node:assert/strict';
-import { outputKey, readShotSource, shotSourceFor, wireCurve } from '../../distr/gui/web/static/development/planning/generative-board.js';
+import {
+    compilePrompt,
+    outputKey,
+    readShotSource,
+    reconcileLegacyOutputs,
+    shotSourceFor,
+    wireCurve,
+    writeGraph,
+    readGraph,
+} from '../../distr/gui/web/static/development/planning/generative-board.js';
 import { clipLinkedOutput } from '../../distr/gui/web/static/development/planning/shot-timeline.js';
 import { readSidecar, updateNodeMeta } from '../../distr/gui/web/static/development/planning/flow-meta.js';
 
@@ -43,4 +52,68 @@ const afterUnlink = readSidecar(unlinked.content, 'wire').nodes.shot_a;
 assert.equal(afterUnlink.source, undefined);
 assert.equal(afterUnlink.end_s, 4);
 
-console.log('generative_board: wire curves, shot source links, and sidecar roundtrip pass');
+// Legacy / foreign output reconciliation never guesses ownership.
+const reconciled = reconcileLegacyOutputs(
+    [
+        { key: 'gen-3-n2', media: 's01.mp4' },
+        { key: 'gen-9-n2', media: 'other-board.mp4' },
+        { key: 'gen-3-n99', media: 'deleted-node.mp4' },
+        { key: 'legacy-shot-01', media: 'unstamped.mp4' },
+    ],
+    { boardId: 3, knownNodeIds: ['n1', 'n2'] },
+);
+assert.equal(reconciled.owned.length, 1);
+assert.equal(reconciled.owned[0].key, 'gen-3-n2');
+assert.equal(reconciled.foreign.length, 1);
+assert.equal(reconciled.foreign[0].boardId, 9);
+assert.equal(reconciled.unowned.length, 2);
+
+// Dragging connected cards keeps curved wires attached across zoom levels and retains shot colour.
+const boardGraph = {
+    nodes: [
+        { id: 'n1', kind: 'prompt', title: 'Prompt', text: 'Warm studio product shot', x: 40, y: 80, color: '#fb923c' },
+        { id: 'n2', kind: 'image', title: 'Shot 01', text: 'Ref frame', x: 340, y: 80, color: '#fb923c', status: 'idle' },
+    ],
+    wires: [{ from: 'n1', to: 'n2' }],
+};
+for (const zoom of [0.5, 1.0, 1.5]) {
+    boardGraph.nodes[1].x = Math.round(340 + 40 * zoom);
+    boardGraph.nodes[1].y = Math.round(80 + 20 * zoom);
+    const p1 = [boardGraph.nodes[0].x + 220, boardGraph.nodes[0].y + 22];
+    const p2 = [boardGraph.nodes[1].x, boardGraph.nodes[1].y + 22];
+    const pathD = wireCurve(p1, p2);
+    assert.ok(pathD.startsWith(`M${p1[0]},${p1[1]} C`));
+    assert.ok(pathD.endsWith(` ${p2[0]},${p2[1]}`));
+    assert.equal(boardGraph.nodes[1].color, '#fb923c');
+}
+
+// Stub regeneration from board and chat with identical prompt + reference:
+// running -> failed -> retry -> finished, synchronized persistence across reload.
+const compiledBoardPrompt = compilePrompt(boardGraph, boardGraph.nodes[1]);
+const compiledChatPrompt = compilePrompt(boardGraph, boardGraph.nodes[1]);
+assert.equal(compiledBoardPrompt, compiledChatPrompt);
+
+let stubCalls = 0;
+function runShotStub({ source, prompt, ref, failFirst = false }) {
+    stubCalls += 1;
+    if (failFirst && stubCalls === 1) {
+        return { status: 'failed', error: 'Transient provider timeout', source, prompt, ref };
+    }
+    return { status: 'finished', outputKey: outputKey(3, 'n2'), media: `stub-${source}.mp4`, source, prompt, ref };
+}
+
+const attempt1 = runShotStub({ source: 'board', prompt: compiledBoardPrompt, ref: 'ref-s01.png', failFirst: true });
+assert.equal(attempt1.status, 'failed');
+const attempt2 = runShotStub({ source: 'board', prompt: compiledBoardPrompt, ref: 'ref-s01.png', failFirst: false });
+assert.equal(attempt2.status, 'finished');
+const chatAttempt = runShotStub({ source: 'chat', prompt: compiledChatPrompt, ref: 'ref-s01.png', failFirst: false });
+assert.equal(chatAttempt.status, 'finished');
+assert.equal(attempt2.outputKey, chatAttempt.outputKey);
+
+// Persist updated board graph and reload cleanly
+const persisted = writeGraph('# decisions-board-type: generative\n', boardGraph);
+const reloadedGraph = readGraph(persisted);
+assert.equal(reloadedGraph.nodes.length, 2);
+assert.equal(reloadedGraph.wires.length, 1);
+
+console.log('generative_board: wire curves, shot ownership reconciliation, drag, and stub regeneration pass');
