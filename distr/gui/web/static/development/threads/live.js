@@ -1,4 +1,5 @@
 // Owns the selected thread socket, reconnect delay and coalesced refresh timer.
+import { createEventCursor } from './transcript/execution-state.js';
 const TERMINAL_DELTA_STATUSES = new Set(['completed', 'completed_noop', 'failed', 'cancelled', 'stopped', 'blocked', 'waiting']);
 
 export function createThreadLiveUpdates({
@@ -10,6 +11,7 @@ export function createThreadLiveUpdates({
     onSubagentUpdate,
     onExecutionDelta,
     onChangesUpdated,
+    onConnectionState,
 }) {
     let socket = null,
         reconnect = null,
@@ -40,14 +42,22 @@ export function createThreadLiveUpdates({
         const current = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/ws?${query}`);
         current.chatId = id;
         socket = current;
+        const cursor = createEventCursor();
         current.onopen = () => {
-            if (socket === current && isActive(id)) current.send(JSON.stringify({ subscribe: id }));
+            if (socket === current && isActive(id)) {
+                current.send(JSON.stringify({ subscribe: id }));
+                onConnectionState?.(id, 'connected');
+                scheduleRefresh(id);
+            }
         };
         current.onmessage = (event) => {
             if (socket !== current || !isActive(id)) return;
             try {
                 const message = JSON.parse(event.data);
                 if (message.type === 'pong' || Number(message.chat_id || id) !== id) return;
+                const decision = cursor.accept(message);
+                if (!decision.accept) return;
+                if (decision.gap) { scheduleRefresh(id); return; }
                 try {
                     window.dispatchEvent(new CustomEvent('decisionsai-thread-event', {
                         detail: { chatId: id, event: String(message.event || ''), message },
@@ -85,12 +95,16 @@ export function createThreadLiveUpdates({
                 scheduleRefresh(id, 120);
             } catch (_) {
                 /* Recover malformed transport messages through the next durable refresh. */
+                scheduleRefresh(id);
             }
         };
         current.onclose = () => {
             if (socket !== current) return;
             socket = null;
-            if (isActive(id)) reconnect = setTimeout(() => connect(id), 1800);
+            if (isActive(id)) {
+                onConnectionState?.(id, 'reconnecting');
+                reconnect = setTimeout(() => connect(id), 1800);
+            }
         };
     }
     return { connect, disconnect };

@@ -1415,12 +1415,13 @@ def register_routes(router, templates):
             if not folder:
                 raise LookupError("Project folder is not configured.")
             root = Path(folder).expanduser().resolve()
-            rel = str(path or "").strip().lstrip("./")
-            if not rel:
+            raw_rel = str(path or "").strip()
+            if not raw_rel:
                 raise ValueError("A file path is required.")
-            target = (root / rel).resolve()
+            cand = Path(raw_rel).expanduser()
+            target = cand.resolve() if cand.is_absolute() else (root / raw_rel.removeprefix("./")).resolve()
             try:
-                target.relative_to(root)
+                rel = str(target.relative_to(root))
             except ValueError as exc:
                 raise ValueError("Requested file is outside the project workspace.") from exc
             if not target.is_file():
@@ -1462,6 +1463,60 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(exc)}, status_code=400)
         except Exception as exc:
             logger.error("Project file read failed: %s", exc, exc_info=True)
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
+    @router.get("/projects/{project_id}/files/media")
+    async def development_project_file_media(project_id: int, path: str = ""):
+        """Stream a workspace-scoped image, video, or audio file for inline thread preview."""
+        import mimetypes
+        from pathlib import Path
+        from fastapi.responses import FileResponse
+        from distr.core.db import get_session
+        from distr.core.db.projects import Project
+
+        allowed_exts = {
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg",
+            ".mp4", ".webm", ".mov", ".m4v",
+            ".wav", ".mp3", ".m4a", ".ogg", ".oga", ".opus", ".aac", ".flac",
+        }
+
+        def _resolve_media():
+            with get_session() as db:
+                project = db.get(Project, int(project_id))
+                if project is None:
+                    raise LookupError("Project not found.")
+                folder = str(project.folder_location or "").strip()
+            if not folder:
+                raise LookupError("Project folder is not configured.")
+            root = Path(folder).expanduser().resolve()
+            raw_path = str(path or "").strip()
+            if not raw_path:
+                raise ValueError("A media path is required.")
+            cand = Path(raw_path).expanduser()
+            target = cand.resolve() if cand.is_absolute() else (root / raw_path.removeprefix("./")).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError as exc:
+                raise ValueError("Requested media file is outside the project workspace.") from exc
+            if not target.is_file():
+                raise LookupError(f"Media file not found: {raw_path}")
+            if target.suffix.lower() not in allowed_exts:
+                raise ValueError("Unsupported media file type.")
+            mime, _ = mimetypes.guess_type(str(target))
+            return target, mime or "application/octet-stream"
+
+        try:
+            target, mime = await asyncio.to_thread(_resolve_media)
+            headers = {"X-Content-Type-Options": "nosniff"}
+            if target.suffix.lower() == ".svg":
+                headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+            return FileResponse(str(target), media_type=mime, headers=headers)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        except Exception as exc:
+            logger.error("Project media preview failed: %s", exc, exc_info=True)
             return JSONResponse({"detail": str(exc)}, status_code=500)
 
 

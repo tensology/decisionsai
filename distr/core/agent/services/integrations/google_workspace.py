@@ -1580,6 +1580,70 @@ class GoogleWorkspaceConnector:
         )
         return self._make_request("PATCH", url, json=event) is not None
 
+    def update_calendar_events_batch(
+        self,
+        updates: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Update multiple primary-calendar events in order (one PATCH call each).
+
+        Each dict must include ``event_id`` and at least one mutable field
+        (summary, start_time, end_time, description, location, time_zone,
+        recurrence, reminders). Returns structured per-item receipts.
+        """
+        results: List[Dict[str, Any]] = []
+        for pos, item in enumerate(updates):
+            logical_index = item.get("_batch_index")
+            if logical_index is None:
+                logical_index = pos
+            eid = str(item.get("event_id") or "").strip()
+            summary = item.get("summary")
+            if not eid:
+                results.append(
+                    {
+                        "index": logical_index,
+                        "event_id": "",
+                        "summary": summary,
+                        "updated": False,
+                        "error": "missing event_id",
+                    }
+                )
+                continue
+            update_kwargs: Dict[str, Any] = {
+                "summary": summary,
+                "start_time": item.get("start_time"),
+                "end_time": item.get("end_time"),
+                "description": item.get("description"),
+                "location": item.get("location"),
+                "time_zone": item.get("time_zone"),
+            }
+            if "recurrence" in item:
+                update_kwargs["recurrence"] = item.get("recurrence")
+            if "reminders" in item:
+                update_kwargs["reminders"] = item.get("reminders")
+            try:
+                ok = self.update_calendar_event(eid, **update_kwargs)
+            except ValueError as exc:
+                results.append(
+                    {
+                        "index": logical_index,
+                        "event_id": eid,
+                        "summary": summary,
+                        "updated": False,
+                        "error": str(exc),
+                    }
+                )
+                continue
+            results.append(
+                {
+                    "index": logical_index,
+                    "event_id": eid,
+                    "summary": summary,
+                    "updated": bool(ok),
+                    "error": None if ok else (str(getattr(self, "last_error", "") or "").strip() or "update failed"),
+                }
+            )
+        return results
+
     def get_calendar_event(self, event_id: str) -> Optional[Dict[str, Any]]:
         """Get one event from the primary calendar by its event ID."""
         if not event_id or not self._ensure_valid_token():

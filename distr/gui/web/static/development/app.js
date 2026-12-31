@@ -1,5 +1,6 @@
+import { executionOutcome, workflowSteps } from './threads/transcript/execution-state.js';
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
-import { createThreadLiveUpdates } from './threads/live.js?v=20261224-perf-r3';
+import { createThreadLiveUpdates } from './threads/live.js?v=20261231-experience1';
 import { createThreadSession } from './threads/session.js?v=20261222-wave2';
 import { createCatalogLoader } from './shell/catalog.js?v=20261222-perf-p3';
 import { installNavigationGuard } from './shell/navigation-guard.js';
@@ -39,18 +40,18 @@ import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
-import { createBoards } from './boards/index.js?v=20261214-cutroom2';
+import { createBoards } from './boards/index.js?v=20270114-deterministic1';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261226-video-ux1';
 import { createTerminalDrawer } from './terminals/terminal-drawer.js?v=20261222-wave2';
 import { createFilePeekDrawer } from './shell/file-peek.js?v=20261222-wave2';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261224-perf-r3';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261231-experience1';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261222-wave1';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261224-perf-r3';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261231-experience1';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
-import { createThreadsComposer } from './threads/composer/index.js?v=20261213-orch1';
+import { createThreadsComposer } from './threads/composer/index.js?v=20261231-experience1';
 
 import { createThreadCliMode } from './threads/cli-mode.js?v=20261111-nav-apply-chrome12';
 
@@ -333,7 +334,8 @@ function setTaskState(status) {
     node.classList.toggle('ide-waiting', value === 'waiting' && state.currentRun?.waiting_kind === 'ide_handoff');
     node.classList.toggle('review-waiting', value === 'blocked' && state.currentRun?.waiting_kind === 'human_review');
     const interrupted = value === 'waiting' && state.currentRun?.waiting_kind === 'restart_recovery';
-    node.querySelector('b').textContent =
+    const outcome = executionOutcome(state.currentRun || {}, state.currentWorkflow ? workflowSteps(state.currentWorkflow.steps || [], state.currentRun || {}) : [], state.currentChat?.development_subagents || []);
+    node.querySelector('b').textContent = outcome.status === 'partial' ? outcome.label :
         interrupted ? 'Interrupted' : value === 'running' && state.currentRun?.work_mode === 'audit' ? 'Assessing' : statusLabel(value);
     const stoppable = !interrupted && isActiveAgentRun(state.currentRun) && state.currentRun?.can_stop !== false;
     el('stop-run-button').classList.toggle('hidden', !stoppable);
@@ -2163,9 +2165,29 @@ const threadLive = createThreadLiveUpdates({
             thread_sticky_info?.render?.();
         }
     },
+    onConnectionState: (id, connection) => {
+        if (Number(state.currentChat?.id) !== Number(id)) return;
+        const node = el('thread-connection-status');
+        if (connection === 'connected') {
+            state.lastConfirmedAt = new Date();
+        }
+        if (node) {
+            if (connection === 'reconnecting') {
+                const lastLabel = statusLabel(state.currentRun?.status || 'idle');
+                const stamp = state.lastConfirmedAt ? state.lastConfirmedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+                node.textContent = stamp
+                    ? `Connection lost. Last confirmed state: ${lastLabel} (${stamp}). Reconnecting...`
+                    : `Connection lost. Showing last confirmed state (${lastLabel}) while reconnecting...`;
+            } else {
+                node.textContent = '';
+            }
+            node.classList.toggle('hidden', connection !== 'reconnecting');
+        }
+    },
     onSubagentUpdate: (id, kind, subagent) => {
         if (Number(state.currentChat?.id) === Number(id)) {
             thread_sticky_info?.syncSubagent?.(kind, subagent);
+            threads_transcript?.syncDurableTurnActivity?.();
         }
     },
     onExecutionDelta: (id, delta) => {
@@ -2183,6 +2205,7 @@ const threadLive = createThreadLiveUpdates({
             );
         }
         if (delta.changes) state.changeReview = null;
+        threads_transcript?.syncDurableTurnActivity?.();
         if (typeof syncHeader === 'function') syncHeader();
         thread_sticky_info?.render?.();
         if (!el('studio-shell')?.classList.contains('inspector-closed')) {
@@ -3127,6 +3150,7 @@ const threads_transcript = createThreadsTranscript({
         workflowRunId: (...args) => workflowRunId(...args),
         workflowStepList: (...args) => workflows.workflowStepList(...args),
         openDiffDrawer: (path, triggerEl) => diff_drawer.open(path, triggerEl),
+        openFilePeek: (filePath, line) => file_peek.open(filePath, line),
         ensureChangeReview: () => threads_inspector.loadChangeReview?.()
     },
     el,
@@ -3571,7 +3595,7 @@ let _planningPromise = null;
 async function ensurePlanning() {
     if (_planningInstance) return _planningInstance;
     if (!_planningPromise) {
-        _planningPromise = import('./planning/index.js?v=20261216-cutroom1').then(({ createPlanning }) => {
+        _planningPromise = import('./planning/index.js?v=20270114-deterministic1').then(({ createPlanning }) => {
             _planningInstance = createPlanning({
                 api,
                 escapeHtml,

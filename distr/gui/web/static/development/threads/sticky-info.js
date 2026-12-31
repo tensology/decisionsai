@@ -22,11 +22,12 @@ const ICONS = {
 };
 
 export function createThreadStickyInfo({ context, actions, el }) {
-    let savedCollapsed = false;
+    let savedCollapsed = null;
     try {
-        savedCollapsed = window.localStorage?.getItem(COLLAPSE_KEY) === '1';
+        const saved = window.localStorage?.getItem(COLLAPSE_KEY);
+        savedCollapsed = saved == null ? null : saved === '1';
     } catch (_) {
-        savedCollapsed = false;
+        savedCollapsed = null;
     }
 
     const state = {
@@ -64,6 +65,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
 
     function isExpanded() {
         if (isNarrowViewport()) return state.narrowOpen;
+        if (state.collapsed == null) return Boolean(state.activePanel || changeStats().files.length || context.artifacts?.length);
         return !state.collapsed;
     }
 
@@ -801,45 +803,16 @@ export function createThreadStickyInfo({ context, actions, el }) {
                     <span class="overview-chevron">${ICONS.chevronRight}</span>
                 </button>
             </div>
-            <div class="overview-divider"></div>
-            <div class="overview-section-block">
-                <button type="button" class="overview-section-row" data-overview-action="workitems">
-                    <span class="overview-section-label">Work items</span>
-                    <span class="overview-count-pill">${workItems.length}</span>
-                </button>
-                ${activeWorkItem ? `<button type="button" class="overview-workitem-mini" data-overview-action="workitems">
-                    <span class="overview-workitem-mini-title">${esc(activeWorkItem.title || activeWorkItem.goal || 'Work item')}</span>
-                    ${workItemProgressHtml(activeWorkItem)}
-                </button>` : ''}
-                <button type="button" class="overview-section-row" data-overview-action="telemetry">
-                    <span class="overview-section-label">Telemetry</span>
-                    <span class="overview-count-pill">${state.telemetry?.work_items?.first_pass?.first_pass_rate !== undefined ? `${Math.round(Number(state.telemetry.work_items.first_pass.first_pass_rate || 0) * 100)}%` : 'view'}</span>
-                </button>
-                <button type="button" class="overview-section-row" data-overview-action="trust">
-                    <span class="overview-section-label">Trust Scorecard</span>
-                    <span class="overview-count-pill">${state.trust?.scorecard?.status ? esc(String(state.trust.scorecard.status)) : 'view'}</span>
-                </button>
-            </div>
-            <div class="overview-divider"></div>
-            <button type="button" class="overview-section-row" data-overview-action="subagents">
-                <span class="overview-section-label">Subagents</span>
-                <span class="overview-count-pill">${subCount}</span>
-            </button>
-            <div class="overview-divider"></div>
-            <button type="button" class="overview-section-row" data-overview-action="tasks">
-                <span class="overview-section-label">Background Tasks</span>
-                <span class="overview-count-pill">${taskCount}</span>
-            </button>
-            <div class="overview-divider"></div>
-            <div class="overview-section-block">
-                <button type="button" class="overview-section-row" data-overview-action="artifacts">
-                    <span class="overview-section-label">Artifacts</span>
-                    <span class="overview-count-pill">${artifacts.length}</span>
-                </button>
-                ${artifactRows}
-            </div>
+            ${workItems.length ? `<div class="overview-divider"></div><button type="button" class="overview-section-row" data-overview-action="workitems"><span>Work items</span><span class="overview-count-pill">${workItems.length}</span></button>` : ''}
+            ${taskCount ? `<button type="button" class="overview-section-row" data-overview-action="tasks"><span>Background tasks</span><span class="overview-count-pill">${taskCount}</span></button>` : ''}
+            ${artifacts.length ? `<div class="overview-divider"></div><div class="overview-section-block"><button type="button" class="overview-section-row" data-overview-action="artifacts"><span>Artifacts</span><span class="overview-count-pill">${artifacts.length}</span></button>${artifactRows}</div>` : ''}
+            <details class="overview-diagnostics"><summary>Diagnostics</summary>
+                <button type="button" class="overview-section-row" data-overview-action="telemetry">Telemetry</button>
+                <button type="button" class="overview-section-row" data-overview-action="trust">Trust Scorecard</button>
+                <button type="button" class="overview-section-row" data-overview-action="subagents">Manage workers${subCount ? ` (${subCount})` : ''}</button>
+            </details>
             ${portsSectionHtml}
-            ${stepsSectionHtml}
+
         </div>`;
     }
 

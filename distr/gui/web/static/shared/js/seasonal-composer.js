@@ -599,11 +599,16 @@
         return '';
     }
 
-    function applySeason(season) {
+    function applySeason(season, mode) {
         const active = VALID_SEASONS.has(season) ? season : 'none';
         const hosts = document.querySelectorAll(TARGET_SELECTORS.join(', '));
         hosts.forEach((host) => {
             const existing = host.querySelector(':scope > .seasonal-composer-decor');
+            if (host.id === 'studio-composer' && (!mode || mode === 'auto')) {
+                existing?.remove();
+                host.classList.remove('seasonal-composer-host');
+                return;
+            }
             if (active === 'none') {
                 if (existing) existing.remove();
                 host.classList.remove('seasonal-composer-host');
@@ -632,7 +637,7 @@
         } catch {
             cachedMode = 'auto';
         }
-        applySeason(resolveSeason(cachedMode));
+        applySeason(resolveSeason(cachedMode), cachedMode);
         if (skipFetch) return;
         try {
             const resp = await fetch('/api/general', { cache: 'no-store' });
@@ -644,7 +649,7 @@
             } catch {
                 // ignore storage errors
             }
-            applySeason(resolveSeason(mode));
+            applySeason(resolveSeason(mode), mode);
         } catch {
             // Keep auto season on transient offline/startup states.
         }

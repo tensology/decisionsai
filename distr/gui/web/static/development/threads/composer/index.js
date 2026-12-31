@@ -961,7 +961,7 @@ export function createThreadsComposer({ context, actions, el, token }) {
     }
 
     async function stopRun() {
-        if (!context.currentRun || !context.currentChat) return;
+        if (!context.currentRun || !context.currentChat || context.stopRequestPending) return;
         const run = context.currentRun;
         const chatId = context.currentChat.id;
         const workflowId = context.currentWorkflow?.id;
@@ -977,17 +977,20 @@ export function createThreadsComposer({ context, actions, el, token }) {
             }))
         )
             return;
+        context.stopRequestPending = true;
         try {
             let result;
             if (direct) {
                 result = await requestDirectStop(chatId, run);
             } else if (workflowId) {
-                await actions.api(`/workflows/${workflowId}/cancel-run/${actions.workflowRunId(run)}`, { method: 'POST' });
+                result = await actions.api(`/workflows/${workflowId}/cancel-run/${actions.workflowRunId(run)}`, { method: 'POST' });
             }
-            actions.toast(result?.stop_requested ? 'Stop requested.' : 'Agent stopped.');
+            actions.toast(result?.stop_requested ? 'Stop requested. Waiting for confirmation.' : 'Stop request accepted.');
             await actions.refreshShell({ preserveConversation: false });
         } catch (error) {
             actions.toast(error.message, 'error');
+        } finally {
+            context.stopRequestPending = false;
         }
     }
 

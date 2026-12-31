@@ -117,12 +117,79 @@ def _normalize_calendar_event_ids_raw(params: Dict[str, Any]) -> Any:
     return raw
 
 
+_CALENDAR_ACTION_ALIASES: Dict[str, str] = {
+    "list_calendar_events": "get_calendar_events",
+    "list_events": "get_calendar_events",
+    "search_calendar_events": "get_calendar_events",
+    "find_calendar_events": "get_calendar_events",
+    "fetch_calendar_events": "get_calendar_events",
+    "get_events": "get_calendar_events",
+    "calendar_list_events": "get_calendar_events",
+    "get_event": "get_calendar_event",
+    "read_calendar_event": "get_calendar_event",
+    "fetch_calendar_event": "get_calendar_event",
+    "move_calendar_event": "update_calendar_event",
+    "reschedule_calendar_event": "update_calendar_event",
+    "edit_calendar_event": "update_calendar_event",
+    "modify_calendar_event": "update_calendar_event",
+    "patch_calendar_event": "update_calendar_event",
+    "update_event": "update_calendar_event",
+    "update_calendar_events": "update_calendar_events_batch",
+    "batch_update_calendar_events": "update_calendar_events_batch",
+    "move_calendar_events": "update_calendar_events_batch",
+    "move_calendar_events_batch": "update_calendar_events_batch",
+    "reschedule_calendar_events": "update_calendar_events_batch",
+    "reschedule_calendar_events_batch": "update_calendar_events_batch",
+    "edit_calendar_events_batch": "update_calendar_events_batch",
+    "patch_calendar_events_batch": "update_calendar_events_batch",
+    "add_calendar_event": "create_calendar_event",
+    "create_event": "create_calendar_event",
+    "add_calendar_events_batch": "create_calendar_events_batch",
+    "create_events_batch": "create_calendar_events_batch",
+    "batch_create_calendar_events": "create_calendar_events_batch",
+    "remove_calendar_event": "delete_calendar_event",
+    "delete_event": "delete_calendar_event",
+    "remove_calendar_events_batch": "delete_calendar_events_batch",
+    "delete_events_batch": "delete_calendar_events_batch",
+    "batch_delete_calendar_events": "delete_calendar_events_batch",
+}
+
+
+def normalize_google_workspace_action_name(action: Optional[str]) -> Optional[str]:
+    if not isinstance(action, str):
+        return None
+    cleaned = action.strip()
+    if not cleaned:
+        return None
+    return _CALENDAR_ACTION_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def _normalize_calendar_updates_raw(params: Dict[str, Any]) -> Any:
+    """Resolve batch calendar updates from params.updates, params.events, or JSON string."""
+    raw = params.get("updates")
+    if raw in (None, ""):
+        raw = params.get("events") or params.get("calendar_updates") or params.get("calendarUpdates")
+    inner = params.get("params")
+    if raw in (None, "") and isinstance(inner, dict):
+        raw = inner.get("updates") or inner.get("events")
+    if isinstance(raw, str):
+        t = raw.strip()
+        if not t:
+            return None
+        try:
+            raw = json.loads(t)
+        except (json.JSONDecodeError, ValueError):
+            return None
+    return raw
+
+
 def _resolve_google_workspace_action(
     action: Optional[str],
     params: Dict[str, Any],
     kwargs: Dict[str, Any],
     events: Optional[Any] = None,
     event_ids: Optional[Any] = None,
+    updates: Optional[Any] = None,
 ) -> Optional[str]:
     """Infer action when models omit it or flatten params at the top level."""
     for candidate in (
@@ -132,13 +199,20 @@ def _resolve_google_workspace_action(
         params.get("action"),
         params.get("operation"),
     ):
-        if isinstance(candidate, str) and candidate.strip():
-            return candidate.strip()
+        normalized = normalize_google_workspace_action_name(candidate)
+        if normalized:
+            return normalized
 
     merged = dict(params or {})
     for key, value in (kwargs or {}).items():
-        if key not in ("action", "params", "last_user_message", "is_telegram_request", "events", "event_ids"):
+        if key not in ("action", "params", "last_user_message", "is_telegram_request", "events", "event_ids", "updates"):
             merged.setdefault(key, value)
+
+    batch_updates = _normalize_calendar_updates_raw({**merged, "updates": updates})
+    if isinstance(batch_updates, list) and batch_updates and all(
+        isinstance(item, dict) and str(item.get("event_id") or "").strip() for item in batch_updates
+    ):
+        return "update_calendar_events_batch"
 
     batch_events = _normalize_calendar_events_raw({**merged, "events": events})
     if batch_events:
@@ -202,11 +276,11 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'delete_calendar_events_batch', 'delete_calendar_events_matching', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'update_calendar_events_batch', 'delete_calendar_event', 'delete_calendar_events_batch', 'delete_calendar_events_matching', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text', 'message_id': 'optional original Message ID when drafting a reply in the same Gmail thread'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists). For 'delete_calendar_events_batch', pass params.event_ids OR top-level 'event_ids'.",
+        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text', 'message_id': 'optional original Message ID when drafting a reply in the same Gmail thread'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists). For 'update_calendar_events_batch', pass params.updates OR top-level 'updates' (list of objects each with event_id and fields to update). For 'delete_calendar_events_batch', pass params.event_ids OR top-level 'event_ids'.",
     )
     # Declared so OpenAI-style tool JSON can pass events at top level; unknown extra keys are dropped by Pydantic.
     events: Optional[Any] = Field(
@@ -215,6 +289,13 @@ class GoogleWorkspaceInput(BaseModel):
             "Only for action='create_calendar_events_batch': non-empty list of objects, each with "
             "summary, start_time, end_time (ISO 8601 strings), optional description, location, time_zone, recurrence, and reminders. "
             "Prefer passing here instead of params.events so the full list is not stripped as an 'unknown' field."
+        ),
+    )
+    updates: Optional[Any] = Field(
+        default=None,
+        description=(
+            "Only for action='update_calendar_events_batch': non-empty list of objects, each with "
+            "event_id and any of summary, start_time, end_time (ISO 8601 strings), description, location, time_zone, recurrence, reminders."
         ),
     )
     event_ids: Optional[Any] = Field(
@@ -501,6 +582,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         params: Optional[Dict[str, Any]] = None,
         events: Optional[Any] = None,
         event_ids: Optional[Any] = None,
+        updates: Optional[Any] = None,
         **kwargs,
     ) -> str:
         """Execute Google Workspace action"""
@@ -572,7 +654,14 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             if peids in (None, [], ""):
                 params["event_ids"] = event_ids
 
-        resolved_action = _resolve_google_workspace_action(action, params, kwargs, events, event_ids)
+        if updates is None and kwargs.get("updates") is not None:
+            updates = kwargs.get("updates")
+        if updates is not None:
+            pup = params.get("updates")
+            if pup in (None, [], ""):
+                params["updates"] = updates
+
+        resolved_action = _resolve_google_workspace_action(action, params, kwargs, events, event_ids, updates)
         if not resolved_action:
             logger.warning(
                 "GoogleWorkspaceTool: missing action (params_keys=%s kwargs_keys=%s)",
@@ -1223,6 +1312,25 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     **create_kwargs,
                 )
                 if event_id:
+                    try:
+                        from distr.core.agent.working_entity_ledger import record_entities
+
+                        record_entities(
+                            params.get("chat_id"),
+                            provider="google_calendar",
+                            entity_type="calendar_event",
+                            items=[
+                                {
+                                    "event_id": event_id,
+                                    "summary": summary,
+                                    "start_time": start_time,
+                                    "end_time": end_time,
+                                }
+                            ],
+                            action="create",
+                        )
+                    except Exception:
+                        pass
                     details = [
                         f"ID: {event_id}",
                         f"start={start_time.isoformat()}",
@@ -1307,6 +1415,25 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
 
                 updated = self.connector.update_calendar_event(event_id, **update_kwargs)
                 if updated:
+                    try:
+                        from distr.core.agent.working_entity_ledger import record_entities
+
+                        record_entities(
+                            params.get("chat_id"),
+                            provider="google_calendar",
+                            entity_type="calendar_event",
+                            items=[
+                                {
+                                    "event_id": event_id,
+                                    "summary": params.get("summary") or "",
+                                    "start_time": start_time,
+                                    "end_time": end_time,
+                                }
+                            ],
+                            action="update",
+                        )
+                    except Exception:
+                        pass
                     details = [f"ID: {event_id}"]
                     if has_recurrence and norm_recurrence is not None:
                         details.append(
@@ -1324,6 +1451,164 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return f"Calendar event updated successfully ({'; '.join(details)})"
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 return f"Error: {connector_error or 'Failed to update calendar event'}"
+
+            elif action == 'update_calendar_events_batch':
+                from datetime import datetime
+                from distr.core.agent.working_entity_ledger import record_entities, verify_batch_coverage
+
+                raw_updates = _normalize_calendar_updates_raw(params)
+                if not raw_updates or not isinstance(raw_updates, list):
+                    return (
+                        "Error: No update list received. Pass a non-empty JSON array as top-level \"updates\" "
+                        "or params.updates. Each object needs event_id and at least one field to update "
+                        "(summary, start_time, end_time, description, location, time_zone, recurrence, reminders)."
+                    )
+                max_batch = 500
+                if len(raw_updates) > max_batch:
+                    return f"Error: at most {max_batch} events per batch update; got {len(raw_updates)}."
+
+                def _parse_iso_opt(s: Any) -> datetime | None:
+                    if s in (None, ""):
+                        return None
+                    if isinstance(s, datetime):
+                        return s
+                    if not isinstance(s, str):
+                        raise ValueError("must be an ISO 8601 datetime string")
+                    t = s.strip()
+                    if t.endswith("Z"):
+                        t = t[:-1] + "+00:00"
+                    return datetime.fromisoformat(t)
+
+                parsed_updates: list[dict[str, Any]] = []
+                parse_errors: list[str] = []
+                requested_ids: list[str] = []
+                for idx, item in enumerate(raw_updates):
+                    if not isinstance(item, dict):
+                        parse_errors.append(f"[{idx}] not an object")
+                        continue
+                    eid = str(item.get("event_id") or item.get("id") or "").strip()
+                    if not eid:
+                        parse_errors.append(f"[{idx}] missing event_id")
+                        continue
+                    requested_ids.append(eid)
+                    try:
+                        st = _parse_iso_opt(item.get("start_time"))
+                        et = _parse_iso_opt(item.get("end_time"))
+                    except (ValueError, TypeError) as exc:
+                        parse_errors.append(f"[{idx}] id={eid}: invalid datetime ({exc})")
+                        continue
+                    if st is not None and et is not None and et <= st:
+                        parse_errors.append(f"[{idx}] id={eid}: end_time must be after start_time")
+                        continue
+                    has_rec = "recurrence" in item or "rrule" in item
+                    has_rem = "reminders" in item or "reminder_minutes" in item
+                    try:
+                        ev_rec = (
+                            _normalize_calendar_recurrence(item.get("recurrence") if "recurrence" in item else item.get("rrule"))
+                            if has_rec
+                            else None
+                        )
+                        ev_rem = (
+                            _normalize_calendar_reminders(item.get("reminders") if "reminders" in item else item.get("reminder_minutes"))
+                            if has_rem
+                            else None
+                        )
+                    except ValueError as exc:
+                        parse_errors.append(f"[{idx}] id={eid}: {exc}")
+                        continue
+                    entry: dict[str, Any] = {
+                        "_batch_index": idx,
+                        "event_id": eid,
+                        "summary": item.get("summary"),
+                        "start_time": st,
+                        "end_time": et,
+                        "description": item.get("description"),
+                        "location": item.get("location"),
+                        "time_zone": item.get("time_zone"),
+                    }
+                    if has_rec:
+                        entry["recurrence"] = ev_rec
+                    if has_rem:
+                        entry["reminders"] = ev_rem
+                    parsed_updates.append(entry)
+
+                if parse_errors and not parsed_updates:
+                    return "Error: no valid calendar updates to apply.\n" + "\n".join(parse_errors)
+
+                rows = self.connector.update_calendar_events_batch(parsed_updates)
+                succeeded_ids = [r["event_id"] for r in rows if r.get("updated") and r.get("event_id")]
+                unknown_ids = [
+                    r["event_id"] for r in rows
+                    if not r.get("updated") and r.get("event_id") and (
+                        r.get("unknown") or "timeout" in str(r.get("error") or "").lower()
+                    )
+                ]
+                unknown_set = set(unknown_ids)
+                failed_ids = [
+                    r["event_id"] for r in rows
+                    if not r.get("updated") and r.get("event_id") and r["event_id"] not in unknown_set
+                ]
+                coverage = verify_batch_coverage(requested_ids, succeeded_ids, failed_ids, unknown_ids)
+
+                # Record successfully updated events in the Working Entity Ledger.
+                ledger_items = []
+                by_idx = {u["_batch_index"]: u for u in parsed_updates}
+                for r in rows:
+                    if not r.get("updated"):
+                        continue
+                    src = by_idx.get(r.get("index"), {})
+                    ledger_items.append(
+                        {
+                            "event_id": r["event_id"],
+                            "summary": src.get("summary") or r.get("summary") or "",
+                            "start_time": src.get("start_time"),
+                            "end_time": src.get("end_time"),
+                        }
+                    )
+                if ledger_items:
+                    try:
+                        record_entities(
+                            params.get("chat_id"),
+                            provider="google_calendar",
+                            entity_type="calendar_event",
+                            items=ledger_items,
+                            action="update",
+                            account=str(params.get("account") or getattr(self.connector, "account_email", "") or ""),
+                            container=str(params.get("calendar_id") or "primary"),
+                        )
+                    except Exception:
+                        pass
+
+                total_req = len(raw_updates)
+                ok_count = len(succeeded_ids)
+                fail_count = total_req - ok_count
+                if coverage["complete"] and not parse_errors:
+                    header = f"Batch calendar update: updated {ok_count} of {total_req} event(s)."
+                else:
+                    unresolved = coverage["missing_ids"] + coverage["failed_ids"] + coverage["unknown_ids"]
+                    unknown_note = (
+                        f" Unknown/timeout IDs (reconcile before retry): {', '.join(coverage['unknown_ids'])}."
+                        if coverage["unknown_ids"]
+                        else ""
+                    )
+                    header = (
+                        f"PARTIAL BATCH UPDATE: updated {ok_count} of {total_req} event(s); "
+                        f"{fail_count} failed, skipped, or unknown. Unresolved IDs: "
+                        f"{', '.join(unresolved) or 'see below'}.{unknown_note}"
+                    )
+                lines = [header]
+                if parse_errors:
+                    lines.append("Skipped invalid input rows:")
+                    lines.extend(parse_errors)
+                for r in rows:
+                    eid = r.get("event_id") or ""
+                    if r.get("updated"):
+                        lines.append(f"  [{r['index']}] OK id={eid}")
+                    elif eid in unknown_set:
+                        lines.append(f"  [{r['index']}] UNKNOWN id={eid} (reconcile before retry) - {r.get('error', 'timeout')}")
+                    else:
+                        lines.append(f"  [{r['index']}] FAILED id={eid} - {r.get('error', 'unknown')}")
+                return "\n".join(lines)
 
             elif action == 'delete_calendar_event':
                 raw_batch_ids = _normalize_calendar_event_ids_raw(params)
@@ -1611,6 +1896,30 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 if rows and not any(r.get("event_id") for r in rows) and connector_error:
                     return f"Error: {connector_error}"
+                try:
+                    from distr.core.agent.working_entity_ledger import record_entities
+
+                    by_idx = {p["_batch_index"]: p for p in parsed}
+                    created_items = [
+                        {
+                            "event_id": r["event_id"],
+                            "summary": r.get("summary") or "",
+                            "start_time": by_idx.get(r.get("index"), {}).get("start_time"),
+                            "end_time": by_idx.get(r.get("index"), {}).get("end_time"),
+                        }
+                        for r in rows
+                        if r.get("event_id")
+                    ]
+                    if created_items:
+                        record_entities(
+                            params.get("chat_id"),
+                            provider="google_calendar",
+                            entity_type="calendar_event",
+                            items=created_items,
+                            action="create",
+                        )
+                except Exception:
+                    pass
                 ok = sum(1 for r in rows if r.get("event_id"))
                 fail = len(rows) - ok
                 lines = [

@@ -21,6 +21,7 @@ def _estimated_tokens(messages: Iterable[dict[str, Any]]) -> int:
 _INTERNAL_GUARD_PREFIXES = (
     "[LOOP GUARD]",
     "[SILENT WORK BUDGET]",
+    "[WORKING ENTITY LEDGER]",
 )
 
 

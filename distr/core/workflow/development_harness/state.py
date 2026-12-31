@@ -632,6 +632,22 @@ def _unresolved_queue_handoff(db, run, project_id):
     return {"ticket_id": event.ticket_id, "reason": reason} if reason else None
 
 
+def _workflow_step_receipts(db, run_id: int) -> list[dict[str, Any]]:
+    """Run-scoped attempt history; definition-level step status is shared across runs."""
+    from distr.core.db.workflow import AutoWorkflowStepResult
+    from distr.core.chat_turns import redact_text
+
+    rows = db.query(AutoWorkflowStepResult).filter(
+        AutoWorkflowStepResult.run_id == int(run_id),
+    ).order_by(AutoWorkflowStepResult.id.asc()).all()
+    return [{
+        "id": int(row.id), "step_id": int(row.step_id),
+        "status": str(row.status or "pending"),
+        "output": redact_text(row.agent_response or "", limit=1600),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+
+
 def development_execution_state(chat_id: int) -> dict[str, Any]:
     terminal_reconciliation: dict[str, Any] | None = None
     workflow_execution: dict[str, Any] | None = None
@@ -684,6 +700,8 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
                     route_receipt = {"selected": {key: value for key, value in selected.items() if value not in (None, "")}}
                 workflow_execution = {
                     "id": int(run.id),
+                    "chat_id": int(chat_id),
+                    "step_results": _workflow_step_receipts(db, run.id),
                     "direct": False,
                     "workflow_id": int(run.workflow_id),
                     "status": str(run.status or "queued"),

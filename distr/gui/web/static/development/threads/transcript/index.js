@@ -10,30 +10,220 @@ import {
     parseTestSummaryBadge,
     renderCompactInlineDiffHtml,
 } from '../inline-diff.js?v=20261228-diff2';
+import { classifyToolKind, friendlyToolLabel, toolIconSvg } from './tool-icons.js?v=20261230-ux100x';
+import {
+    extractResponseMediaArtifacts,
+    parseFileRef,
+    renderInlineFileChipHtml,
+    renderMediaArtifactsStripHtml,
+    renderProgressTimelineHtml,
+    separateStructuredProgress,
+} from './response-formatter.js?v=20261231-phase2';
+import { renderUnifiedExecutionRailHtml } from './execution-rail.js?v=20261231-experience1';
+import { executionStatus, executionLabel, workflowSteps, executionOutcome, executionRecoverySummary, uniqueExecutionEvents } from './execution-state.js?v=20261231-phase4';
+import { renderSwarmDeckHtml } from './swarm-deck.js?v=20261231-phase4';
 // Owns threads transcript rendering, interactions, and private view state.
 export function createThreadsTranscript({ context, actions, el, token }) {
     const activityDisclosureState = new Map();
+    const activityExecutionStates = new Map();
+    const activityUserChoices = new Set();
+    const workerGuidanceOpen = new Set();
+    const workerGuidanceDrafts = new Map();
     const inlineDiffOpenState = new Map();
     const workflowViewModes = new Map();
     function currentWorkflowRunner() {
         const runId = actions.workflowRunId?.(context.currentWorkflowRun);
         return runId ? el('message-list').querySelector(`[data-workflow-runner][data-run-id="${runId}"]`) : null;
     }
-    el('thread-workflow-jump')?.addEventListener('click', () => {
-        const runner = currentWorkflowRunner();
-        if (!runner) return;
-        const disclosure = runner.closest('details');
-        if (disclosure) disclosure.open = true;
+    function updateScrollBottomButton() {
         const conversation = el('conversation');
-        const offset = (disclosure || runner).getBoundingClientRect().top - conversation.getBoundingClientRect().top - 8;
-        conversation.scrollTo({ top: conversation.scrollTop + offset, behavior: 'instant' });
-        const region = runner.querySelector('[role="region"]');
-        if (region) {
-            region.tabIndex = -1;
-            region.focus({ preventScroll: true });
+        const btn = el('thread-scroll-bottom');
+        if (!conversation || !btn) return;
+        const distanceFromBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
+        const show = distanceFromBottom > 140;
+        btn.classList.toggle('hidden', !show);
+        if (!show) {
+            el('thread-scroll-bottom-dot')?.classList.add('hidden');
+        }
+    }
+    function scrollToBottom(behavior = 'smooth') {
+        const conversation = el('conversation');
+        if (!conversation) return;
+        conversation.scrollTo({ top: conversation.scrollHeight, behavior });
+        el('thread-scroll-bottom-dot')?.classList.add('hidden');
+        window.setTimeout(updateScrollBottomButton, 220);
+    }
+    el('conversation')?.addEventListener('scroll', updateScrollBottomButton, { passive: true });
+    el('thread-scroll-bottom')?.addEventListener('click', () => scrollToBottom('smooth'));
+
+    function openMediaLightbox({ url, kind = 'image', label = 'Media preview' }) {
+        let safeUrl;
+        try { safeUrl = new URL(url, location.href); } catch (_) { return; }
+        if (!['http:', 'https:'].includes(safeUrl.protocol)) return;
+        document.querySelector('.visual-receipt-lightbox')?.close?.();
+        const trigger = document.activeElement;
+        const box = document.createElement('dialog');
+        box.className = 'visual-receipt-lightbox';
+        box.setAttribute('aria-label', label);
+        const src = actions.escapeHtml(safeUrl.href);
+        const mediaEl = kind === 'video'
+            ? `<video src="${src}" controls preload="metadata" playsinline class="visual-receipt-video"></video>`
+            : kind === 'audio'
+            ? `<div class="visual-receipt-audio-wrap"><audio src="${src}" controls preload="metadata"></audio></div>`
+            : `<img src="${src}" alt="${actions.escapeHtml(label)}">`;
+        box.innerHTML = `<div class="visual-receipt-lightbox-inner"><header><span>${actions.escapeHtml(label)}</span><div class="visual-receipt-lightbox-actions"><a href="${src}" target="_blank" rel="noopener" class="visual-receipt-open-tab">Open original</a><button type="button" data-close-lightbox aria-label="Close preview">×</button></div></header><p class="media-preview-error hidden" role="status">This preview is unavailable. Open the original file to inspect it.</p>${mediaEl}</div>`;
+        box.addEventListener('close', () => {
+            box.querySelectorAll('audio,video').forEach(media => { media.pause(); media.removeAttribute('src'); media.load(); });
+            box.remove();
+            if (trigger?.isConnected) trigger.focus({preventScroll: true});
+        }, {once: true});
+        box.addEventListener('click', event => {
+            if (event.target === box || event.target.closest?.('[data-close-lightbox]')) box.close();
+        });
+        box.querySelector('img,video,audio')?.addEventListener('error', () => {
+            box.querySelector('.media-preview-error')?.classList.remove('hidden');
+        }, {once: true});
+        document.body.appendChild(box);
+        box.showModal();
+        box.querySelector('[data-close-lightbox]')?.focus({preventScroll: true});
+    }
+
+    el('message-list')?.addEventListener('input', event => {
+        const form = event.target?.closest?.('[data-swarm-steer-form]');
+        if (form) workerGuidanceDrafts.set(form.dataset.swarmSteerForm, event.target.value);
+    });
+    el('message-list')?.addEventListener('submit', async (event) => {
+        const steerForm = event.target?.closest?.('[data-swarm-steer-form]');
+        if (!steerForm) return;
+        event.preventDefault();
+        const subagentId = steerForm.dataset.swarmSteerForm || '';
+        const input = steerForm.querySelector('input[name="guidance"]');
+        const guidance = String(input?.value || '').trim();
+        const chatId = Number(context.currentChat?.id || 0);
+        if (!chatId || !subagentId || !guidance) return;
+        const btn = steerForm.querySelector('button[type="submit"]');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Sending...';
+        }
+        try {
+            const resp = await actions.api(`/workflows/studio/tasks/${chatId}/subagents/${encodeURIComponent(subagentId)}`, {
+                method: 'PATCH',
+                body: { guidance },
+            });
+            if (resp && Array.isArray(resp.subagents) && context.currentChat) {
+                context.currentChat.development_subagents = resp.subagents;
+            }
+            workerGuidanceDrafts.delete(subagentId);
+            workerGuidanceOpen.delete(subagentId);
+            if (input) input.value = '';
+            steerForm.classList.add('hidden');
+            (actions.showToast || actions.toast)?.('Guidance accepted for the worker.');
+            syncDurableTurnActivity();
+        } catch (_) {
+            (actions.showToast || actions.toast)?.('Could not send guidance. Your draft is preserved.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Send';
+            }
         }
     });
+
     el('message-list')?.addEventListener('click', async (event) => {
+        const summary = event.target?.closest?.('summary');
+        if (summary?.parentElement?.dataset.activityKey) {
+            const key = summary.parentElement.dataset.activityKey;
+            activityUserChoices.add(key);
+            activityDisclosureState.set(key, !summary.parentElement.open);
+        }
+        const fileChip = event.target?.closest?.('[data-file-peek-path]');
+        if (fileChip) {
+            event.preventDefault();
+            event.stopPropagation();
+            const filePath = fileChip.dataset.filePeekPath || '';
+            const line = Number(fileChip.dataset.filePeekLine || 1);
+            if (filePath) {
+                if (findReviewFile(context, filePath) && typeof actions.openDiffDrawer === 'function') {
+                    actions.openDiffDrawer(filePath, fileChip);
+                } else if (typeof actions.openFilePeek === 'function') {
+                    actions.openFilePeek(filePath, line, fileChip);
+                } else if (typeof actions.openDiffDrawer === 'function') {
+                    actions.openDiffDrawer(filePath, fileChip);
+                }
+            }
+            return;
+        }
+        const mediaTrigger = event.target?.closest?.('[data-media-preview-path]');
+        if (mediaTrigger) {
+            event.preventDefault();
+            event.stopPropagation();
+            const path = mediaTrigger.dataset.mediaPreviewPath || '';
+            const kind = mediaTrigger.dataset.mediaPreviewKind || 'image';
+            const label = mediaTrigger.dataset.mediaPreviewLabel || path.split('/').pop() || 'Media';
+            const projectId = Number(context.currentChat?.project_id || context.selectedProjectId || 0);
+            const url =
+                mediaTrigger.dataset.mediaPreviewUrl ||
+                (projectId && path
+                    ? `/api/projects/${encodeURIComponent(String(projectId))}/files/media?path=${encodeURIComponent(path)}`
+                    : '');
+            if (url) openMediaLightbox({ url, kind, label });
+            return;
+        }
+        const codeCopy = event.target?.closest?.('[data-code-copy]');
+        if (codeCopy) {
+            event.preventDefault();
+            const pre = codeCopy.closest('.code-block-wrap')?.querySelector('pre code');
+            const text = pre?.textContent || '';
+            if (text) {
+                actions.copyText?.(text, 'Code copied.');
+                const prev = codeCopy.textContent;
+                codeCopy.textContent = 'Copied';
+                window.setTimeout(() => {
+                    if (codeCopy.isConnected) codeCopy.textContent = prev;
+                }, 1400);
+            }
+            return;
+        }
+        const steerToggle = event.target?.closest?.('[data-swarm-steer-toggle]');
+        if (steerToggle) {
+            event.preventDefault();
+            event.stopPropagation();
+            const lane = steerToggle.closest('[data-swarm-lane]');
+            const form = lane?.querySelector('[data-swarm-steer-form]');
+            if (form) {
+                form.classList.toggle('hidden');
+                if (!form.classList.contains('hidden')) { workerGuidanceOpen.add(form.dataset.swarmSteerForm); form.querySelector('input')?.focus(); }
+                else workerGuidanceOpen.delete(form.dataset.swarmSteerForm);
+            }
+            return;
+        }
+        const swarmStop = event.target?.closest?.('[data-swarm-stop]');
+        if (swarmStop) {
+            event.preventDefault();
+            event.stopPropagation();
+            const subagentId = swarmStop.dataset.swarmStop || '';
+            const chatId = Number(context.currentChat?.id || 0);
+            if (!chatId || !subagentId) return;
+            swarmStop.disabled = true;
+            swarmStop.textContent = 'Stopping...';
+            try {
+                const resp = await actions.api(`/workflows/studio/tasks/${chatId}/subagents/${encodeURIComponent(subagentId)}`, {
+                    method: 'PATCH',
+                    body: { status: 'stopped' },
+                });
+                if (resp && Array.isArray(resp.subagents) && context.currentChat) {
+                    context.currentChat.development_subagents = resp.subagents;
+                    syncDurableTurnActivity();
+                }
+                (actions.showToast || actions.toast)?.('Stop requested for the worker.');
+            } catch (_) {
+                swarmStop.disabled = false;
+                swarmStop.textContent = 'Stop';
+                (actions.showToast || actions.toast)?.('Could not stop the worker.', 'error');
+            }
+            return;
+        }
         const openStudio = event.target?.closest?.('[data-open-diff-drawer]');
         if (openStudio) {
             event.preventDefault();
@@ -41,33 +231,14 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             actions.openDiffDrawer?.(openStudio.dataset.openDiffDrawer || '', openStudio);
             return;
         }
-        const jumpLive = event.target?.closest?.('[data-sticky-jump-live]');
-        if (jumpLive) {
-            event.preventDefault();
-            const live = el('message-list')?.querySelector('.live-activity');
-            if (live) {
-                live.open = true;
-                live.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-            }
-            return;
-        }
         const thumb = event.target?.closest?.('[data-visual-receipt-url]');
         if (thumb) {
             event.preventDefault();
-            const url = thumb.dataset.visualReceiptUrl || '';
-            const label = thumb.dataset.visualReceiptLabel || 'Visual receipt';
-            if (!url) return;
-            document.querySelector('.visual-receipt-lightbox')?.remove();
-            const box = document.createElement('div');
-            box.className = 'visual-receipt-lightbox';
-            box.setAttribute('role', 'dialog');
-            box.setAttribute('aria-modal', 'true');
-            box.setAttribute('aria-label', label);
-            box.innerHTML = `<div class="visual-receipt-lightbox-inner"><header><span>${actions.escapeHtml(label)}</span><button type="button" data-close-lightbox aria-label="Close">×</button></header><img src="${actions.escapeHtml(url)}" alt="${actions.escapeHtml(label)}"></div>`;
-            box.addEventListener('click', (ev) => {
-                if (ev.target === box || ev.target.closest?.('[data-close-lightbox]')) box.remove();
+            openMediaLightbox({
+                url: thumb.dataset.visualReceiptUrl || '',
+                kind: 'image',
+                label: thumb.dataset.visualReceiptLabel || 'Visual receipt',
             });
-            document.body.appendChild(box);
             return;
         }
         const commentTrigger = event.target?.closest?.('[data-inline-comment-trigger]');
@@ -146,13 +317,19 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
             const list = el('message-list');
             if (!list || !list.children.length) return;
+            if (event.key === 'G' && event.shiftKey) {
+                event.preventDefault();
+                scrollToBottom('smooth');
+                return;
+            }
             if (event.key === 'e') {
-                const disclosures = list.querySelectorAll('.live-activity, .turn-activity-timeline');
+                const disclosures = list.querySelectorAll('.exec-rail, .live-activity, .turn-activity-timeline');
                 const latest = disclosures[disclosures.length - 1];
                 if (latest) {
                     event.preventDefault();
                     latest.open = !latest.open;
                     activityDisclosureState.set(latest.dataset.activityKey, latest.open);
+                    activityUserChoices.add(latest.dataset.activityKey);
                 }
             } else if (event.key === 'd') {
                 const hasChanges = Boolean(
@@ -169,15 +346,35 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         return `${context.currentChat?.id || ''}:${value}`;
     }
     function captureActivityState(root) {
-        root.querySelectorAll('details[data-activity-key]').forEach((node) => activityDisclosureState.set(node.dataset.activityKey, node.open));
+        root.querySelectorAll('details[data-activity-key]').forEach((node) => {
+            activityDisclosureState.set(node.dataset.activityKey, node.open);
+            activityExecutionStates.set(node.dataset.activityKey, node.dataset.executionStatus);
+        });
         const focused = document.activeElement;
-        return focused?.tagName === 'SUMMARY' ? focused.parentElement?.dataset.activityKey : null;
+        const worker = focused?.closest?.('[data-swarm-steer-form]');
+        return worker ? {workerId: worker.dataset.swarmSteerForm, start:focused.selectionStart, end:focused.selectionEnd} : focused?.tagName === 'SUMMARY' ? focused.parentElement?.dataset.activityKey : null;
     }
     function restoreActivityState(root, focusedKey) {
         let focusTarget = null;
         root.querySelectorAll('details[data-activity-key]').forEach((node) => {
-            node.open = activityDisclosureState.get(node.dataset.activityKey) ?? node.open;
+            const key = node.dataset.activityKey;
+            const previousStatus = activityExecutionStates.get(key);
+            const nextStatus = node.dataset.executionStatus;
+            if (nextStatus && previousStatus && previousStatus !== nextStatus && !activityUserChoices.has(key)) {
+                node.open = ['running', 'waiting', 'failed', 'partial', 'stopping', 'stopped'].includes(nextStatus);
+                activityDisclosureState.set(key, node.open);
+            } else node.open = activityDisclosureState.get(key) ?? node.open;
             if (focusedKey === node.dataset.activityKey) focusTarget = node.querySelector(':scope > summary');
+        });
+        root.querySelectorAll('[data-swarm-steer-form]').forEach(form => {
+            const id = form.dataset.swarmSteerForm;
+            form.classList.toggle('hidden', !workerGuidanceOpen.has(id));
+            const input = form.querySelector('input');
+            if (input && workerGuidanceDrafts.has(id)) input.value = workerGuidanceDrafts.get(id);
+            if (input && focusedKey?.workerId === id && workerGuidanceOpen.has(id)) {
+                input.focus({preventScroll:true});
+                input.setSelectionRange(focusedKey.start, focusedKey.end);
+            }
         });
         focusTarget?.focus({ preventScroll: true });
     }
@@ -241,8 +438,18 @@ export function createThreadsTranscript({ context, actions, el, token }) {
                 if (/^https?:\/\/[^\s]+$/i.test(content)) {
                     return hold(`<a class="inline-code-link" href="${content}" target="_blank" rel="noopener"><code>${content}</code></a>`);
                 }
-                const fileReference = /(?:^|\/)[^/\s]+\.[a-z0-9]{1,8}(?::\d+)?$/i.test(content);
-                return hold(`<code${fileReference ? ' class="file-ref"' : ''}>${content}</code>`);
+                const parsedRef = parseFileRef(content);
+                if (parsedRef) {
+                    return hold(renderInlineFileChipHtml(parsedRef, { escapeHtml: actions.escapeHtml }));
+                }
+                return hold(`<code>${content}</code>`);
+            })
+            .replace(/\[([^\]]+)\]\((file:\/\/[^)\s]+)\)/gi, (_match, label, url) => {
+                const parsedRef = parseFileRef(url);
+                if (parsedRef) {
+                    return hold(renderInlineFileChipHtml(parsedRef, { escapeHtml: actions.escapeHtml, label }));
+                }
+                return hold(`<span class="file-ref">${label}</span>`);
             })
             .replace(/\[([^\]]+)\]\((\/development\/threads\/[1-9][0-9]*\/)\)/g, (_match, label, url) => hold(`<a href="${url}">${label}</a>`))
             .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, (_match, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener">${label}</a>`))
@@ -276,7 +483,8 @@ export function createThreadsTranscript({ context, actions, el, token }) {
                 return `<span class="${className}">${line || ' '}</span>`;
             })
             .join('');
-        return `<pre class="code-block${normalizedLanguage ? ` language-${normalizedLanguage}` : ''}"><code>${lines}</code></pre>`;
+        const langBadge = normalizedLanguage ? `<span class="code-block-lang">${normalizedLanguage}</span>` : '<span></span>';
+        return `<div class="code-block-wrap"><div class="code-block-head">${langBadge}<button type="button" class="code-block-copy" data-code-copy>Copy</button></div><pre class="code-block${normalizedLanguage ? ` language-${normalizedLanguage}` : ''}"><code>${lines}</code></pre></div>`;
     }
 
     function markdownTableCells(line) {
@@ -579,9 +787,10 @@ export function createThreadsTranscript({ context, actions, el, token }) {
     }
     function statusChipHtml(status) {
         if (!status) return '';
-        const tone = /fail|block|cancel/.test(status) ? 'bad' : /partial|progress|review/.test(status) ? 'warn' : 'ok';
-        const label = status === 'complete' || status === 'done' ? 'completed' : status;
-        return `<span class="message-status-chip ${tone}" role="status">${actions.escapeHtml(label)}</span>`;
+        // Anti-bloat: only show a footer status chip for actionable exceptions, never routine "completed".
+        if (/^(?:completed|complete|done)$/i.test(status)) return '';
+        const tone = /fail|block|cancel/.test(status) ? 'bad' : 'warn';
+        return `<span class="message-status-chip ${tone}" role="status">${actions.escapeHtml(status)}</span>`;
     }
     function messageActionsHtml(message, index, latestAssistant, canReply, status = '') {
         const copyIcon =
@@ -727,36 +936,11 @@ export function createThreadsTranscript({ context, actions, el, token }) {
     }
 
     function turnEventIconSvg(kind) {
-        const paths = {
-            agent: '<path d="M8 2.1l1.15 3.05L12.2 6.3 9.15 7.45 8 10.5 6.85 7.45 3.8 6.3l3.05-1.15z"></path><path d="M12.1 10.2l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z"></path>',
-            tests: '<circle cx="8" cy="8" r="5.4"></circle><path d="M5.5 8.1l1.55 1.55 3.5-3.55"></path>',
-            commands: '<rect x="2.2" y="3" width="11.6" height="10" rx="2"></rect><path d="M4.6 6.1l2 1.7-2 1.7M8.2 10h3"></path>',
-            edits: '<path d="M3 11.9l.45-2.25 6.7-6.7a1.35 1.35 0 0 1 1.9 1.9l-6.7 6.7z"></path><path d="M8.9 4.2l2.9 2.9M3 13h10"></path>',
-            browser:
-                '<circle cx="8" cy="8" r="5.5"></circle><path d="M2.7 8h10.6M8 2.5c1.45 1.5 2.15 3.35 2.15 5.5S9.45 12 8 13.5C6.55 12 5.85 10.15 5.85 8S6.55 4 8 2.5z"></path>',
-            inspection: '<circle cx="6.9" cy="6.9" r="3.8"></circle><path d="M9.8 9.8l3.2 3.2"></path>',
-            skills: '<path d="M6.25 2.5h3.5v2.25H12v3.5H9.75v2.25h-3.5V8.25H4v-3.5h2.25z"></path><path d="M6.25 4.75h3.5v3.5h-3.5z"></path>',
-            guidance: '<path d="M3 5.2h7.4M8.2 3l2.2 2.2-2.2 2.2M13 10.8H5.6M7.8 8.6l-2.2 2.2L7.8 13"></path>',
-            other: '<circle cx="4" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12" cy="8" r="1"></circle>'
-        };
-        return `<svg viewBox="0 0 16 16" aria-hidden="true">${paths[kind] || paths.other}</svg>`;
+        return toolIconSvg(kind);
     }
 
     function turnEventKind(event) {
-        const metadata = event?.metadata || {};
-        const toolName = String(metadata.tool_name || event?.tool_name || event?.title || '').toLowerCase();
-        const command = turnCommand(event);
-        const signal = `${toolName} ${command} ${metadata.agent_name || ''}`.toLowerCase();
-        const agentSignal = `${toolName} ${metadata.agent_name || ''}`.toLowerCase();
-        if (/pytest|test\b|vitest|jest|playwright test|cypress|lint|ruff|mypy|typecheck|npm run (?:test|check|lint)|pnpm (?:test|check|lint)/.test(signal))
-            return 'tests';
-        if (/agent|reviewer|review_agent|subagent|tdd|security_review/.test(agentSignal)) return 'agent';
-        if (/replace_text|write_file|file_change|file_edit|edit|patch|apply_patch/.test(toolName)) return 'edits';
-        if (/view_image|screenshot|browser|playwright|chrome|web_search|smart_open|open_page|open_url/.test(toolName)) return 'browser';
-        if (/run_command|terminal|shell|command|exec|^bash$|^sh$|^zsh$/.test(toolName)) return 'commands';
-        if (/read_file|list_files|search_files|search|read|list|\brg\b/.test(toolName)) return 'inspection';
-        if (/harness_skill|skill|guide/.test(toolName)) return 'skills';
-        return 'other';
+        return classifyToolKind(event, turnCommand(event));
     }
 
     function turnEventAgentName(event) {
@@ -1089,33 +1273,45 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         const shellFailure = isRoutineShellStep(event) && failed;
         const kind = shellFailure ? 'commands' : turnEventKind(event);
         const command = turnCommand(event);
-        const summary = String(event?.summary || event?.title || '').trim();
+        const rawSummary = String(event?.summary || event?.title || '').trim();
+        const summary = (() => {
+            let text = rawSummary;
+            if (!text) return '';
+            text = text.replace(/^Project\s+CLI\s+backend:\s*\S+\s*/i, '');
+            text = text.replace(/^Project:\s*\d+\s*/i, '');
+            text = text.replace(/^Status:\s*(?:completed|failed|running|waiting)\s*/i, '');
+            text = text.replace(/^100%\s*done\.?\s*/i, '');
+            text = text.replace(/\b(?:context_packet|execution_contract|negative_space_plan|completion_manifest|coverage_ledger_audit|negative_space_audit)\s*:\s*/gi, '');
+            text = text.replace(/\{[^{}]*"(?:objective|inventory|verdict)"[\s\S]*$/i, '');
+            text = text.replace(/\[truncated for safety\]/gi, '');
+            text = text.replace(/`[^`]*\/[^`]*`/g, '');
+            text = text.replace(/\s+/g, ' ').replace(/^[\s.:,-]+|[\s,:;-]+$/g, '');
+            if (!text) return '';
+            const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+            let compact = sentences.slice(0, 2).join(' ') || text;
+            if (compact.length > 180) {
+                compact = compact.slice(0, 177).replace(/\s+\S*$/, '').replace(/[ ,;:-]+$/, '') + '...';
+            }
+            return compact;
+        })();
         let detail = String(event?.detail || '').trim();
-        let title = String(event?.title || 'Development action');
         let preview = summary;
-        let stateLabel = waiting ? 'needs attention' : failed ? 'failed' : running ? 'running' : 'finished';
+        let stateLabel = waiting ? 'needs attention' : failed ? 'failed' : running ? 'running' : 'done';
+        let title = friendlyToolLabel(kind, {
+            running,
+            failed,
+            waiting,
+            agentName: kind === 'agent' || kind === 'swarm' ? turnEventAgentName(event) : '',
+        });
         if (kind === 'agent') {
-            title = `${turnEventAgentName(event)} ${running ? 'started' : waiting ? 'needs attention' : failed ? 'failed' : 'finished'}`;
             if (!running && !waiting) title += agentIdentitySuffix(event);
             if (String(event?.metadata?.tool_name || '').toLowerCase() === 'development_agent') preview = '';
-        } else if (kind === 'tests') {
-            title = running ? 'Running tests' : failed ? 'Tests failed' : 'Tests passed';
+        } else if (kind === 'tests' || kind === 'commands' || kind === 'git') {
             preview = command || summary;
-        } else if (shellFailure) {
-            title = 'Command failed';
-            preview = '';
-            detail = [command, String(event?.detail || event?.summary || '').trim()].filter(Boolean).join('\n\n');
-        } else if (kind === 'commands') {
-            title = running ? 'Running command' : failed ? 'Command failed' : 'Ran command';
-            preview = command || summary;
-        } else if (kind === 'edits') {
-            title = running ? 'Updating files' : failed ? 'File update failed' : 'Updated files';
-        } else if (kind === 'browser') {
-            title = running ? 'Checking in browser' : failed ? 'Browser check failed' : 'Browser check finished';
-        } else if (kind === 'inspection') {
-            title = running ? 'Inspecting project' : failed ? 'Inspection failed' : 'Inspected project';
-        } else if (kind === 'skills') {
-            title = running ? 'Consulting project guide' : failed ? 'Project guide failed' : 'Project guide consulted';
+            if (shellFailure) {
+                preview = command || '';
+                detail = [command, String(event?.detail || event?.summary || '').trim()].filter(Boolean).join('\n\n');
+            }
         }
         if (!shellFailure && (detail === preview || detail === command)) detail = '';
         const files = kind === 'edits' && Array.isArray(event?.metadata?.files) ? event.metadata.files : [];
@@ -1244,9 +1440,18 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                 )
                 .join('')}</div>`
             : '';
-        const main = `<span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(item.kind)}</span><span class="turn-event-copy"><strong>${actions.escapeHtml(item.title)}</strong>${safetyHtml}${badgeHtml}${item.preview && item.preview !== item.title ? `<span class="turn-event-preview${['commands', 'tests'].includes(item.kind) ? ' code' : ''}">${actions.escapeHtml(item.preview)}</span>` : ''}${turnEventFilesHtml(item.files)}${receiptsHtml}</span><small class="turn-event-status">${actions.escapeHtml(item.status)}</small>`;
-        if (!item.detail) return `<div class="${classes}"><div class="turn-event-main">${main}</div></div>`;
-        return `<details class="${classes}" data-activity-key="${actions.escapeHtml(item.key)}"><summary>${main}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-activity-content"><pre>${actions.escapeHtml(item.detail)}</pre></div></details>`;
+        const subParts = [
+            item.preview && item.preview !== item.title
+                ? `<span class="turn-event-preview${['commands', 'tests', 'git'].includes(item.kind) ? ' code' : ''}">${actions.escapeHtml(item.preview)}</span>`
+                : '',
+            turnEventFilesHtml(item.files),
+            receiptsHtml,
+        ].filter(Boolean).join('');
+        const subHtml = subParts ? `<div class="turn-event-sub">${subParts}</div>` : '';
+        const rightMeta = `<span class="turn-event-right">${safetyHtml}${badgeHtml}<small class="turn-event-status">${actions.escapeHtml(item.status)}</small>${item.detail ? '<span class="turn-activity-chevron" aria-hidden="true">›</span>' : '<span class="turn-activity-chevron-spacer" aria-hidden="true"></span>'}</span>`;
+        const headRow = `<div class="turn-event-head"><span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(item.kind)}</span><strong class="turn-event-title">${actions.escapeHtml(item.title)}</strong>${rightMeta}</div>`;
+        if (!item.detail) return `<div class="${classes}"><div class="turn-event-main">${headRow}${subHtml}</div></div>`;
+        return `<details class="${classes}" data-activity-key="${actions.escapeHtml(item.key)}"><summary>${headRow}${subHtml}</summary><div class="turn-activity-content"><pre>${actions.escapeHtml(item.detail)}</pre></div></details>`;
     }
 
     function turnEventRowsHtml(events, { includeRunning = false, active = false } = {}) {
@@ -1273,7 +1478,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                     const clusterKey = activityKey(`cluster:${cur.key}:${cluster.length}`);
                     const body = cluster.map((entry) => renderTurnEventItemHtml(entry, active)).join('');
                     out.push(
-                        `<details class="turn-phase-cluster" data-activity-key="${actions.escapeHtml(clusterKey)}"><summary><span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(cur.kind)}</span><strong>${label}</strong><span class="turn-activity-count">${cluster.length} steps</span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${body}</div></details>`
+                        `<details class="turn-phase-cluster" data-activity-key="${actions.escapeHtml(clusterKey)}"><summary><span class="turn-activity-icon" aria-hidden="true">${turnEventIconSvg(cur.kind)}</span><strong class="turn-phase-title">${label}</strong><span class="turn-event-right"><span class="turn-activity-count">${cluster.length} steps</span><span class="turn-activity-chevron" aria-hidden="true">›</span></span></summary><div class="turn-event-stream turn-tree-rail">${body}</div></details>`
                     );
                     i = j;
                     continue;
@@ -1286,6 +1491,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     }
 
     function completedTurnActivityHtml(turn) {
+        if (turn && context.currentWorkflowRun && (String(turn.workflow_run_id || turn.run_id || '') === String(actions.workflowRunId?.(context.currentWorkflowRun)))) return '';
         const events = Array.isArray(turn?.events) ? turn.events : [];
         const pendingApprovals = events
             .filter((event) => event?.metadata?.approval_request?.status === 'pending')
@@ -1297,13 +1503,24 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const rows = turnEventRowsHtml(remainingEvents);
         if (!rows && !pendingApprovals) return '';
         const status = String(turn?.status || '').toLowerCase();
-        const failed =
-            ['failed', 'cancelled'].includes(status) ||
-            events.some((event) => ['tool_failed', 'turn_failed'].includes(String(event?.event_type || '').toLowerCase()));
+        const outcomeStatus = executionStatus(status || 'incomplete');
+        const failed = ['failed', 'partial'].includes(outcomeStatus);
         const stepCount = remainingEvents.filter((ev) => String(ev?.event_type || '').toLowerCase().startsWith('tool_')).length;
-        const countSuffix = stepCount > 0 ? `<span class="turn-activity-count">${stepCount} ${stepCount === 1 ? 'step' : 'steps'}</span>` : '';
+        const duration = Number(turn?.duration_seconds);
+        const elapsedText = Number.isFinite(duration) && duration > 0 ? actions.formatSeconds(duration, true) : '';
         const disclosure = rows
-            ? `<details class="turn-activity-disclosure turn-activity-timeline${failed ? ' failed' : ''}" data-activity-key="${actions.escapeHtml(activityKey(`turn:${turn.turn_id}`))}"><summary>${failed ? 'View activity and errors' : 'View activity'}${countSuffix}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${rows}</div></details>`
+            ? renderUnifiedExecutionRailHtml({
+                  key: activityKey(`turn:${turn.turn_id}`),
+                  title: executionLabel(outcomeStatus),
+                  status: outcomeStatus,
+                  elapsedText,
+                  eventRowsHtml: rows,
+                  eventCount: stepCount,
+                  openByDefault: failed,
+                  escapeHtml: actions.escapeHtml,
+                  formatSeconds: actions.formatSeconds,
+                  activityKey,
+              })
             : '';
         return `${pendingApprovals}${disclosure}`;
     }
@@ -1311,28 +1528,16 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     function executiveSummaryHtml(message) {
         const summary = message?.executive_summary;
         if (!summary || !summary.show_card) return '';
-        const outcome = String(summary.outcome || '').trim();
         const proof = String(summary.proof || '').trim();
         const yourCall = String(summary.your_call || '').trim();
-        if (!outcome && !proof && !yourCall) return '';
         const proofLower = proof.toLowerCase();
-        const proofTone = proof
-            ? /verified cleanly|passed/.test(proofLower)
-                ? 'is-ok'
-                : /failed/.test(proofLower)
-                ? 'is-fail'
-                : 'is-warn'
-            : '';
-        const proofBadge = proof
-            ? `<span class="turn-exec-proof ${proofTone}">${actions.escapeHtml(proof)}</span>`
-            : '';
-        const outcomeHtml = outcome
-            ? `<p class="turn-exec-outcome">${actions.escapeHtml(outcome)}</p>`
-            : '';
-        const callHtml = yourCall
-            ? `<p class="turn-exec-call"><strong>Your call:</strong> ${actions.escapeHtml(yourCall)}</p>`
-            : '';
-        return `<div class="turn-exec-summary${yourCall ? ' has-call' : ''}" data-executive-summary>${proofBadge}${outcomeHtml}${callHtml}</div>`;
+        // Anti-bloat: only render the summary callout when user action is needed or verification failed/pending.
+        const isAlert = Boolean(yourCall) || /failed|waiting|needed|blocked/.test(proofLower);
+        if (!isAlert) return '';
+        const proofTone = /failed/.test(proofLower) ? 'is-fail' : 'is-warn';
+        const proofBadge = proof ? `<span class="turn-exec-proof ${proofTone}">${actions.escapeHtml(proof)}</span>` : '';
+        const callHtml = yourCall ? `<p class="turn-exec-call"><strong>Your call:</strong> ${actions.escapeHtml(yourCall)}</p>` : '';
+        return `<div class="turn-exec-summary${yourCall ? ' has-call' : ''}" data-executive-summary>${proofBadge}${callHtml}</div>`;
     }
 
     function messageHtml(message, index, latestAssistantIndex, turnActivity = null, instruction = '', durableActivityKeys = new Set(), messages = []) {
@@ -1378,10 +1583,24 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             ? splitClientDraft(workflowSafeAssistantContent(message.content || ''))
             : { content: workflowSafeAssistantContent(message.content || ''), draft: '' };
         const statusMarker = splitStatusMarker(clientDraft.content);
-        const content = statusMarker.content;
+        const deMashed = separateStructuredProgress(statusMarker.content, {
+            structuredProgress: message.progress_updates || message.metadata?.progress_updates || null,
+            isLive: false,
+        });
+        const progressHtml = renderProgressTimelineHtml(deMashed.progress, {
+            escapeHtml: actions.escapeHtml,
+            key: activityKey(`progress:${message.chat_row_id || index}`),
+            provenance: deMashed.provenance,
+        });
+        const content = deMashed.body;
+        const projectId = Number(context.currentChat?.project_id || context.selectedProjectId || 0);
+        const mediaStripHtml = renderMediaArtifactsStripHtml(
+            extractResponseMediaArtifacts(content, projectId),
+            { escapeHtml: actions.escapeHtml }
+        );
         const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
         const canReply = latest && !messages.slice(index + 1).some((item) => item.role === 'user');
-        return `<article class="studio-message assistant"${clientDraft.draft ? ` data-client-draft="${actions.escapeHtml(clientDraft.draft)}"` : ''}><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">${executiveSummaryHtml(message)}${completedTurnActivityHtml(turnActivity)}<div class="message-markdown">${assistantMarkdown(content)}</div>${latest ? turnChangesHtml() : ''}${latest ? environmentNoteHtml() : ''}${messageActionsHtml(message, index, latest, canReply, statusMarker.status)}${clientCalloutHtml(message, index, canReply, messages)}</div></article>`;
+        return `<article class="studio-message assistant"${clientDraft.draft ? ` data-client-draft="${actions.escapeHtml(clientDraft.draft)}"` : ''}><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">${executiveSummaryHtml(message)}${completedTurnActivityHtml(turnActivity)}${progressHtml}${deMashed.provenance === 'legacy' ? `<details class="response-original"><summary>Original response</summary><pre>${actions.escapeHtml(statusMarker.content)}</pre></details>` : ''}<div class="message-markdown">${assistantMarkdown(content)}</div>${mediaStripHtml}${latest ? turnChangesHtml() : ''}${messageActionsHtml(message, index, latest, canReply, statusMarker.status)}${clientCalloutHtml(message, index, canReply, messages)}</div></article>`;
     }
 
     // Spoken versions from the Read response button: quiet row, Copy only, never "final".
@@ -1496,26 +1715,15 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     }
 
     function workflowStepStatuses(steps, run, event = {}) {
-        const runStatus = String(run?.status || event.status || 'ready').toLowerCase();
-        const currentStepId = Number(run?.current_step_id || run?.step_id || event.step_id || 0);
-        const currentIndex = steps.findIndex((step) => Number(step.id) === currentStepId);
-        const completed = ['completed', 'success', 'succeeded', 'done', 'cancelled', 'canceled'].includes(runStatus);
-        const failed = ['failed', 'error', 'blocked'].includes(runStatus);
-        return steps.map((step, index) => {
-            if (completed) return { ...step, status: 'done' };
-            if (!currentStepId && !runStatus) return { ...step, status: 'pending' };
-            if (currentIndex < 0) {
-                if (Number(step.id) === currentStepId) {
-                    return { ...step, status: failed ? 'failed' : runStatus === 'waiting' || runStatus === 'paused' ? 'waiting' : 'running' };
-                }
-                return { ...step, status: 'pending' };
-            }
-            if (index < currentIndex) return { ...step, status: 'done' };
-            if (index > currentIndex) return { ...step, status: 'pending' };
-            if (failed) return { ...step, status: 'failed' };
-            if (runStatus === 'waiting' || runStatus === 'paused') return { ...step, status: 'waiting' };
-            return { ...step, status: 'running' };
-        });
+        return workflowSteps(steps, run || {}, event);
+    }
+
+    function workflowEvents(run, mode) {
+        if (mode !== 'live') return uniqueExecutionEvents(run?.events || []);
+        return uniqueExecutionEvents([
+            ...(context.currentChat?.active_turn?.events || []),
+            ...liveLegacyActivityEvents(context.currentChat),
+        ]).filter(item => !item.metadata?.approval_request);
     }
 
     function workflowRunnerHtml({ workflow, run = null, event = {}, mode = 'live' } = {}) {
@@ -1527,9 +1735,30 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const statusSteps = workflowStepStatuses(namedSteps, run, event);
         const count = statusSteps.length;
         const runStatus = String(run?.status || event.status || (mode === 'done' ? 'completed' : 'running')).toLowerCase();
-        const workingIndex = statusSteps.findIndex(step => ['running', 'waiting', 'failed'].includes(String(step.status || '').toLowerCase()));
+        const workingIndex = statusSteps.findIndex(step => String(step.id) === String(run?.current_step_id || event.step_id)) >= 0
+            ? statusSteps.findIndex(step => String(step.id) === String(run?.current_step_id || event.step_id))
+            : statusSteps.findIndex(step => ['running', 'waiting', 'failed'].includes(step.status));
         const activeIndex = workingIndex >= 0 ? workingIndex : mode === 'done' ? count - 1 : 0;
         const title = workflow?.name || event.workflow_name || 'Workflow';
+        const events = workflowEvents(run, mode);
+        const thisRunId = actions.workflowRunId?.(run) || event?.run_id || '';
+        const isCurrentWorkflowRun = mode === 'live' || Boolean(thisRunId && String(thisRunId) === String(actions.workflowRunId?.(context.currentWorkflowRun) || ''));
+        const workers = Array.isArray(run?.subagents)
+            ? run.subagents
+            : Array.isArray(run?.workers)
+            ? run.workers
+            : isCurrentWorkflowRun && Array.isArray(context.currentChat?.development_subagents)
+            ? context.currentChat.development_subagents
+            : [];
+        const outcome = executionOutcome(run || {status: event.status}, statusSteps, workers);
+        const eventStep = item => String(item.step_id || item.metadata?.step_id || '');
+        const workerStep = item => String(item.step_id || item.workflow_step_id || '');
+        const workerHtml = list => renderSwarmDeckHtml(list, {escapeHtml: actions.escapeHtml, formatSeconds: actions.formatSeconds, activityKey});
+        const stepActivityHtml = step => {
+            const rows = turnEventRowsHtml(events.filter(item => eventStep(item) === String(step.id)), {includeRunning: true, active: mode === 'live'});
+            const ownWorkers = workers.filter(item => workerStep(item) === String(step.id));
+            return rows || ownWorkers.length ? `<div class="wf-step-evidence">${rows ? `<div class="turn-event-stream">${rows}</div>` : ''}${workerHtml(ownWorkers)}</div>` : '';
+        };
         const stepRoutes = run?.step_routes || {};
         const routeDataFor = (step) => {
             if (step.action_type === 'run_command') {
@@ -1563,7 +1792,9 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             const error = String(activity?.error || '').trim();
             if (message === 'thinking_delta') return 'Thinking through the next change...';
             if (message === 'turn_start' || message === 'turn_end') return 'Working on this step...';
+            if (message === 'tool_execution_start') return 'Running step tools...';
             if (message === 'tool_execution_update') return 'Editing files and running checks...';
+            if (message === 'tool_execution_end') return 'Finishing step checks...';
             if ((/^Project execution session failed\.?$/i.test(message) || !message) && error) {
                 return error;
             }
@@ -1572,6 +1803,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             return ['running', 'queued'].includes(runStatus) ? 'Working on this step...' : 'Ready.';
         };
         const outputFor = (step) => {
+            if (step.result?.output) return String(step.result.output);
             if (Number(step.id) === Number(run?.latest_step_output?.step_id)) return String(run.latest_step_output.text || '');
             if (mode === 'done') return '';
             const own = step.output || step.last_output || step.result || '';
@@ -1582,17 +1814,49 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             const route = routeDataFor(step);
             const activity = activityFor(step);
             const reason = route.rationale || route.reason || activity.selection_reason || '';
-            return `${workflowStepDataAttrs(step, index, { escapeHtml: actions.escapeHtml, route: routeFor(step), output: outputFor(step), selected: index === activeIndex })} data-step-position="${index + 1} of ${count}" data-step-backend="${actions.escapeHtml(route.backend || route.backend_id || activity.backend || '')}" data-step-model="${actions.escapeHtml(route.model || step.model || activity.model || '')}" data-step-complexity="${actions.escapeHtml(route.complexity || activity.complexity || '')}" data-step-source="${actions.escapeHtml(route.source || '')}" data-step-reason="${actions.escapeHtml(reason)}" data-step-feedback="${actions.escapeHtml(activityText(activity))}" data-step-feedback-at="${actions.escapeHtml(messageTime(activity.at))}"`;
+            return `${workflowStepDataAttrs(step, index, { escapeHtml: actions.escapeHtml, route: routeFor(step), output: outputFor(step), selected: index === activeIndex }).replace(/role="tab" aria-selected="(?:true|false)" tabindex="-?\d+"/, 'aria-haspopup="dialog"').replace(/data-step-output="[^"]*"/, `data-step-output="${actions.escapeHtml(outputFor(step))}"`)} data-step-position="${index + 1} of ${count}" data-step-backend="${actions.escapeHtml(route.backend || route.backend_id || activity.backend || '')}" data-step-model="${actions.escapeHtml(route.model || step.model || activity.model || '')}" data-step-complexity="${actions.escapeHtml(route.complexity || activity.complexity || '')}" data-step-source="${actions.escapeHtml(route.source || '')}" data-step-reason="${actions.escapeHtml(reason)}" data-step-feedback="${actions.escapeHtml(activityText(activity))}" data-step-feedback-at="${actions.escapeHtml(messageTime(activity.at))}"`;
         };
-        const numbers = workflowStepNumbersHtml(statusSteps, {
-            activeStepId,
-            idPrefix: nextWorkflowLoopId(`thread-wf-steps-${String(run?.id || event.run_id || 'x')}-${mode}`),
-            escapeHtml: actions.escapeHtml,
-            routeFor,
-            outputFor: mode === 'done' ? () => '' : outputFor,
-            panel: false,
-            ariaLabel: `${title} steps`
-        });
+        const verticalStepGlyph = (st) => {
+            if (st === 'done' || st === 'completed' || st === 'succeeded') {
+                return '<span class="exec-rail-glyph is-done" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"></circle><path d="M5.4 8.1l1.7 1.7 3.6-3.7"></path></svg></span>';
+            }
+            if (st === 'running' || st === 'in_progress' || st === 'active') {
+                return '<span class="exec-rail-glyph is-running" aria-hidden="true"><span class="exec-rail-spinner"></span></span>';
+            }
+            if (st === 'failed' || st === 'error') {
+                return '<span class="exec-rail-glyph is-failed" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="8" cy="8" r="6"></circle><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"></path></svg></span>';
+            }
+            if (st === 'waiting' || st === 'paused' || st === 'blocked') {
+                return '<span class="exec-rail-glyph is-waiting" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="8" cy="8" r="6"></circle><path d="M6.5 5.8v4.4M9.5 5.8v4.4"></path></svg></span>';
+            }
+            return '<span class="exec-rail-glyph is-pending" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="8" r="6"></circle></svg></span>';
+        };
+        const verticalStepsList = `<ol class="wf-vertical-steps" aria-label="${actions.escapeHtml(title)} steps">${statusSteps
+            .map((step, index) => {
+                const st = String(step.status || 'pending').toLowerCase();
+                const isActive = index === activeIndex && ['running', 'waiting', 'failed', 'paused', 'stopped', 'stopping', 'partial'].includes(st);
+                const stepActivity = isActive ? activityFor(step) : {};
+                const liveDetail = isActive
+                    ? activityText(stepActivity)
+                    : st === 'failed'
+                    ? String(outputFor(step) || step.description || '').trim()
+                    : '';
+                const stepTime = isActive && stepActivity.at ? messageTime(stepActivity.at) : '';
+                const desc = ''; // Full instructions remain available from the step control.
+                const subline = liveDetail || desc;
+                return `<li class="wf-vstep status-${actions.escapeHtml(st)}${isActive ? ' is-current' : ''}" data-patch-key="step:${actions.escapeHtml(step.id)}" role="presentation">
+                    <button type="button" class="wf-vstep-btn" ${stepButtonAttrs(step, index)}>
+                        <span class="wf-vstep-row">
+                            ${verticalStepGlyph(st)}
+                            <span class="wf-vstep-title">${actions.escapeHtml(step.name || `Step ${index + 1}`)}</span>
+                            <span class="wf-vstep-state">${actions.escapeHtml(st === 'pending' ? 'Not recorded' : executionLabel(st))}${step.attempts > 1 ? ` · attempt ${step.attempts}` : ''}</span>${stepTime ? `<time class="wf-vstep-time" datetime="${actions.escapeHtml(stepActivity.at)}">${actions.escapeHtml(stepTime)}</time>` : ''}
+                        </span>
+                        ${subline ? `<span class="wf-vstep-detail">${actions.escapeHtml(subline)}</span>` : ''}
+                    </button>
+                    ${stepActivityHtml(step)}
+                </li>`;
+            })
+            .join('')}</ol>`;
         const runId = String(actions.workflowRunId?.(run) || event.run_id || '');
         const interaction = (context.controlState?.interactions || []).find((item) => String(item.run_id || '') === runId) || null;
         const interactionActions = Array.isArray(interaction?.allowed_actions) ? interaction.allowed_actions : [];
@@ -1637,22 +1901,14 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                 ${actionable.length ? `<div class="thread-workflow-checkpoint-actions">${actionable.map((action, index) => `<button type="button" class="thread-workflow-checkpoint-action${index === 0 && action !== 'stop' ? ' primary' : ''}${action === 'stop' ? ' danger' : ''}" data-workflow-interaction-token="${actions.escapeHtml(interaction.token)}" data-workflow-interaction-action="${actions.escapeHtml(action)}">${actions.escapeHtml(action === 'approve' ? (budgetApproval ? 'Raise budget and continue' : 'Approve and continue') : actions.actionLabel(action, interaction.kind))}</button>`).join('')}</div>` : ''}
             </section>`
             : '';
-        const currentStep = statusSteps[activeIndex];
-        const currentActivity = activityFor(currentStep);
-        const liveLine = activityText(currentActivity);
-        const feedback = `<section class="thread-workflow-feedback" data-thread-workflow-feedback aria-live="polite">
-            <div class="thread-workflow-feedback-head"><div><span>Step ${activeIndex + 1} of ${count}</span><strong>${actions.escapeHtml(currentStep?.name || 'Current step')}</strong></div><em class="workflow-step-pill ${actions.escapeHtml(currentStep?.status || 'pending')}">${actions.escapeHtml(actions.statusLabel(currentStep?.status || 'pending'))}</em></div>
-            <div class="thread-workflow-live-feedback"><span class="thread-status-dot"></span><div><p>${actions.escapeHtml(liveLine)}</p></div>${currentActivity.at ? `<time datetime="${actions.escapeHtml(currentActivity.at)}">${actions.escapeHtml(messageTime(currentActivity.at))}</time>` : ''}</div>
-        </section>`;
-        // Default to the compact List view so step names stay readable without a tall truncated ring.
-        const viewMode = workflowViewModes.get(activityKey(`workflow-mode:${runId}`)) || 'list';
+        const viewMode = workflowViewModes.get(activityKey(`workflow-mode:${runId}`)) || readThreadWorkflowView();
         const resultSummary = mode === 'done' ? String(run?.summary || run?.result_packet?.summary || event.summary || '').trim() : '';
         const latestOutput = mode === 'done' ? String(run?.latest_step_output?.text || '').trim() : '';
         const outputStep = latestOutput ? statusSteps.find(step => Number(step.id) === Number(run.latest_step_output.step_id)) : null;
         const result = resultSummary || latestOutput
-            ? `<section class="thread-workflow-feedback message-body" data-workflow-run-result="${actions.escapeHtml(runId)}"><strong>Run result</strong>${resultSummary ? `<div class="message-markdown">${assistantMarkdown(resultSummary)}</div>` : ''}${latestOutput && latestOutput !== resultSummary ? `<div class="thread-workflow-result-output"><span>${actions.escapeHtml(outputStep?.name || 'Latest step output')}</span><pre>${actions.escapeHtml(latestOutput)}</pre></div>` : ''}</section>`
+            ? `<details class="execution-result message-body" data-workflow-run-result="${actions.escapeHtml(runId)}"><summary>Recorded run result</summary>${resultSummary ? `<div class="message-markdown">${assistantMarkdown(resultSummary)}</div>` : ''}${latestOutput && latestOutput !== resultSummary ? `<div class="thread-workflow-result-output"><span>${actions.escapeHtml(outputStep?.name || 'Latest step output')}</span><pre>${actions.escapeHtml(latestOutput)}</pre></div>` : ''}</details>`
             : '';
-        const ringPrefix = nextWorkflowLoopId(`thread-wf-${String(run?.id || event.run_id || 'x')}-${mode}`);
+        const ringPrefix = `thread-wf-${context.currentChat?.id || 'x'}-${runId || 'x'}-${mode}`;
         const ring = workflowLoopHtml(statusSteps, {
             compact: true,
             activeStepId: statusSteps[activeIndex]?.id,
@@ -1661,21 +1917,42 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             statusLabel: actions.statusLabel,
             coreLabel: needsApproval ? 'Approval' : runStatus === 'running' ? 'Running' : runBadge,
             coreCaption: count === 1 ? 'step' : 'steps',
-            mapRole: 'tablist',
+            mapRole: 'list',
             ariaLabel: `${title} step loop`,
             emptyHtml: '',
             buttonAttrs: stepButtonAttrs
         });
-        return `<article class="studio-message workflow-runner" data-workflow-runner="${mode}" data-run-id="${actions.escapeHtml(runId)}">
-            <div class="thread-workflow-runner ${mode}" data-view="${viewMode}" data-status="${actions.escapeHtml(runStatus)}" role="region" aria-label="${actions.escapeHtml(title)} workflow" aria-live="${mode === 'live' ? 'polite' : 'off'}">
-                <div class="thread-workflow-runner-head"><strong>${actions.escapeHtml(title)}</strong><div class="thread-workflow-runner-tools"><span class="thread-workflow-status-badge ${actions.escapeHtml(runStatus)}">${actions.escapeHtml(runBadge)}</span>${workflowViewSwitchHtml(viewMode, { attr: 'data-thread-workflow-view', className: 'workflow-view-switch thread-workflow-view-switch' })}</div></div>
-                ${checkpoint}
-                ${result}
-                <div class="thread-workflow-ring">${ring}</div>
-                <div class="thread-workflow-steps">${numbers}</div>
-                ${feedback}
-            </div>
-        </article>`;
+        const unscopedRows = turnEventRowsHtml(events.filter(item => !eventStep(item) || !statusSteps.some(step => String(step.id) === eventStep(item))), {includeRunning: true, active: mode === 'live'});
+        const unscopedWorkers = workers.filter(item => !workerStep(item) || !statusSteps.some(step => String(step.id) === workerStep(item)));
+        const recoveryInfo = ['failed', 'partial', 'stopped'].includes(outcome.status)
+            ? executionRecoverySummary(run, statusSteps, outcome, context.changeReview?.review_files || [])
+            : null;
+        const firstReviewPath = context.changeReview?.review_files?.[0]?.path || '';
+        const recovery = recoveryInfo
+            ? `<section class="execution-recovery" aria-label="Unfinished work" data-recovery-mode="${actions.escapeHtml(recoveryInfo.continuationMode)}"${recoveryInfo.repeatedBlocker ? ' data-repeated-blocker="true"' : ''}><strong>${actions.escapeHtml(recoveryInfo.label)}</strong>${recoveryInfo.changesWithoutVerification ? `<p class="execution-recovery-changes">Changes made (${recoveryInfo.changesMadeCount} ${recoveryInfo.changesMadeCount === 1 ? 'file' : 'files'}), verification incomplete.${firstReviewPath ? ` <button type="button" class="inline-file-chip kind-file" data-open-diff-drawer="${actions.escapeHtml(firstReviewPath)}">Inspect diff</button>` : ''}</p>` : ''}${recoveryInfo.repeatedBlocker ? `<p class="execution-recovery-repeat">Repeated blocker: ${actions.escapeHtml(recoveryInfo.repeatedBlocker.stepName)} failed ${recoveryInfo.repeatedBlocker.attempts} times${recoveryInfo.repeatedBlocker.sameFinding ? ' with the same finding' : ' (latest finding changed)'}.</p>` : (recoveryInfo.failedCriterion ? `<p>Failed step: ${actions.escapeHtml(recoveryInfo.failedCriterion)}.</p>` : '')}${recoveryInfo.lastFinding ? `<p>Last finding: ${actions.escapeHtml(recoveryInfo.lastFinding)}</p>` : ''}${recoveryInfo.unfinished.length ? `<p>Not confirmed: ${actions.escapeHtml(recoveryInfo.unfinished.join('; '))}.</p>` : ''}${recoveryInfo.failedWorkersCount ? `<p>${recoveryInfo.failedWorkersCount} worker result${recoveryInfo.failedWorkersCount === 1 ? '' : 's'} need review.</p>` : ''}${recoveryInfo.stoppedWorkersCount ? `<p>${recoveryInfo.stoppedWorkersCount} worker${recoveryInfo.stoppedWorkersCount === 1 ? ' was' : 's were'} stopped before finishing.</p>` : ''}${recoveryInfo.hasDisagreement ? '<p>Worker findings disagree with the parent summary. Resolve the contradiction before accepting.</p>' : ''}${recoveryInfo.integrationFailed ? '<p>Integrated verification failed after worker changes.</p>' : ''}<p>${actions.escapeHtml(recoveryInfo.continuationNote)}</p></section>` : '';
+        const body = `<div class="thread-workflow-runner ${mode}" data-view="${viewMode}" data-status="${actions.escapeHtml(runStatus)}" role="region" aria-label="${actions.escapeHtml(title)} workflow">
+            <div class="execution-view-tools">${workflowViewSwitchHtml(viewMode, { attr: 'data-thread-workflow-view', className: 'workflow-view-switch thread-workflow-view-switch' })}</div>
+            ${checkpoint}${recovery}
+            <div class="thread-workflow-ring">${ring}</div>
+            <div class="thread-workflow-steps">${verticalStepsList}</div>
+            ${unscopedRows ? `<details class="execution-other-activity" data-activity-key="${actions.escapeHtml(activityKey(`workflow-events:${runId}`))}"><summary>Run activity <span class="turn-activity-count">${events.filter(item => !eventStep(item)).length} actions</span></summary><div class="turn-event-stream">${unscopedRows}</div></details>` : ''}
+            ${workerHtml(unscopedWorkers)}${result}
+        </div>`;
+        const end = run?.completed_at ? serverDate(run.completed_at).getTime() : ['running','waiting','stopping'].includes(outcome.status) ? Date.now() : NaN;
+        const seconds = run?.started_at ? Math.max(0, Math.round((end - serverDate(run.started_at).getTime()) / 1000)) : 0;
+        const heading = outcome.status === 'running' ? (run?.current_step_name || statusSteps[activeIndex]?.name || title) : outcome.label;
+        const rail = renderUnifiedExecutionRailHtml({
+            key: activityKey(`workflow:${runId || event.workflow_id || 'unknown'}`), title: heading,
+            status: outcome.status, steps: statusSteps, bodyHtml: body,
+            elapsedText: Number.isFinite(seconds) && seconds > 0 ? actions.formatSeconds?.(seconds, true) || `${seconds}s` : '',
+            escapeHtml: actions.escapeHtml, activityKey,
+        });
+        return `<article class="studio-message workflow-runner" data-workflow-runner="${mode}" data-run-id="${actions.escapeHtml(runId)}" data-patch-key="workflow:${actions.escapeHtml(runId)}">${rail}</article>`;
+    }
+
+    function readThreadWorkflowView() {
+        try { return localStorage.getItem('decisions.thread.workflow-view') === 'loop' ? 'loop' : 'list'; }
+        catch (_) { return 'list'; }
     }
 
     function openWorkflowStepDialog(button) {
@@ -1708,14 +1985,19 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     function bindWorkflowStepRails(root) {
         root.querySelectorAll('[data-workflow-runner]').forEach((runner) => {
             runner.querySelectorAll('[data-thread-workflow-view]').forEach((toggle) => {
+                if (toggle.dataset.bound) return;
+                toggle.dataset.bound = '1';
                 toggle.addEventListener('click', () => {
                     const next = toggle.dataset.threadWorkflowView === 'list' ? 'list' : 'loop';
                     workflowViewModes.set(activityKey(`workflow-mode:${runner.dataset.runId}`), next);
+                    try { localStorage.setItem('decisions.thread.workflow-view', next); } catch (_) {}
                     runner.querySelector('.thread-workflow-runner')?.setAttribute('data-view', next);
                     runner.querySelectorAll('[data-thread-workflow-view]').forEach((item) => item.setAttribute('aria-pressed', String(item.dataset.threadWorkflowView === next)));
                 });
             });
             runner.querySelectorAll('[data-workflow-interaction-action]').forEach((button) => {
+                if (button.dataset.bound) return;
+                button.dataset.bound = '1';
                 button.addEventListener('click', async () => {
                     const label = button.textContent;
                     button.disabled = true;
@@ -1727,8 +2009,12 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                     }
                 });
             });
-            bindWorkflowStepNumbers(runner, { escapeHtml: actions.escapeHtml });
-            runner.querySelectorAll('[data-wf-step]').forEach((button) => button.addEventListener('click', () => openWorkflowStepDialog(button)));
+
+            runner.querySelectorAll('[data-wf-step]').forEach((button) => {
+                if (button.dataset.dialogBound) return;
+                button.dataset.dialogBound = '1';
+                button.addEventListener('click', () => openWorkflowStepDialog(button));
+            });
         });
     }
 
@@ -1773,9 +2059,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const label = inHistory ? `Run #${eventRunId} · ${status === 'failed' ? 'Failed' : actions.statusLabel(status)}` : 'View workflow';
         const hasLaterMessage = messages.slice(index + 1).some(item => item.role === 'user'
             || ((item.role || 'assistant') === 'assistant' && !item.spoken && !ticketMovePresentation(item)));
-        return done
-            ? `<details class="turn-activity-disclosure" data-activity-key="${actions.escapeHtml(activityKey(`workflow:${eventRunId || index}`))}"${matchesCurrent && !hasLaterMessage ? ' open' : ''}><summary>${actions.escapeHtml(label)}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary>${runner}</details>`
-            : runner;
+        return runner;
     }
 
     function completedWorkflowHistoryHtml(chat, messages) {
@@ -1789,7 +2073,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         // transcript messages. Keep the completed own run inspectable anyway.
         const runner = workflowRunnerHtml({ workflow, run, mode: 'done' });
         const hasReply = messages.some(item => (item.role || 'assistant') === 'assistant' && !item.spoken && !ticketMovePresentation(item));
-        return `<details class="turn-activity-disclosure" data-activity-key="${actions.escapeHtml(activityKey(`workflow:${runId}`))}"${hasReply ? '' : ' open'}><summary>View workflow<span class="turn-activity-chevron" aria-hidden="true">›</span></summary>${runner}</details>`;
+        return runner;
     }
 
     function liveLegacyActivityEvents(chat) {
@@ -1825,7 +2109,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         let article = list.querySelector('.active-turn');
         if (!article) {
             const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
-            list.insertAdjacentHTML('beforeend', `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream></div></div></article>`);
+            list.insertAdjacentHTML('beforeend', `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream></div></div></article>`);
             article = list.querySelector('.active-turn');
         }
         let draft = article.querySelector('.active-turn-draft');
@@ -1834,10 +2118,19 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             body.insertAdjacentHTML('afterbegin', '<div class="active-turn-draft message-markdown" data-thread-stream></div>');
             draft = article.querySelector('.active-turn-draft');
         }
-        draft.innerHTML = assistantMarkdown(streamText);
+        const deMashed = separateStructuredProgress(streamText, { isLive: true });
+        draft.innerHTML =
+            renderProgressTimelineHtml(deMashed.progress, {
+                escapeHtml: actions.escapeHtml,
+                key: activityKey('progress:live-stream'),
+                provenance: deMashed.provenance,
+            }) + assistantMarkdown(deMashed.body);
         if (nearBottom) {
             const conversation = el('conversation');
             if (conversation) conversation.scrollTop = conversation.scrollHeight;
+        } else {
+            el('thread-scroll-bottom-dot')?.classList.remove('hidden');
+            updateScrollBottomButton();
         }
     }
 
@@ -1941,35 +2234,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     function syncThreadSteps(steps) {
         if (!context.currentChat || !Array.isArray(steps)) return;
         context.currentChat.development_steps = steps;
-        if (context.currentChat.development && typeof context.currentChat.development === 'object') {
-            context.currentChat.development.steps = steps;
-        }
-        const list = el('message-list');
-        if (!list) return;
-        list.__lastRenderedHtml = null;
-        const html = threadStepsCardHtml(context.currentChat);
-        const existing = list.querySelector('[data-thread-steps-card]');
-        if (!html) {
-            existing?.closest('.thread-steps-article')?.remove();
-            existing?.remove();
-            return;
-        }
-        if (existing) {
-            existing.outerHTML = html;
-            return;
-        }
-        const activeBody = list.querySelector('.active-turn .message-body');
-        if (activeBody) {
-            const liveActivity = activeBody.querySelector('.live-activity');
-            if (liveActivity) liveActivity.insertAdjacentHTML('beforebegin', html);
-            else activeBody.insertAdjacentHTML('beforeend', html);
-            return;
-        }
-        list.insertAdjacentHTML('beforeend', `<article class="studio-message thread-steps-article">${html}</article>`);
-        if (streamNearBottom()) {
-            const conversation = el('conversation');
-            if (conversation) conversation.scrollTop = conversation.scrollHeight;
-        }
+        if (context.currentChat.development && typeof context.currentChat.development === 'object') context.currentChat.development.steps = steps;
+        renderConversation(context.currentChat, {preserveReadingPosition: true});
     }
 
     function durableTurnActivity(chat) {
@@ -1977,15 +2243,15 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const run = context.currentRun || {};
         const runStatus = String(run.status || '').toLowerCase();
         const proactiveSummary = run.origin === 'proactive_orchestrator' ? String(run.summary || '').trim() : '';
-        const runActive = ['initializing', 'queued', 'running'].includes(runStatus);
-        const activeEvents = [...(Array.isArray(active?.events) ? active.events : []), ...liveLegacyActivityEvents(chat)];
+        const runActive = ['running', 'waiting', 'stopping'].includes(executionStatus(runStatus));
+        const activeEvents = uniqueExecutionEvents([...(Array.isArray(active?.events) ? active.events : []), ...liveLegacyActivityEvents(chat)]);
         const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
         if (!runActive) {
             if (streamText && !hasPersistedReplyForLatestUser(chat)) {
-                return `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(streamText)}</div></div></article>`;
+                return `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(streamText)}</div></div></article>`;
             }
             return runStatus === 'blocked' && proactiveSummary
-                ? `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body" role="status">${actions.escapeHtml(proactiveSummary)}</div></article>`
+                ? `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body" role="status">${actions.escapeHtml(proactiveSummary)}</div></article>`
                 : '';
         }
         const reportedPaths = [
@@ -2029,60 +2295,50 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             ? [proactiveSummary, '']
             : currentTurnAction(latest, label, detail);
         const draft = String(streamText || run.streamed_output || '').trim();
+        const deMashedDraft = separateStructuredProgress(draft, { isLive: true });
         const stop = proactiveSummary && run.can_stop
             ? '<button type="button" class="header-button danger proactive-turn-stop" data-stop-proactive-turn>Stop</button>'
             : '';
-        const stepsCard = threadStepsCardHtml(chat);
-        return `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">
-            ${draft ? `<div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(draft)}</div>` : ''}
+        const steps = threadStepsList(chat);
+        const subagents = Array.isArray(chat?.development_subagents) ? chat.development_subagents : [];
+        const startedAt = active?.started_at || run.started_at;
+        const elapsedText = startedAt && actions.formatSeconds
+            ? actions.formatSeconds(Math.max(1, Math.round((Date.now() - serverDate(startedAt).getTime()) / 1000)), true)
+            : '';
+        const eventRows = turnEventRowsHtml(
+            activeEvents.filter((event) => !event?.metadata?.approval_request),
+            { includeRunning: true, active: true }
+        );
+        const railHtml = liveWorkflowRunnerHtml() ? '' : renderUnifiedExecutionRailHtml({
+            key: activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`),
+            title: executionStatus(runStatus) === 'running' ? currentLabel : executionLabel(runStatus),
+            subtitle: executionStatus(runStatus) === 'running' ? currentDetail : '',
+            status: executionStatus(runStatus),
+            steps,
+            elapsedText,
+            eventRowsHtml: eventRows,
+            eventCount: activeEvents.length,
+            subagents,
+            currentCommand,
+            openByDefault: false,
+            escapeHtml: actions.escapeHtml,
+            formatSeconds: actions.formatSeconds,
+            activityKey,
+        });
+        return `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">
+            ${draft ? `<div class="active-turn-draft message-markdown" data-thread-stream>${renderProgressTimelineHtml(deMashedDraft.progress, { escapeHtml: actions.escapeHtml, key: activityKey('progress:live-stream') })}${assistantMarkdown(deMashedDraft.body)}</div>` : ''}
             ${activeEvents.filter(event => event?.metadata?.approval_request?.status === 'pending').map(event => approvalCardHtml(event.metadata.approval_request)).join('')}
-            ${stepsCard}
-            <details class="turn-activity-disclosure live-activity" data-activity-key="${actions.escapeHtml(activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`))}"><summary class="active-turn-summary"><span class="loading-message ${label.toLowerCase()}" role="status" aria-live="polite"><span>${actions.escapeHtml(currentLabel)} <small>${actions.escapeHtml(currentDetail)}</small></span></span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream turn-tree-rail">${turnEventRowsHtml(activeEvents.filter(event => !event?.metadata?.approval_request), { includeRunning: true, active: true }) || '<p class="activity-empty">Waiting for the first activity update.</p>'}${currentCommand ? `<code class="active-command">${actions.escapeHtml(currentCommand)}</code>` : ''}</div></details>
-            <div class="sticky-goal-pill" role="status" aria-live="polite"><span class="sticky-goal-dot" aria-hidden="true"></span><span class="sticky-goal-text"><strong>${actions.escapeHtml(currentLabel)}</strong>${currentDetail ? ` <span>${actions.escapeHtml(currentDetail)}</span>` : ''}</span>${(active?.started_at || run.started_at) ? `<span class="sticky-goal-timer">${actions.escapeHtml(actions.formatSeconds ? actions.formatSeconds(Math.max(1, Math.round((Date.now() - serverDate(active?.started_at || run.started_at).getTime()) / 1000)), true) : '')}</span>` : ''}<button type="button" class="sticky-goal-action" data-sticky-jump-live>Jump</button>${run.changes?.files?.length ? '<button type="button" class="sticky-goal-action" data-open-diff-drawer="">Diff</button>' : ''}${run.can_stop ? '<button type="button" class="sticky-goal-action danger" data-stop-proactive-turn>Stop</button>' : ''}</div>
+            ${railHtml}
             ${stop}
         </div></article>`;
     }
 
     function syncDurableTurnActivity() {
-        syncStreamFromRun(context.currentChat);
-        if (!context.currentChat) return;
-        const list = el('message-list'); list.__lastRenderedHtml = null; // in-place edit: next full render must not be skipped
-        const focusedKey = captureActivityState(list);
-        const current = list.querySelector('.active-turn');
-        const html = durableTurnActivity(context.currentChat);
-        if (!html) {
-            // Keep the streamed draft visible across the gap between terminal
-            // execution_delta and the full refresh carrying the persisted reply.
-            if (current && !(streamText && !hasPersistedReplyForLatestUser(context.currentChat))) {
-                current.remove();
-            }
-        } else if (current) {
-            current.outerHTML = html;
-        } else {
-            list.insertAdjacentHTML('beforeend', html);
-        }
-        restoreActivityState(list, focusedKey);
-        syncLiveWorkflowRunner();
+        if (context.currentChat) renderConversation(context.currentChat, {preserveReadingPosition: true});
     }
 
     function syncLiveWorkflowRunner() {
-        if (!context.currentChat) return;
-        const list = el('message-list'); list.__lastRenderedHtml = null; // in-place edit: next full render must not be skipped
-        const current = list.querySelector('[data-workflow-runner="live"]');
-        const html = liveWorkflowRunnerHtml();
-        if (!html) {
-            if (current) current.remove();
-            return;
-        }
-        if (current) {
-            current.outerHTML = html;
-            bindWorkflowStepRails(list);
-            return;
-        }
-        const active = list.querySelector('.active-turn');
-        if (active) active.insertAdjacentHTML('beforebegin', html);
-        else list.insertAdjacentHTML('beforeend', html);
-        bindWorkflowStepRails(list);
+        if (context.currentChat) renderConversation(context.currentChat, {preserveReadingPosition: true});
     }
 
     function renderTelegramUpdateStatus(status) {
@@ -2108,10 +2364,17 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         }
     }
 
+    function listPreviouslyRendered(chat) {
+        const list = el('message-list');
+        const previous = list?.dataset.renderedChatId;
+        if (list) list.dataset.renderedChatId = String(chat.id);
+        return previous === String(chat.id);
+    }
+
     function renderConversation(chat, { preserveReadingPosition = false } = {}) {
         syncStreamFromRun();
         const conversation = el('conversation');
-        const readingPosition = preserveReadingPosition &&
+        const readingPosition = (preserveReadingPosition || listPreviouslyRendered(chat)) &&
             conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight > 24
             ? conversation.scrollTop : null;
         renderTelegramUpdateStatus(chat.telegram_proposal_update_status);
@@ -2170,7 +2433,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             : '';
         const historyIndex = previousAttempts.keys().next().value;
         const activeHtml = durableTurnActivity(chat);
-        const idleStepsHtml = !activeHtml && threadStepsList(chat).length
+        const idleStepsHtml = !activeHtml && !context.currentWorkflowRun && threadStepsList(chat).length
             ? `<article class="studio-message thread-steps-article">${threadStepsCardHtml(chat)}</article>`
             : '';
         let lastDayKey = '';
@@ -2197,10 +2460,10 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         list.__lastRenderedHtml = nextHtml;
         patchChildren(list, nextHtml);
         restoreActivityState(list, focusedKey);
-        workflowNavigation?.classList.toggle('hidden', !currentWorkflowRunner());
         list.classList.remove('hidden');
         actions.bindConversationActions(list, messages);
         bindWorkflowStepRails(list);
+        window.requestAnimationFrame(updateScrollBottomButton);
         const workflowRunId = actions.workflowRunId?.(context.currentWorkflowRun);
         const focusedRunner = () => workflowRunId && list.querySelector(
             `[data-workflow-runner="live"][data-run-id="${workflowRunId}"], details[open] [data-workflow-runner="done"][data-run-id="${workflowRunId}"]`
@@ -2209,16 +2472,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const runId = runner?.dataset.runId || '';
         if (readingPosition !== null) {
             conversation.scrollTop = readingPosition;
-        } else if (runId && list.dataset.workflowFocusRunId !== runId) {
-            window.setTimeout(() => {
-                const currentRunner = focusedRunner();
-                if (currentRunner?.dataset.runId !== runId || list.dataset.workflowFocusRunId === runId) return;
-                list.dataset.workflowFocusRunId = runId;
-                const anchor = currentRunner.closest('details') || currentRunner;
-                const offset = anchor.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 8;
-                conversation.scrollTo({ top: conversation.scrollTop + offset, behavior: 'instant' });
-            }, 80);
-        } else if (!runner && !list.querySelector('.turn-activity-disclosure[open]')) {
+
+        } else if (readingPosition === null) {
             window.requestAnimationFrame(() => {
                 conversation.scrollTop = conversation.scrollHeight;
             });

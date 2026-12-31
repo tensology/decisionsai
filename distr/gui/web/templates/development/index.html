@@ -51,9 +51,7 @@
 
             <div class="thread-conversation">
                 <div class="thread-notices">
-                    <div class="thread-workflow-navigation hidden" id="thread-workflow-navigation">
-                        <button type="button" class="header-button" id="thread-workflow-jump">Jump to workflow</button>
-                    </div>
+                    <div class="thread-connection-status hidden" id="thread-connection-status" role="status"></div>
                     <div class="thread-attachment-warning hidden" id="thread-attachment-warning" role="status"></div>
                     <div class="thread-telegram-status hidden" id="thread-telegram-status" role="status"></div>
                     <div class="thread-queue-handoff hidden" id="thread-queue-handoff" role="status"></div>
@@ -64,6 +62,10 @@
                         <div id="message-list" class="message-list hidden"></div>
                     </div>
                 </section>
+                <button type="button" class="thread-scroll-bottom-btn hidden" id="thread-scroll-bottom" aria-label="Scroll to latest" title="Scroll to latest (Shift+G)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.25v9.5"></path><path d="M4.25 9.25 8 13l3.75-3.75"></path></svg>
+                    <span class="thread-scroll-bottom-dot hidden" id="thread-scroll-bottom-dot" aria-hidden="true"></span>
+                </button>
                 <aside class="thread-sticky-info hidden" id="thread-sticky-info" aria-label="Thread overview"></aside>
             </div>
             <section class="thread-cli-pane hidden" id="thread-cli-pane" aria-label="Project Pi CLI">
