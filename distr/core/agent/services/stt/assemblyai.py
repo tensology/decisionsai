@@ -97,13 +97,25 @@ class AssemblyAISTTService(BaseSTTService):
     def _streaming_parameters(self):
         """Build parameters for the selected AssemblyAI streaming model."""
         stream_model = self.speech_model
-        if stream_model == "assemblyai-stt-3.7":
+        if stream_model in {"assemblyai-stt-3.7", "universal-3-5-pro", "universal-3-pro"}:
             stream_model = "assemblyai-stt-3.7-realtime-agent"
-        return StreamingParameters(
-            sample_rate=16000,
-            speech_model=stream_model,
-            language_detection=True,
-        )
+        try:
+            return StreamingParameters(
+                sample_rate=16000,
+                speech_model=stream_model,
+                language_detection=True,
+            )
+        except Exception:
+            # Older assemblyai SDK builds validate speech_model against a static
+            # enum that predates assemblyai-stt-3.7-realtime-agent; model_construct
+            # preserves wire compatibility until the SDK is upgraded.
+            if hasattr(StreamingParameters, "model_construct"):
+                return StreamingParameters.model_construct(
+                    sample_rate=16000,
+                    speech_model=stream_model,
+                    language_detection=True,
+                )
+            raise
 
     def _batch_config(self):
         """Build a multilingual batch request for the selected model."""

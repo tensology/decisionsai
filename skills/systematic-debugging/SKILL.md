@@ -7,8 +7,6 @@ description: Use when encountering any bug, test failure, or unexpected behavior
 
 ## Overview
 
-Random fixes waste time and create new bugs. Quick patches mask underlying issues.
-
 **Core principle:** ALWAYS find root cause before attempting fixes. Symptom fixes are failure.
 
 **Violating the letter of this process is violating the spirit of debugging.**
@@ -51,12 +49,6 @@ You MUST complete each phase before proceeding to the next.
 
 **BEFORE attempting ANY fix:**
 
-0. **Build a tight feedback loop**
-   - Create one command that can catch the user's exact symptom.
-   - Prefer, in order: failing test, HTTP/curl script, CLI fixture, browser script, trace replay, throwaway harness, property/fuzz loop, bisection, differential check, structured human-in-the-loop script.
-   - Tighten it until it is fast, deterministic, red-capable, and agent-runnable.
-   - If no feedback loop is possible, stop and ask for the missing artifact or environment. Do not hypothesize from vibes.
-
 1. **Read Error Messages Carefully**
    - Don't skip past errors or warnings
    - They often contain the exact solution
@@ -96,11 +88,11 @@ You MUST complete each phase before proceeding to the next.
    ```bash
    # Layer 1: Workflow
    echo "=== Secrets available in workflow: ==="
-   echo "IDENTITY: ${IDENTITY:+SET}${IDENTITY:-UNSET}"
+   echo "IDENTITY: $([ -n "${IDENTITY:-}" ] && echo SET || echo UNSET)"
 
    # Layer 2: Build script
    echo "=== Env vars in build script: ==="
-   env | grep IDENTITY || echo "IDENTITY not in environment"
+   printenv IDENTITY >/dev/null 2>&1 && echo "IDENTITY in environment" || echo "IDENTITY not in environment"
 
    # Layer 3: Signing script
    echo "=== Keychain state: ==="
@@ -124,11 +116,6 @@ You MUST complete each phase before proceeding to the next.
    - What called this with bad value?
    - Keep tracing up until you find the source
    - Fix at source, not at symptom
-
-6. **Minimise the repro**
-   - Once the loop is red, remove inputs, callers, config, and data one at a time.
-   - Keep only elements that are load-bearing for the failure.
-   - The minimized repro becomes the best regression test candidate.
 
 ### Phase 2: Pattern Analysis
 
@@ -157,10 +144,10 @@ You MUST complete each phase before proceeding to the next.
 
 **Scientific method:**
 
-1. **Form Ranked Hypotheses**
-   - Generate 3-5 ranked hypotheses before testing.
-   - State each as: "If X is the cause, then changing or observing Y will prove or disprove it."
-   - Share the ranked hypotheses when useful; domain context can re-rank them quickly.
+1. **Form Single Hypothesis**
+   - State clearly: "I think X is the root cause because Y"
+   - Write it down
+   - Be specific, not vague
 
 2. **Test Minimally**
    - Make the SMALLEST possible change to test hypothesis
@@ -199,6 +186,7 @@ You MUST complete each phase before proceeding to the next.
    - Test passes now?
    - No other tests broken?
    - Issue actually resolved?
+   - Use the `superpowers:verification-before-completion` skill before claiming success
 
 4. **If Fix Doesn't Work**
    - STOP
@@ -223,17 +211,6 @@ You MUST complete each phase before proceeding to the next.
 
    This is NOT a failed hypothesis - this is a wrong architecture.
 
-### Phase 5: Cleanup and Post-Mortem
-
-Before declaring done:
-
-- Re-run the original feedback loop.
-- Run the regression test or document why no correct test seam exists.
-- Remove temporary instrumentation and tagged debug output.
-- Delete or archive throwaway repro harnesses.
-- Record the confirmed hypothesis in the commit, PR, or workflow evidence.
-- Note what would have prevented the bug, especially missing seams, weak interfaces, or absent observability.
-
 ## Red Flags - STOP and Follow Process
 
 If you catch yourself thinking:
@@ -251,7 +228,7 @@ If you catch yourself thinking:
 
 **ALL of these mean: STOP. Return to Phase 1.**
 
-**If 3+ fixes failed:** Question the architecture (see Phase 4.5)
+**If 3+ fixes failed:** Question the architecture (see Phase 4, step 5)
 
 ## your human partner's Signals You're Doing It Wrong
 
@@ -259,7 +236,7 @@ If you catch yourself thinking:
 - "Is that not happening?" - You assumed without verifying
 - "Will it show us...?" - You should have added evidence gathering
 - "Stop guessing" - You're proposing fixes without understanding
-- "Ultrathink this" - Question fundamentals, not just symptoms
+- "Ultra-think this" - Question fundamentals, not just symptoms
 - "We're stuck?" (frustrated) - Your approach isn't working
 
 **When you see these:** STOP. Return to Phase 1.
@@ -304,42 +281,3 @@ These techniques are part of systematic debugging and available in this director
 - **`root-cause-tracing.md`** - Trace bugs backward through call stack to find original trigger
 - **`defense-in-depth.md`** - Add validation at multiple layers after finding root cause
 - **`condition-based-waiting.md`** - Replace arbitrary timeouts with condition polling
-
-**Related skills:**
-- **superpowers:test-driven-development** - For creating failing test case (Phase 4, Step 1)
-- **superpowers:verification-before-completion** - Verify fix worked before claiming success
-
-## Integration with Other Skills
-
-Debugging is smarter when it learns from past sessions:
-
-1. **Search learnings first:** Before Phase 1, check `learnings-keeper` for:
-   - Past bugs in the same files (pattern: same file broke before)
-   - Known project pitfalls (quirk: "auth middleware swallows errors")
-   - Previously successful fix patterns (operational: "database reset command")
-   This saves 5-15 minutes on recurring issues.
-
-2. **Log new pitfalls:** After Phase 4 (fix verified), log to `learnings-keeper`:
-   - The root cause pattern so future debugging finds it
-   - The fix approach so the agent knows what worked
-   - Files involved so similarity search works
-
-3. **Apply prior learnings visibly:** When a past learning matches the current bug:
-   > "Prior learning applied: auth-middleware-swallows-errors (confidence 9/10, from Apr 15)"
-   This shows the compounding value of the learnings system.
-
-4. **Safety guard during debugging:** If debugging requires destructive operations
-   (database reset, cache clear, file cleanup), activate `safety-guard` first.
-   FREEZE mode restricts edits to the module being debugged.
-
-5. **Retro after tough sessions:** If 3+ fix attempts were needed or architecture was
-   questioned, run `session-retro` after resolution to log systemic learnings.
-
-## Real-World Impact
-
-From debugging sessions:
-- Systematic approach: 15-30 minutes to fix
-- Random fixes approach: 2-3 hours of thrashing
-- First-time fix rate: 95% vs 40%
-- New bugs introduced: Near zero vs common
-- **With learnings-keeper:** 5-15 minutes to fix (prior knowledge skips investigation)

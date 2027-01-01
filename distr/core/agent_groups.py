@@ -169,7 +169,6 @@ def delete_agent(agent_id: int) -> dict:
     remaining agent to primary before deleting so the user is never trapped.
     """
     from distr.core.chat import cleanup_chat_dependencies, remove_chat_transcript_audit_events
-    from distr.core.db import PrimaryChatAgent
 
     agent_id = int(agent_id)
     promoted_agent_id = None
@@ -610,6 +609,7 @@ def system_prompt(
     kind: str,
     chat_id: Optional[int] = None,
     title: str = "",
+    task_text: str = "",
 ) -> str:
     roster = []
     for member in members:
@@ -666,6 +666,15 @@ def system_prompt(
     memory = _memory_block(agent.id)
     if memory:
         lines += ["", memory]
+    if task_text:
+        try:
+            from distr.core.agent.skill_awareness import format_skill_first_guidance
+
+            skill_block = format_skill_first_guidance(task_text, limit=2)
+            if skill_block:
+                lines += ["", skill_block]
+        except Exception:
+            pass
     return "\n".join(lines)
 
 
@@ -1137,7 +1146,8 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
             convo = [{
                 "role": "system",
                 "content": system_prompt(
-                    agent, members, orchestrator=oid, kind=kind, chat_id=chat_id, title=group_title
+                    agent, members, orchestrator=oid, kind=kind, chat_id=chat_id, title=group_title,
+                    task_text=message,
                 ),
             }]
             convo += transcript_for(agent, chat_id, names)

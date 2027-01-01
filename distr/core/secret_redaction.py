@@ -136,6 +136,19 @@ _SECRET_TOKEN = re.compile(
 )
 
 
+# Telegram puts credentials in both /bot... and /file/bot... paths.
+_TELEGRAM_URL = re.compile(
+    r"(?i)(?:https?(?::|%3a)(?:/|%2f){2}api\.telegram\.org)?"
+    r"(?:/|%2f)?(?:file(?:/|%2f))?bot[0-9]{5,}(?::|%3a)[a-z0-9_-]+"
+    r"(?:(?:/|%2f)[^\s'\"<>]*)?"
+)
+_TELEGRAM_TOKEN = re.compile(r"(?i)(?<!\d)[0-9]{5,}(?::|%3a)[a-z0-9_-]{20,}")
+
+
+def redact_telegram_credentials(value: str) -> str:
+    return _TELEGRAM_TOKEN.sub("[REDACTED]", _TELEGRAM_URL.sub("[REDACTED]", value))
+
+
 def redact_secrets(
     text: str,
     *,
@@ -148,6 +161,8 @@ def redact_secrets(
         return value
     if max_scan > 0 and len(value) > max_scan:
         value = value[:max_scan]
+
+    value = redact_telegram_credentials(value)
 
     # 1. Scrub literal configured secrets + proxy passwords + caller extras, longest first
     literal_secrets = [

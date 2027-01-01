@@ -8,7 +8,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def get_file_metadata(file_path):
+def get_file_metadata(file_path, *, probe_content: bool = True):
     """Get comprehensive metadata for a file.
     
     Returns dict with:
@@ -94,8 +94,9 @@ def get_file_metadata(file_path):
             except Exception:
                 pass
         
-        # Image metadata
-        if metadata['mime_type'].startswith('image/'):
+        # Image metadata (skipped when probe_content=False to avoid blocking
+        # startup on macOS TCC-protected or cloud-evicted dropped files)
+        if probe_content and metadata['mime_type'].startswith('image/'):
             try:
                 from PIL import Image
                 with Image.open(file_path) as img:
@@ -110,8 +111,9 @@ def get_file_metadata(file_path):
             except Exception:
                 pass
         
-        # Audio metadata
-        if metadata['mime_type'].startswith('audio/'):
+        # Audio metadata (skipped when probe_content=False to avoid macOS TCC
+        # open() deadlocks on ~/Downloads, ~/Documents, or ~/Desktop during boot)
+        if probe_content and metadata['mime_type'].startswith('audio/'):
             try:
                 # Try soundfile first
                 try:

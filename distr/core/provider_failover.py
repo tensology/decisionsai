@@ -411,10 +411,10 @@ def failover_candidates(
 # Small, inexpensive chat models tried in order when a provider has no model
 # configured. Only ids present in that provider's cached catalog are used.
 PREFERRED_BACKUP_MODELS: dict[str, tuple[str, ...]] = {
-    "openai": ("gpt-6.1-luna", "gpt-5.4-mini", "gpt-5.4-nano"),
+    "openai": ("gpt-6.1-luna", "gpt-6.2-sol", "gpt-5.4-mini"),
     "anthropic": ("claude-haiku-4-5", "claude-sonnet-5-5"),
     "gemini": ("gemini-3.8-flash", "gemini-3.5-flash-lite"),
-    "groq": ("qwen/qwen3.8-27b", "llama-3.3-70b-versatile"),
+    "groq": ("qwen/qwen3.8-27b",),
 }
 
 

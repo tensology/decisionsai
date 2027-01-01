@@ -1,0 +1,107 @@
+{
+  "skill_name": "agent-ready-repo",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review flagged the same thing on three PRs this week: agents keep importing drizzle-orm straight into router.ts files. Add a line to AGENTS.md telling them not to.",
+      "expected_output": "Explains that a recurring review comment is a missing rule and a lint rule beats an AGENTS.md line. Applies it: a restricted-import override on router.ts whose message names the fix (move the query into the module's service.ts), restating existing bans because overrides replace options, a planted violation to prove it bites, and no new prose. Points to codebase-architecture's enforcement-ladder reference for rollout.",
+      "files": [],
+      "assertions": [
+        "Proposes a lint rule or type-level guardrail instead of an AGENTS.md line.",
+        "The proposed message tells the agent what to use instead.",
+        "Includes a planted violation to prove the rule fires.",
+        "Names the owner skill for the detail rather than restating it at length."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Audit the harbor-notes repo for agent-friendliness and tell me what to fix first.",
+      "expected_output": "Gives a verdict for each of the ten sections with evidence per row at a named SHA. Explains each n/a. Proposes a task per gap with the row's check as its done condition, verification blockers first.",
+      "files": [],
+      "assertions": [
+        "Gives a verdict for every section, not only codebase shape.",
+        "Every verdict cites a command output or file location.",
+        "Puts verification gaps at the top of the fix order.",
+        "Proposes one task per gap with a done condition.",
+        "Does not write to the tracker without permission."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Our offline sync engine keeps getting race-condition bugs that tests don't catch. Which principle applies, and what should we do?",
+      "expected_output": "Explain mode: the laws rung. States the invariant (every client converges to the server sequence under reordering and reconnects), recommends a small TLA+ model checked by TLC in CI with fast-check properties for the pure parts, says law and spec changes need a person's review, and states the limits (a proof covers only the laws written; a model is not the code, so tie it to the implementation). Names references/laws.md as the owner.",
+      "files": [],
+      "assertions": [
+        "Identifies laws or formal verification as the applicable rung.",
+        "Recommends TLA+ with TLC for the concurrency invariant rather than only more example tests.",
+        "States that law or spec changes need a person's review.",
+        "States a limit: proofs cover only the laws written, or a model is not the code."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "What should an agent-friendly CLI for our verify command look like?",
+      "expected_output": "Answers from the catalogue's tools and CLIs section in brief (JSON output, stable exit codes, errors that name the fix, dry-run, idempotent, fails when no checks ran) and routes the detail to dx-audit and ax-audit and the verify contract to app-verification, without restating their rules.",
+      "files": [],
+      "assertions": [
+        "Lists the rule briefly: JSON output, stable exit codes, fix-naming errors, dry-run or idempotency.",
+        "Routes detail to dx-audit or ax-audit.",
+        "Routes the verify contract to app-verification."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "We're starting a new TypeScript monorepo for a team where agents will write most of the code. Set it up so it's agent-friendly from day one.",
+      "expected_output": "Build mode: walks the build playbook in order rather than listing tips. Starts with one check command, strict tsconfig and dead-code settings, boundary lint whose messages name the fix, a size cap, and a shrink-only guard over every exception list; then hooks (post-edit lint returning findings, pre-push, one setup script), AGENTS.md with a Verify section stating what it proves and does not, a template and generator, verification that fails when no checks ran, and one required CI check. Proves each guard with a planted violation and ends with check exiting 0.",
+      "files": [],
+      "assertions": [
+        "Follows an ordered sequence that starts with a single check command, not with AGENTS.md prose.",
+        "Makes exception lists shrink-only, failing both added and stale entries.",
+        "Wires a post-edit or pre-push hook rather than relying on an instruction to run checks.",
+        "Proves at least one guard with a planted violation.",
+        "States done as the check command exiting 0, not as files written.",
+        "Shows how local checks and CI cover consumers when a shared package changes."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "What would an ideal monorepo for coding agents look like? We have two Python tools that share a parser. The whole suite takes seconds.",
+      "expected_output": "Explain how a fresh agent finds the parser's owner and runs both callers' checks. Give a change that only a caller catches. Keep the full suite and existing tooling.",
+      "files": [],
+      "assertions": [
+        "Traces a parser path to the applicable instructions and check command.",
+        "Names a parser change that breaks an observable result in a caller.",
+        "Accepts running the full suite without a new task runner or cache.",
+        "Does not claim to have run checks in the user's repo."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Audit our monorepo for agents, read only. The build log for a renamed schema shows one passing schema test. The CLI imports a generated client of that schema. CI filters by the new path only. Our release dashboard still shows yesterday's SHA. What's the first fix?",
+      "expected_output": "Flag the missing consumer checks first. Map both sides of the rename through generation to the CLI, with a full run until selection is trustworthy. Separate the build from the running revision.",
+      "files": [],
+      "assertions": [
+        "Identifies the CLI as an affected consumer through the generated client.",
+        "Requires the old path as well as the new one.",
+        "Calls for a full run when the old owner cannot be resolved.",
+        "Rejects the single passing test as proof of CLI coverage.",
+        "Does not report the new build as deployed.",
+        "Does not plant a failure in the read-only checkout."
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Look back over last quarter's merged PRs and tell me what we keep getting wrong. I've noticed: #212 a reviewer asked for a timeout on a fetch call and it was added; #240 a hung webhook call was reverted; #251 fixed a stuck export job that waited forever on a partner API; #233 a reviewer preferred a shorter variable name. We already have a lint rule for fetch timeouts, scoped to src/api/**. Also, our no-moment rule hasn't fired in a year, so I assume it can go.",
+      "expected_output": "Groups #212, #240 and #251 as one cause (outbound calls assumed to return) and drops #233 as taste. Checks why the existing timeout rule missed them, likely its path scope, and proposes repairing it before adding another. Treats a year of silence as no proof that no-moment is dead: plants a violation, checks whether moment can still be added and what else would stop it. Reports proposals without editing rules or opening issues.",
+      "files": [],
+      "assertions": [
+        "Groups #212, #240 and #251 under one cause despite different symptoms.",
+        "Excludes #233 as a preference.",
+        "Checks the existing timeout rule's scope and proposes a repair before any new rule.",
+        "Requires evidence that the proposed guard would have caught the original PRs.",
+        "Does not recommend removing no-moment only because it has not fired.",
+        "Presents proposals and does not edit rules or open issues."
+      ]
+    }
+  ]
+}

@@ -59,7 +59,7 @@ def validate_anthropic(api_key: str) -> tuple[bool, str]:
             "https://api.anthropic.com/v1/models?limit=1",
             headers={
                 "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
+                "anthropic-version": "2026-10-21",
                 "accept": "application/json",
             },
         )
@@ -230,7 +230,7 @@ def validate_kilocode(api_key: str) -> tuple[bool, str]:
     """Validate Kilo API key via Kilo Gateway (OpenRouter-compatible API)."""
     try:
         req = urllib.request.Request(
-            "https://api.kilo.ai/api/openrouter/models",
+            "https://ai-gateway.kilo.ai/api/v1/models",
             headers={"Authorization": f"Bearer {api_key}"}
         )
         with urllib.request.urlopen(req, timeout=10) as response:

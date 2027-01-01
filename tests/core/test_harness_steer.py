@@ -90,9 +90,9 @@ def test_apply_run_harness_steer_persists_queue(tmp_path, monkeypatch, backend_i
     run_id = run.id
     session.close()
 
-    monkeypatch.setattr("distr.core.workflow.service.get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr("distr.core.workflow.run_steer_and_active.get_session", lambda: _session_ctx(factory))
     monkeypatch.setattr("distr.core.db.get_session", lambda: _session_ctx(factory))
-    monkeypatch.setattr("distr.core.workflow.service.increment_workflow_updated", MagicMock())
+    monkeypatch.setattr("distr.core.workflow.run_steer_and_active.increment_workflow_updated", MagicMock())
     monkeypatch.setattr("distr.core.kanban.project_execution.append_execution_event", MagicMock())
     monkeypatch.setattr("distr.core.orchestrator.emit_event", MagicMock(return_value=1))
     monkeypatch.setattr("distr.core.workflow.standards_memory.capture_feedback_as_standard", MagicMock())
@@ -164,7 +164,7 @@ def test_workflow_steer_route_rejects_mismatched_workflow_and_terminal_run(tmp_p
         db.commit()
         owner_id, other_id, active_id, completed_id = owner.id, other.id, active.id, completed.id
 
-    monkeypatch.setattr('distr.core.workflow.service.get_session', lambda: _session_ctx(factory))
+    monkeypatch.setattr('distr.core.workflow.run_steer_and_active.get_session', lambda: _session_ctx(factory))
     steer = MagicMock(return_value={'success': False, 'error': 'Unexpected worker call'})
     monkeypatch.setattr('distr.core.project_cli_backends.harness.steer_harness', steer)
     app = FastAPI()

@@ -34,7 +34,8 @@ def _append_launcher_log(project_root: Path, message: str) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "launcher.log"
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with log_file.open("a", encoding="utf-8") as handle:
+    with open(log_file, "a", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
+        os.fchmod(handle.fileno(), 0o600)
         handle.write(f"{stamp} {message}\n")
 
 

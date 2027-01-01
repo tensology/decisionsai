@@ -15,8 +15,8 @@ test('the map retains navigation back to Home and ignores protocol-relative dest
         screen('external', 'External', '//example.com'),
     ] });
     assert.deepEqual(model.edges.map(({ from, to, label }) => ({ from, to, label })), [
-        { from: 'w:home', to: 'w:customers', label: 'Customers' },
-        { from: 'w:customers', to: 'w:home', label: 'Back to Home' },
+        { from: 's:planned:home', to: 's:planned:customers', label: 'Customers' },
+        { from: 's:planned:customers', to: 's:planned:home', label: 'Back to Home' },
     ]);
     assert.equal(model.nodes.find(node => node.screenKey === 'external').route, '');
 });
@@ -68,14 +68,14 @@ test('pages split into backend, frontend, ajax, and guidance, and a comment is k
     layoutIface(model);
     const byKey = Object.fromEntries(model.nodes.map((node) => [node.screenKey, node]));
     assert.equal(byKey.orders.lane, 'backend');
-    assert.equal(byKey.shop.lane, 'frontend');
+    assert.equal(byKey.shop.lane, 'public');
     assert.equal(byKey.feed.lane, 'ajax');
     assert.equal(byKey['guide-checkout'].lane, 'guidance');
     const guide = model.nodes.find((node) => node.lane === 'guidance');
     assert.equal(guide.note, 'Payment is taken only after the basket is valid.');
     assert.equal(byKey.orders.note, 'Staff fulfil the order here.');
-    assert.ok(byKey.orders.y < byKey.shop.y);
-    assert.ok(byKey.shop.y < byKey.feed.y);
+    assert.ok(byKey.shop.y < byKey.orders.y);
+    assert.ok(byKey.orders.y < byKey.feed.y);
     assert.ok(byKey.feed.y < guide.y);
     assert.ok(model.edges.some((edge) => edge.from === byKey.shop.key && edge.to === byKey.feed.key));
     assert.ok(model.edges.some((edge) => edge.from === guide.key && edge.to === byKey.shop.key));
@@ -193,7 +193,7 @@ test('a page action survives when shared navigation already links to that destin
         screen('book', 'Book', '/book'),
         screen('confirmation', 'Confirmation', '/saved', [nav]),
     ] });
-    const toBooking = model.edges.filter(edge => edge.to === 'w:book');
+    const toBooking = model.edges.filter(edge => edge.to === model.nodes.find(n => n.screenKey === 'book').key);
     assert.deepEqual(toBooking.filter(edge => !edge.chrome).map(edge => edge.label), ['Book a repair']);
     assert.equal(toBooking.length, 3);
 });
@@ -213,7 +213,7 @@ test('pinned pages keep their coordinates while unpinned pages are still placed'
     assert.notEqual(shop.x, 900);
 });
 
-test('an Overview journey-map does not take / or bind to Home, and checkout clusters on URL links', () => {
+test('an Overview journey-map does not take / or bind to Home, and checkout follows explicit links', () => {
     const link = (label, route) => ({ type: 'link', label, attrs: { route }, children: [] });
     const screens = [
         screen('overview', 'Overview · Storefront', '/', [
@@ -241,7 +241,11 @@ test('an Overview journey-map does not take / or bind to Home, and checkout clus
     assert.ok(model.hidden?.some((row) => /^overview/i.test(row.label) && row.reason === 'journey map'));
     assert.ok(failed.screenKey);
     assert.ok(model.edges.some((edge) => edge.from === checkout.key && edge.to === gateway.key && !edge.chrome));
-    assert.ok(model.edges.some((edge) => edge.from === gateway.key && edge.to === failed.key && !edge.chrome));
+    // URL nesting alone does not establish a transition. Require actual link evidence.
+    assert.ok(!model.edges.some(edge => edge.from === gateway.key && edge.to === failed.key));
+    screens.find(s => s.id === 'wf-gateway').children.push(link('Payment failed', failed.route));
+    const linked = buildIfaceModel({ screens });
+    assert.ok(linked.edges.some(edge => edge.from === gateway.key && edge.to === failed.key && !edge.chrome));
     assert.ok(!model.edges.some((edge) => /overview/i.test(String(edge.from)) || /overview/i.test(String(edge.to))));
     assert.ok(Math.abs(gateway.y - failed.y) < 40 || Math.abs(gateway.x - checkout.x) < NODE.w + NODE.gapX + NODE.linkGap * 2);
 });

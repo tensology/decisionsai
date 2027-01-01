@@ -67,3 +67,33 @@ def test_friendly_telegram_immediate_close_reason():
     reason = friendly_telegram_immediate_close_reason(endpoint="decisions.tensology.com")
     assert "accepted the session token" in reason
     assert "stale" in reason or "unhealthy" in reason
+
+def test_telegram_delivery_logs_and_receipts_hide_bot_credentials(tmp_path, caplog, monkeypatch):
+    import json
+    import logging
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from urllib.parse import quote
+
+    from distr.core.incoming import telegram_updates
+    from distr.core.integrations.telegram.manager import TelegramWebSocketManager
+    from distr.core.secret_redaction import redact_secrets
+
+    token = "123456789:" + "aB-_9" * 7
+    path = f"https://api.telegram.org/file/bot{token}/documents/file.pdf"
+    message = f"failed {path} {quote(path, safe='')} /bot{token}/sendMessage {token}"
+    client = SimpleNamespace(_mark_socket_heartbeat_seen=Mock(), _detailed_log_file=tmp_path / "detail.log")
+    receipt = Mock()
+    monkeypatch.setattr(telegram_updates, "accept_relay_receipt", receipt)
+    with caplog.at_level(logging.INFO):
+        TelegramWebSocketManager._on_message(client, json.dumps({
+            "type": "error", "message": message, "client_message_id": "proposal-update:1:job:0",
+        }))
+        TelegramWebSocketManager._on_message(client, json.dumps({"type": "message_sent", "extra": message}))
+        TelegramWebSocketManager._log_detailed(client, message)
+    receipt.assert_called_once()
+    assert "delivery error" in caplog.text and "confirmed message sent" in caplog.text
+    for text in (receipt.call_args.kwargs["error"], caplog.text, client._detailed_log_file.read_text(),
+                 redact_secrets(message)):
+        assert "api.telegram.org" not in text
+        assert token.split(":")[1] not in text

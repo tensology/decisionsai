@@ -1020,7 +1020,7 @@ async def _call_configured_cheap_text_model(
             "openrouter": ("openrouter_key", "https://openrouter.ai/api/v1"),
             "deepseek": ("openrouter_key", "https://openrouter.ai/api/v1"),
             "groq": ("groq_key", "https://api.groq.com/openai/v1"),
-            "kilocode": ("kilo_key", cfg.get("kilocode_url") or "https://api.kilo.ai/api/gateway"),
+            "kilocode": ("kilo_key", cfg.get("kilocode_url") or "https://ai-gateway.kilo.ai/api/v1"),
             "gemini": ("gemini_key", "https://generativelanguage.googleapis.com/v1beta/openai/"),
             "nvidia": ("nvidia_key", "https://integrate.api.nvidia.com/v1"),
         }
@@ -1128,7 +1128,7 @@ async def _call_configured_vision_model_with_usage(
             "openai": ("openai_key", None),
             "openrouter": ("openrouter_key", "https://openrouter.ai/api/v1"),
             "groq": ("groq_key", "https://api.groq.com/openai/v1"),
-            "kilocode": ("kilo_key", cfg.get("kilocode_url") or "https://api.kilo.ai/api/gateway"),
+            "kilocode": ("kilo_key", cfg.get("kilocode_url") or "https://ai-gateway.kilo.ai/api/v1"),
             "gemini": ("gemini_key", "https://generativelanguage.googleapis.com/v1beta/openai/"),
             "nvidia": ("nvidia_key", "https://integrate.api.nvidia.com/v1"),
         }

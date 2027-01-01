@@ -561,7 +561,7 @@ def register_routes(router, templates):
     async def scene_evidence(workspace_id: int, screen_id: str, kind: str, digest: str, state: str, viewport: int):
         from distr.core.planning.open_pencil_sync import workspace_scene_document
         if (kind not in {"original", "built"} or viewport not in {390, 1280}
-                or state not in {"populated", "empty", "loading", "failure", "denied"}):
+                or state not in {"populated", "empty", "loading", "failure", "denied", "missing"}):
             return Response(status_code=404)
         try:
             saved = await asyncio.to_thread(workspace_scene_document, workspace_id, screen_id)
@@ -851,7 +851,7 @@ def register_routes(router, templates):
                         route = str(page.get("route") or "").strip()
                         label = str(page.get("label") or route or "Page").strip()
                         ext_id = f"plan-page:{workspace_id}:{route or label}"
-                        if require_design or page.get("screen_id") or page.get("scene_digest") or route.rstrip("/") == "/shop/orders":
+                        if require_design or page.get("screen_id") or page.get("scene_digest") or route.rstrip("/") in {"/shop/orders", "/shop/orders/:id/help"}:
                             from distr.core.planning.build_handoff import freeze_design_page, design_base
                             sid = str(page.get("screen_id") or "")
                             if not sid or not page.get("scene_digest"):
@@ -910,6 +910,8 @@ def register_routes(router, templates):
                         record["thread_id"] = ensure_ticket_work_thread(record["id"])
                         if not record["thread_id"]:
                             raise ValueError("Ticket saved but Development thread unavailable. Retry Send to Build.")
+                        from distr.core.planning.build_handoff import link_design_thread
+                        link_design_thread(record["id"], record["thread_id"])
                 return {"success": True, "created": created, "skipped": skipped, "backlog_lane_id": lane_id}
 
             return JSONResponse(await asyncio.to_thread(_materialize))

@@ -16,12 +16,18 @@ bundled catalog itself:
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
 from distr.core.skills.importer import dir_hash, load_lock
 from distr.core.skills.registry import parse_frontmatter
+
+# Claude Code re-attaches skills after compaction truncated at 20,000 bytes.
+MAX_SKILL_MD_BYTES = 20_000
+_LEAKED_DEV_EXACT = {"creation-log.md"}
+_LEAKED_DEV_PREFIXES = ("test-pressure-", "pressure-test-")
 
 
 def _now() -> str:
@@ -50,13 +56,40 @@ _TRIGGER_HINTS = ("use when", "use at", "use before", "use for", "use this", "us
 _SKIP_HINTS = ("skip ", "do not use", "don't use", "not for ")
 
 
+def _find_leaked_dev_files(skill_dir: Path) -> list[str]:
+    leaked: list[str] = []
+    for child in sorted(skill_dir.rglob("*")):
+        if not child.is_file():
+            continue
+        name = child.name.lower()
+        if name in _LEAKED_DEV_EXACT or any(name.startswith(p) for p in _LEAKED_DEV_PREFIXES):
+            leaked.append(child.relative_to(skill_dir).as_posix())
+    return leaked
+
+
 def check_skill_contract(skill_dir: Path, *, skill_id: str, allowed_tools: Iterable[str], known_tools: set[str],
                          own: bool) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     md = skill_dir / "SKILL.md"
     if not md.is_file():
         return [{"skill": skill_id, "check": "missing-skill-md", "severity": "error", "detail": str(skill_dir)}]
-    text = md.read_text(encoding="utf-8", errors="replace")
+    raw_bytes = md.read_bytes()
+    if os.environ.get("DECISIONS_SKILLS_SKIP_SIZE_GATE") != "1" and len(raw_bytes) >= MAX_SKILL_MD_BYTES:
+        findings.append({
+            "skill": skill_id,
+            "check": "skill-md-compaction-limit",
+            "severity": "error",
+            "detail": f"SKILL.md is {len(raw_bytes)} bytes (limit < {MAX_SKILL_MD_BYTES} bytes for compaction survival); move deep material to references/",
+        })
+    leaked = _find_leaked_dev_files(skill_dir)
+    if leaked:
+        findings.append({
+            "skill": skill_id,
+            "check": "leaked-dev-files",
+            "severity": "error",
+            "detail": ", ".join(leaked[:5]),
+        })
+    text = raw_bytes.decode("utf-8", errors="replace")
     fm = parse_frontmatter(text) or {}
     desc = " ".join(str(fm.get("description") or "").split()).lower()
     if desc and not any(h in desc for h in _TRIGGER_HINTS):

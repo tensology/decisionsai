@@ -357,7 +357,7 @@ class Settings(Base):
     icloud_calendar_name = Column(String, default='')
     fishaudio_key = Column(String, default='')
     fishaudio_voice = Column(String, default='9a9cf47702da476aa4629e2506d4a857')
-    fishaudio_tts_model = Column(String, default='s2.1-pro-free')
+    fishaudio_tts_model = Column(String, default='s3-pro-free')
 
     last_listening_state = Column(Boolean, default=True)
     hands_free_mode = Column(Boolean, default=False)
@@ -413,7 +413,7 @@ class Settings(Base):
     elevenlabs_use_speaker_boost = Column(Boolean, default=True)
     elevenlabs_tts_model = Column(String, default='eleven_flash_v2_5')
     openai_voice = Column(String, default='alloy')
-    openai_tts_model = Column(String, default='tts-1')
+    openai_tts_model = Column(String, default='')
     openai_tts_instructions = Column(String, default='')
     openai_stt_prompt = Column(String, default='')
     openai_stt_noise_reduction = Column(String, default='')
@@ -1067,7 +1067,7 @@ try:
                 ("fishaudio_enabled", "BOOLEAN DEFAULT 0"),
                 ("fishaudio_key", "VARCHAR DEFAULT ''"),
                 ("fishaudio_voice", "VARCHAR DEFAULT '9a9cf47702da476aa4629e2506d4a857'"),
-                ("fishaudio_tts_model", "VARCHAR DEFAULT 's2.1-pro-free'"),
+                ("fishaudio_tts_model", "VARCHAR DEFAULT 's3-pro-free'"),
                 ("video_llm_provider", "VARCHAR DEFAULT ''"),
                 ("video_llm_model", "VARCHAR DEFAULT ''"),
                 # Cursor project CLI provider

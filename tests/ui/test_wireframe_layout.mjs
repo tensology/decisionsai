@@ -43,10 +43,10 @@ test('layout text supports numeric font weights and responsive typography', () =
     const dsl = `${head}\n  stack\n    heading "Typography" fs=32 fw=650 lh=40 at768="fs:24;fw:500;lh:32"`;
     const result = renderWireframe(dsl, 'Typography', undefined, [], { standalone: true });
     assert.deepEqual(errors(result), []);
-    assert.match(result.html, /height:40px;background:repeating-linear-gradient/);
-    assert.match(result.html, /height:32px!important;background:repeating-linear-gradient/);
+    assert.match(result.html, /font-size:32px;line-height:40px;font-weight:650;[^"]*">Typography/);
+    assert.match(result.html, />span\{[^}]*font-size:24px!important;line-height:32px!important;font-weight:500!important/);
     const lineCountOnly = renderWireframe(`${head}\n  stack\n    text "Harbour" fw=400 lh=26 lines=2 at768="lines:1"`);
-    assert.match(lineCountOnly.html, /height:26px!important;background:repeating-linear-gradient/);
+    assert.match(lineCountOnly.html, />span\{[^}]*line-height:26px!important/);
     for (const weight of ['0', '1001', '500.5', 'bold']) {
         assert.ok(errors(parseWireframe(`${head}\n  stack\n    text "Invalid" fw=${weight}`)).length);
         assert.ok(errors(parseWireframe(`${head}\n  stack\n    text "Invalid" at768="fw:${weight}"`)).length);

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from distr.core.db.kanban import KanbanTicketAuditEntry
 from distr.core.db.workflow import AutoWorkflowRun
-from distr.core.workflow.dispatcher import StepDispatcher, start_workflow_run
+from distr.core.workflow.dispatcher import StepDispatcher, _cleanup_run, start_workflow_run
 from tests.stalls.conftest import seed_workflow_graph
 
 
@@ -118,6 +118,10 @@ def test_cancelled_run_does_not_block_retry(isolated_db, temp_git_repo):
         ticket_id = seeded["tickets"][0].id
         board_id = seeded["board"].id
 
+        # The fixture's step_type is CLI, but action_type defaults to agent_instruction.
+        # Match the actual retry path without starting a provider, indexer or MCP watcher.
+        for step in seeded["steps"]:
+            step.action_type = "send_to_project_cli"
         cancelled = AutoWorkflowRun(
             workflow_id=wf_id,
             board_id=board_id,
@@ -137,6 +141,11 @@ def test_cancelled_run_does_not_block_retry(isolated_db, temp_git_repo):
             dispatch_async=False,
         )
 
-    assert "error" not in res, f"Cancelled run blocked retry: {res}"
-    assert res.get("run_id") is not None, f"Expected fresh run_id on retry, got: {res}"
+    try:
+        assert "error" not in res, f"Cancelled run blocked retry: {res}"
+        assert res.get("run_id") is not None, f"Expected fresh run_id on retry, got: {res}"
+        assert res["run_id"] != cancelled.id
+    finally:
+        if res.get("run_id") is not None:
+            _cleanup_run(res["run_id"])
 

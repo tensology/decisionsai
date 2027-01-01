@@ -176,7 +176,7 @@ def _migrate_legacy_hermes_schema_to_orchestrator(engine) -> None:
 
     # OpenAI / ElevenLabs selectable TTS model settings (+ optional OpenAI STT hints)
     _openai_elevenlabs_tts_columns = [
-        ("openai_tts_model", "VARCHAR DEFAULT 'tts-1'"),
+        ("openai_tts_model", "VARCHAR DEFAULT ''"),
         ("openai_tts_instructions", "VARCHAR DEFAULT ''"),
         ("elevenlabs_tts_model", "VARCHAR DEFAULT 'eleven_flash_v2_5'"),
         ("openai_stt_prompt", "VARCHAR DEFAULT ''"),
@@ -300,7 +300,7 @@ def _migrate_legacy_hermes_schema_to_orchestrator(engine) -> None:
         ("fishaudio_enabled", "BOOLEAN DEFAULT 0"),
         ("fishaudio_key", "VARCHAR DEFAULT ''"),
         ("fishaudio_voice", "VARCHAR DEFAULT '9a9cf47702da476aa4629e2506d4a857'"),
-        ("fishaudio_tts_model", "VARCHAR DEFAULT 's2.1-pro-free'"),
+        ("fishaudio_tts_model", "VARCHAR DEFAULT 's3-pro-free'"),
         ("bargein_mode", "VARCHAR DEFAULT 'smart'"),
         ("aec_engine", "VARCHAR DEFAULT 'livekit'"),
         ("audio_backend", "VARCHAR DEFAULT 'mediadevices'"),

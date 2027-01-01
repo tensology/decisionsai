@@ -304,7 +304,7 @@ class ExecuteCodeTool(BaseTool):
                 base_url = "https://openrouter.ai/api/v1"
                 model = os.environ.get('OPENROUTER_MODEL', 'deepseek/deepseek-v4.1-flash-1214')
             else:
-                model = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
+                model = os.environ.get('OPENAI_MODEL', 'gpt-6.1-luna')
             
             client = OpenAI(api_key=api_key, base_url=base_url) if base_url else OpenAI(api_key=api_key)
             

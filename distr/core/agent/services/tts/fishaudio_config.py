@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-DEFAULT_FISHAUDIO_TTS_MODEL = "s2.1-pro-free"
+DEFAULT_FISHAUDIO_TTS_MODEL = "s3-pro-free"
 DEFAULT_FISHAUDIO_VOICE = "9a9cf47702da476aa4629e2506d4a857"
 DEFAULT_FISHAUDIO_AGENT = "Fish Audio"
 
 VALID_FISHAUDIO_TTS_MODELS = (
-    "s2.1-pro-free",
+    "s3-pro-free",
     "s3-pro",
+    "s2.1-pro-free",
     "s2.1-pro",
     "s2-pro",
 )
 
 FISHAUDIO_TTS_MODEL_OPTIONS = [
-    {"id": "s2.1-pro-free", "name": "s2.1-pro-free (default, fair-use)"},
+    {"id": "s3-pro-free", "name": "s3-pro-free (default, fair-use)"},
     {"id": "s3-pro", "name": "s3-pro (latest)"},
+    {"id": "s2.1-pro-free", "name": "s2.1-pro-free (legacy fair-use)"},
     {"id": "s2.1-pro", "name": "s2.1-pro"},
     {"id": "s2-pro", "name": "s2-pro"},
 ]

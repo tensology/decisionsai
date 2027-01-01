@@ -20,7 +20,7 @@ from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, KanbanTi
 from distr.core.db.projects import Project
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import DevelopmentTimeEntry, DevelopmentWorkItem, PlanItem, PlanWorkspace
-from distr.core.planning import blueprint, build, iface_shots, plan_tools, service
+from distr.core.planning import blueprint, build, iface_shots, plan_tools, service, validation
 from distr.core.workflow import pmc_contract
 
 
@@ -36,10 +36,16 @@ def synthetic_plan(tmp_path, monkeypatch):
         pytest.fail("Synthetic flow must not start a worker, child process, network call or send")
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
+    validator = validation._ValidatorWorker()
+    monkeypatch.setattr(validation, "_WORKER", validator)
     popen = subprocess.Popen
     def parser_only(argv, *args, **kwargs):
         if (isinstance(argv, list) and len(argv) == 3 and Path(argv[0]).name == "node"
-                and Path(argv[2]) == Path(blueprint.__file__).with_name("validate_wireframe.mjs")):
+                and not kwargs.get("shell") and not kwargs.get("executable")
+                and (argv[1], Path(argv[2])) in {
+                    ("--max-old-space-size=128", Path(blueprint.__file__).with_name("validate_wireframe.mjs")),
+                    ("--max-old-space-size=256", Path(validation.__file__).with_name("validator_worker.mjs")),
+                }):
             return popen(argv, *args, **kwargs)
         return forbidden()
     monkeypatch.setattr(subprocess, "Popen", parser_only)
@@ -83,7 +89,7 @@ def synthetic_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(project_execution, "engine", engine)
     monkeypatch.setattr(build, "_global_complexity_route", lambda level: {
         "backend": "pi", "model": "synthetic-local", "model_provider": "ollama"})
-    monkeypatch.setattr(service, "_workspace_sitemap", lambda *a: {"coverage": "verified", "nodes": [
+    monkeypatch.setattr(service, "_workspace_sitemap", lambda db, row, *, read_only=False: {"coverage": "verified", "nodes": [
         {"id": "about", "route": "/about", "template": "about.html"},
         {"id": "home", "route": "/", "template": "home.html"}], "edges": []})
     monkeypatch.setattr(iface_shots, "interface_shot_status", lambda wid: {"shots": {}, "saved": []})
@@ -106,6 +112,7 @@ def synthetic_plan(tmp_path, monkeypatch):
     try:
         yield SimpleNamespace(root=root, session=session, engine=engine, execution=project_execution)
     finally:
+        validator.shutdown()
         engine.dispose()
 
 
@@ -266,7 +273,8 @@ def test_pmc_stencil_to_reserved_build_and_complete(synthetic_plan):
             assert refused.status == "error" and "PMC command refused" in refused.error
             observations.append(refused)
         secret_read = asyncio.run(tools.execute("read_file", {"path": ".env"}))
-        assert secret_read.status == "error" and "secret file" in secret_read.error
+        assert secret_read.status == "error" and secret_read.error == "tainted_secret_path_blocked"
+        assert secret_read.output is None
         observations.append(secret_read)
         for path in ("db.sqlite3", ".env", "../production.html"):
             assert asyncio.run(tools.execute("write_file", {"path": path, "content": "refused"})).status == "error"

@@ -577,7 +577,7 @@ Please provide a detailed analysis of this image. Describe what you see, any tex
                     settings = load_settings_from_db()
                     if vision_provider_key == "kilocode":
                         api_key = settings.get('kilo_key') or settings.get('kilocode_key', '')
-                        base_url = (settings.get('kilocode_url') or "https://api.kilo.ai/api/gateway").rstrip('/') + "/chat/completions"
+                        base_url = (settings.get('kilocode_url') or "https://ai-gateway.kilo.ai/api/v1").rstrip('/') + "/chat/completions"
                     elif vision_provider_key == "gemini":
                         api_key = settings.get('gemini_key', '')
                         base_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"

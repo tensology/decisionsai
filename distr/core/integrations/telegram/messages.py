@@ -1964,7 +1964,7 @@ class TelegramMessagesMixin:
             self._stop_typing_loop()
             self.send_to_telegram("I lost the connection while downloading your voice note. Please resend it or send it as text.")
         except Exception as e:
-            logger.error("[Telegram] ❌ Voice transcription error: %s", e, exc_info=True)
+            logger.error("[Telegram] ❌ Voice transcription error: %s", type(e).__name__)
             self._stop_typing_loop()
             self.send_to_telegram("I couldn't process that voice note. Please resend it or send it as text.")
 
@@ -2070,7 +2070,7 @@ class TelegramMessagesMixin:
 
             path = str(dest)
         except Exception as e:
-            logger.error("[Telegram] File download error: %s", e, exc_info=True)
+            logger.error("[Telegram] File download error: %s", type(e).__name__)
         finally:
             sig = getattr(self, "_telegram_file_download_done", None)
             if sig is not None and hasattr(sig, "emit"):

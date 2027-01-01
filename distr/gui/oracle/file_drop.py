@@ -27,7 +27,7 @@ class FileDropMixin:
     def _get_file_metadata(self, file_path):
         """Get comprehensive metadata for a file (wrapper around utility function)."""
         from distr.core.files.metadata import get_file_metadata
-        return get_file_metadata(file_path)
+        return get_file_metadata(file_path, probe_content=False)
 
     def dropEvent(self, event):
         """Handle file/directory drop events and make them available to file operations and execute_code tools."""

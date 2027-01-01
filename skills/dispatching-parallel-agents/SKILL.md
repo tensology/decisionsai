@@ -13,27 +13,6 @@ When you have multiple unrelated failures (different test files, different subsy
 
 **Core principle:** Dispatch one agent per independent problem domain. Let them work concurrently.
 
-## Integration with Other Skills
-
-Parallel agents work best with shared knowledge:
-
-1. **Learnings sharing:** Each dispatched agent should search `learnings-keeper`
-   for relevant project knowledge before starting work. This prevents each agent
-   from rediscovering the same pitfalls.
-
-2. **Safety per agent:** For agents working in sensitive areas, specify safety mode
-   in their instructions: "Activate safety-guard: FREEZE to src/auth/."
-
-3. **Pre-flight per task:** For complex dispatched tasks, instruct the agent to
-   run `pre-flight-review` before executing: "Before implementing, run pre-flight
-   to validate the approach."
-
-4. **Aggregate retro:** After all parallel agents complete, run `session-retro` to
-   synthesize learnings across all dispatched work.
-
-5. **Coordinate with QA:** Dispatch a `qa-tester` agent in parallel with implementation
-   agents — QA finds bugs while features are still being built.
-
 ## When to Use
 
 ```dot
@@ -86,13 +65,16 @@ Each agent gets:
 
 ### 3. Dispatch in Parallel
 
-```typescript
-// In a coding agent / AI environment
-Task("Fix agent-tool-abort.test.ts failures")
-Task("Fix batch-completion-behavior.test.ts failures")
-Task("Fix tool-approval-race-conditions.test.ts failures")
-// All three run concurrently
+Issue all three subagent dispatches in the same response — they run in parallel:
+
+```text
+Subagent (general-purpose): "Fix agent-tool-abort.test.ts failures"
+Subagent (general-purpose): "Fix batch-completion-behavior.test.ts failures"
+Subagent (general-purpose): "Fix tool-approval-race-conditions.test.ts failures"
+# All three run concurrently.
 ```
+
+Multiple dispatch calls in one response = parallel execution. One per response = sequential.
 
 ### 4. Review and Integrate
 
@@ -176,15 +158,6 @@ Agent 3 → Fix tool-approval-race-conditions.test.ts
 
 **Integration:** All fixes independent, no conflicts, full suite green
 
-**Time saved:** 3 problems solved in parallel vs sequentially
-
-## Key Benefits
-
-1. **Parallelization** - Multiple investigations happen simultaneously
-2. **Focus** - Each agent has narrow scope, less context to track
-3. **Independence** - Agents don't interfere with each other
-4. **Speed** - 3 problems solved in time of 1
-
 ## Verification
 
 After agents return:
@@ -192,12 +165,3 @@ After agents return:
 2. **Check for conflicts** - Did agents edit same code?
 3. **Run full suite** - Verify all fixes work together
 4. **Spot check** - Agents can make systematic errors
-
-## Real-World Impact
-
-From debugging session (2025-10-03):
-- 6 failures across 3 files
-- 3 agents dispatched in parallel
-- All investigations completed concurrently
-- All fixes integrated successfully
-- Zero conflicts between agent changes

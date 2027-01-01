@@ -137,10 +137,20 @@ def run_fleet(
                                 "checker_hits": [h["name"] for h in policy.get("checker_hits") or []],
                                 "reasons": policy["reasons"]})
                 continue
+            card_title = str(card.get("title") or entry["title"] or "")
+            card_desc = str(card.get("description") or entry["description"] or "")
+            matched_skills: list[str] = []
+            try:
+                from distr.core.agent.skill_awareness import resolve_skill_ids_for_task
+
+                matched_skills = resolve_skill_ids_for_task(f"{card_title} {card_desc}", limit=3)
+            except Exception:
+                matched_skills = []
             prepared.append({
                 "card_id": cid, "agent_id": agent, "branch": str(card.get("branch") or entry["branch"] or ""),
-                "title": str(card.get("title") or entry["title"] or ""),
-                "description": str(card.get("description") or entry["description"] or ""),
+                "title": card_title,
+                "description": card_desc,
+                "skills": matched_skills,
                 "files": entry["files"], "symbols": entry["symbols"], "lease_keys": entry["lease_keys"],
                 "policy_decision": policy["decision"], "policy_digest": policy.get("policy_digest"),
                 "cost_usd": float(card.get("cost_usd") or 0.0),
@@ -157,6 +167,7 @@ def run_fleet(
             "waves": [{"wave": i + 1, "cards": [cid for cid in w if cid in prepared_ids]}
                       for i, w in enumerate(waves_effective)],
             "prepared": [{"card_id": p["card_id"], "agent_id": p["agent_id"], "branch": p["branch"],
+                          "skills": p.get("skills") or [],
                           "lease_keys": p["lease_keys"], "policy_decision": p["policy_decision"]}
                          for p in prepared],
             "skipped": skipped,

@@ -225,8 +225,47 @@ def _negative_trigger_hit(row: dict[str, Any], tokens: list[str]) -> bool:
     return False
 
 
-ROUTER_ENGINES = ("keyword", "local", "hybrid")
+ROUTER_ENGINES = ("keyword", "local", "hybrid", "laya")
 HYBRID_KEYWORD_CONFIDENCE = 18.0
+_LAYA_SCORER: Any = None
+
+
+def register_laya_scorer(scorer: Any) -> None:
+    """Register an optional System-1 Laya scorer callable(query, candidates, limit) -> list[dict]."""
+    global _LAYA_SCORER
+    _LAYA_SCORER = scorer
+
+
+def _laya_hits(query: str, candidates: list[RouteHit], limit: int) -> list[dict[str, Any]]:
+    """Run a fast System-1 Laya typed decision pass over top candidates; empty list on fallback."""
+    if os.environ.get("DECISIONS_LAYA_ROUTER") == "0" or not candidates:
+        return []
+    if callable(_LAYA_SCORER):
+        try:
+            return list(_LAYA_SCORER(query, candidates, max(1, limit)))
+        except Exception:
+            return []
+    try:
+        import laya  # type: ignore
+
+        router = getattr(laya, "Router", None)
+        if router is None:
+            return []
+        questions = [
+            {"id": c.id, "text": f"{c.id}: {c.description[:240]}"}
+            for c in candidates[: max(limit * 3, 12)]
+        ]
+        preds = router().predict(query, questions)
+        scored: list[dict[str, Any]] = []
+        for idx, item in enumerate(preds or []):
+            if isinstance(item, dict) and item.get("id"):
+                scored.append({"id": str(item["id"]), "score": float(item.get("score", 0.0))})
+            elif idx < len(questions) and isinstance(item, (int, float)):
+                scored.append({"id": questions[idx]["id"], "score": float(item)})
+        scored.sort(key=lambda x: -x["score"])
+        return scored[: max(1, limit)]
+    except Exception:
+        return []
 
 
 def router_engine(explicit: str | None = None) -> str:
@@ -461,6 +500,22 @@ def route_skills(
         return []
     selected = router_engine(engine)
     stack_tokens = {str(s).strip().lower() for s in (project_stack or []) if str(s).strip()}
+    if selected == "laya":
+        keyword_hits = _keyword_route(query, tokens, limit=max(limit * 4, 12), stack_tokens=stack_tokens,
+                                      allowed_sources=allowed_sources, include_unverified=include_unverified)
+        laya_scored = _laya_hits(query, keyword_hits, limit)
+        if laya_scored:
+            enriched = _enrich_local_hits(laya_scored, query, tokens, limit, allowed_sources, include_unverified)
+            if enriched:
+                return [
+                    RouteHit(
+                        id=h.id, score=h.score, why="laya_system1",
+                        name=h.name, description=h.description, category=h.category,
+                        tier=h.tier, source=h.source,
+                    )
+                    for h in enriched
+                ]
+        return keyword_hits[:limit]
     if selected in {"local", "hybrid"}:
         local = _local_hits(query, max(limit * 3, 8))
         if selected == "local":

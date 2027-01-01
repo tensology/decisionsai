@@ -92,3 +92,21 @@ test('cancelling Add page leaves no orphan screens, links, or layout pins', () =
     assert.equal(model.nodes.some(n => n.route === '/shop/orders/:id/help'), false);
     assert.deepEqual(pins, {});
 });
+
+test('real branch helper preserves a stable parent and signed-in help on a legacy Orders wire', async () => {
+    const { branchScreenSource, identifyBranchParent } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
+    const { updateNodeMeta, readSidecar } = await import('../../distr/gui/web/static/development/planning/flow-meta.js');
+    const body = identifyBranchParent('screen "Orders" route=/shop/orders\n', 1, 'orders');
+    const source = branchScreenSource({label:'Order help', route:'/shop/orders/:id/help', id:'order-help',
+        parent:{screenId:'wf-l1', screenKey:'orders', label:'Orders', route:'/shop/orders'}});
+    const {content} = updateNodeMeta(body + source, 'wire', {key:'orders',patch:{links:{'order-help':'Order help'}}});
+    const parsed = parseWireframe(content);
+    assert.deepEqual(parsed.diagnostics.filter(d=>d.severity==='error'), []);
+    const help = parsed.screens[1];
+    assert.equal(help.attrs.parent, 'orders');
+    assert.equal(help.attrs.bind, 'order.selected');
+    assert.equal(help.attrs.change, 'add');
+    const model=buildIfaceModel({screens:parsed.screens, meta:readSidecar(content,'wire').nodes});
+    assert.equal(model.nodes.find(n=>n.screenKey==='order-help').access, 'signed-in');
+    assert.deepEqual(model.edges.map(e=>e.label).sort(), ['Back to orders','Order help']);
+});

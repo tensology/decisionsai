@@ -143,6 +143,59 @@ def _check_policy_decision(evidence: dict[str, Any], root: Path, *, execute: boo
     return True, [], "policy_decision"
 
 
+def _check_cross_model_review(evidence: dict[str, Any], root: Path, *, execute: bool) -> tuple[bool, list[str], str]:
+    """VNX-inspired exact-commit cross-model second-opinion gate."""
+    commit_sha = str(evidence.get("commit_sha") or "").strip()
+    author_model = str(evidence.get("author_model") or "").strip().lower()
+    if not commit_sha:
+        return False, ["cross_model_review claim missing commit_sha"], "cross_model_review"
+    if not author_model:
+        return False, ["cross_model_review claim missing author_model"], "cross_model_review"
+
+    raw_reviews = evidence.get("reviews")
+    if isinstance(raw_reviews, list) and raw_reviews:
+        reviews = [r for r in raw_reviews if isinstance(r, dict)]
+    else:
+        reviews = [{
+            "reviewer_model": evidence.get("reviewer_model"),
+            "verdict": evidence.get("verdict"),
+        }]
+
+    approved_models: set[str] = set()
+    for rev in reviews:
+        rmodel = str(rev.get("reviewer_model") or "").strip().lower()
+        verdict = str(rev.get("verdict") or "").strip().lower()
+        if not rmodel:
+            return False, ["cross_model_review entry missing reviewer_model"], "cross_model_review"
+        if rmodel == author_model:
+            return False, [f"self-review forbidden: reviewer_model {rmodel!r} matches author_model"], "cross_model_review"
+        if verdict != "approve":
+            return False, [f"cross_model_review verdict from {rmodel!r} is {verdict!r}, expected 'approve'"], "cross_model_review"
+        approved_models.add(rmodel)
+
+    min_reviewers = 2 if bool(evidence.get("high_risk")) else 1
+    if len(approved_models) < min_reviewers:
+        return False, [
+            f"high_risk cross_model_review requires {min_reviewers} distinct non-author models, got {len(approved_models)}"
+        ], "cross_model_review"
+
+    if execute:
+        code, out = _run_command(["git", "rev-parse", "--verify", f"{commit_sha}^{{commit}}"], root)
+        if code != 0:
+            return False, [f"commit {commit_sha} not found in repository: {out}"], "cross_model_review"
+        expected_diff_sha = str(evidence.get("diff_sha256") or "").strip()
+        if expected_diff_sha:
+            dcode, dout = _run_command(["git", "show", "--format=", "--patch", commit_sha], root)
+            if dcode != 0:
+                return False, [f"could not read patch for commit {commit_sha}"], "cross_model_review"
+            actual_diff_sha = _sha256_text(dout)
+            if actual_diff_sha != expected_diff_sha:
+                return False, [
+                    f"commit {commit_sha} diff hash mismatch (expected {expected_diff_sha[:12]}, got {actual_diff_sha[:12]})"
+                ], "cross_model_review"
+    return True, [], "cross_model_review"
+
+
 CHECKERS: dict[str, Callable[[dict[str, Any], Path, bool], tuple[bool, list[str], str]]] = {
     "file_hash": lambda ev, root, execute: _check_file_hash(ev, root, execute=execute),
     "graph_citation": lambda ev, root, execute: _check_graph_citation(ev, root, execute=execute),
@@ -150,6 +203,7 @@ CHECKERS: dict[str, Callable[[dict[str, Any], Path, bool], tuple[bool, list[str]
     "receipt": lambda ev, root, execute: _check_receipt(ev, root, execute=execute),
     "design_gate": lambda ev, root, execute: _check_design_gate(ev, root, execute=execute),
     "policy_decision": lambda ev, root, execute: _check_policy_decision(ev, root, execute=execute),
+    "cross_model_review": lambda ev, root, execute: _check_cross_model_review(ev, root, execute=execute),
 }
 
 

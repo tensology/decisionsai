@@ -190,9 +190,10 @@ def _lightweight_title_models(settings: dict) -> List[tuple[str, str]]:
     models: List[tuple[str, str]] = []
 
     if settings.get("openai_enabled") and (settings.get("openai_key") or "").strip():
-        models.append(("openai", "gpt-4o-mini"))
+        models.append(("openai", "gpt-6.1-luna"))
     if settings.get("groq_enabled") and (settings.get("groq_key") or "").strip():
-        models.append(("groq", "llama-3.1-8b-instant"))
+        groq_model = (settings.get("groq_model") or "").strip() or DEFAULT_MODELS.get("groq", "qwen/qwen3.8-27b")
+        models.append(("groq", groq_model))
     if settings.get("gemini_enabled") and (settings.get("gemini_key") or "").strip():
         gem_model = (settings.get("gemini_model") or "").strip() or DEFAULT_MODELS.get("gemini", "gemini-3.8-flash")
         models.append(("gemini", gem_model))

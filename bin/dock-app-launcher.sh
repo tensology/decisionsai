@@ -47,6 +47,8 @@ if [ -f "$LOG_FILE" ]; then
     fi
 fi
 
+# Restrict both newly rotated and existing launch logs without changing the app umask.
+(umask 077; : >> "$LOG_FILE") && chmod 600 "$LOG_FILE" || exit 1
 export DECISIONS_DOCK_APP=1
 export DECISIONS_APP_BUNDLE="$APP_ROOT"
 export DECISIONS_PROJECT_ROOT="$PROJECT_ROOT"

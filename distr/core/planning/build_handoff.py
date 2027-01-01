@@ -332,6 +332,16 @@ def freeze_design_page(workspace_id, page, *, base=None):
         raise ValueError("This revision contains no visual changes.")
     requirements = describe(changes) if changes else [f"Implement the full saved design for {route}."]
     extra = {"changes": changes, "base_revision": (base or {}).get("revision")}
+    from .order_help import ROUTE as help_route, freeze_help
+    if route.rstrip("/") == help_route:
+        intent = freeze_help(saved, extra, requirements)
+        result["frozen_intent"] = intent
+        result["description"] = "\n".join([
+            f"Design: {saved['scene_path']} revision {saved['revision']} digest {saved['digest']}.",
+            *intent["requirements"], *intent["acceptance_checks"],
+            "Allowed files: " + ", ".join(intent["allowed_files"]),
+        ])
+        return result
     if route.rstrip("/") != "/shop/orders":
         result["description"] = "\n".join(requirements) + "\n" + str(page.get("description", ""))
         result["frozen_intent"] = sanitize_worker_context(extra)
@@ -395,3 +405,28 @@ def design_base(workspace_id, screen_id, digest=None):
         if scene_digest(scene) == digest:
             return scene
     raise ValueError("Previous build revision unavailable. Reconcile design history before sending.")
+
+
+def link_design_thread(ticket_id, thread_id):
+    """Keep the same immutable design identity on the ticket and Development thread."""
+    from distr.core.db import Chat, get_session
+    from distr.core.db.kanban import KanbanTicket
+
+    with get_session() as db:
+        ticket = db.get(KanbanTicket, ticket_id)
+        chat = db.get(Chat, thread_id)
+        if not ticket or not chat or chat.project_id != ticket.linked_project_id or ticket.source_chat_id != chat.id:
+            raise ValueError("Development thread belongs to another project or ticket.")
+        params = json.loads(chat.params or "{}")
+        dev = params.get("development", {})
+        if str(dev.get("ticket_id")) != str(ticket_id):
+            raise ValueError("Wrong Development ticket.")
+        handoff = json.loads(ticket.context_notes)["plan_handoff"]
+        ref = {k: handoff[k] for k in ("workspace_id", "screen_id", "route", "scene_revision", "scene_digest", "scene_path")}
+        if dev.get("design") and dev["design"] != ref:
+            raise ValueError("Development thread already references a different design.")
+        if not dev.get("design"):
+            dev["design"] = ref
+            chat.params = json.dumps(params)
+            db.commit()
+        return ref

@@ -217,17 +217,17 @@
   {
     "id": "brainstorming",
     "name": "brainstorming",
-    "description": "You MUST use this before any creative work - creating features, building components, adding functionality, or modifying behavior. Explores user intent, requirements and design before implementation.",
+    "description": "You MUST use this before any creative work - creating features, building components, adding functionality, modifying behavior, or planning anything new, in software or out of it (a talk, a business, a renovation).",
     "path": "brainstorming",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "1c3932e964ef70cf51545c899fd051d832524fba1c3bc279cc29b98a7953d06a",
-    "source_path": "skills/brainstorming/SKILL.md",
-    "source": "local",
+    "hash": "d931e6f2a04ba8080f63fc0f4dd028d49025136f69a6ebdc7143a87cf2264fd3",
+    "source_path": "Agents & Harnesses/superpowers/skills/brainstorming",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -444,7 +444,7 @@
     "publisher": "addyosmani",
     "version": "1.0.0",
     "source_path": "references/addyosmani-agent-skills/skills/code-review-and-quality",
-    "hash": "68c3e8ffb6891276d94cbbf1e2fc18c3246b18d87a4560f57b53f7f633f16d91",
+    "hash": "af133e1e4f35d27c6df2efbd188971a6766daaf2f615f0dcf219ceb24f9155c9",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -694,7 +694,7 @@
     "publisher": "addyosmani",
     "version": "1.0.0",
     "source_path": "references/addyosmani-agent-skills/skills/constraint-driven-development",
-    "hash": "93f9abec732a4c71532c23a128ba75db28fa821931cafada5e6be720fad08d8e",
+    "hash": "2d9b96950793c7a48ee1b39cc941775fd61f61baf19b13ab659dfaa6ba946f09",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -1130,7 +1130,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "71dc6e4da859bdfeda32d477e6194911cf97d2f82bfe9c98f8f92016d812ba55",
+    "hash": "fc06d9be83b63e24f5fca68e22d67974989597388233f6dec051e4fb1fe2ead5",
     "source_path": "skills/decisions-harness-audit/SKILL.md",
     "editable": true
   },
@@ -1500,13 +1500,13 @@
     "path": "dispatching-parallel-agents",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "eebd4d77cd0b172767b96e7eca7b92c23345e80db522beec9978ddf099709c6f",
-    "source_path": "skills/dispatching-parallel-agents/SKILL.md",
-    "source": "local",
+    "hash": "1acb899b23c2bdb5af5961e7b97ba43fb2a5593822db755747ef3d5db9f825a4",
+    "source_path": "Agents & Harnesses/superpowers/skills/dispatching-parallel-agents",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -1557,7 +1557,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "f8e0eb6ba0a4c7064e19a1f8f8d5eed8cba48f6c00859e7ef6600a628f6bba33",
+    "hash": "59d377abac8c8d9e213c40fa5de5986b8cd713e21a278d7e4496c52818ba60b6",
     "source_path": "skills/docx/SKILL.md",
     "source": "local",
     "editable": true
@@ -1738,7 +1738,7 @@
     "publisher": "google",
     "version": "1.0.0",
     "source_path": "references/elephant-goldfish-model/skills/egm-lite",
-    "hash": "79d25f55eddf81d2f6da69c7cb6d4cbd21dd52e5ff613515d09c75da6e2678a7",
+    "hash": "3f835286a8f82a9ceac548a2895b61a3605f7f67c64eb91ace97f96aae1b7914",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -1833,17 +1833,17 @@
   {
     "id": "executing-plans",
     "name": "executing-plans",
-    "description": "Use when you have a written implementation plan to execute in a separate session with review checkpoints",
+    "description": "Use when executing an implementation plan in the current session as the implementer yourself \u2014 your human partner chose inline execution, or no subagent tool is available",
     "path": "executing-plans",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "5dbd3da4277bf9c8c5b7f28a08a159c52e8c1627ad5ee15f3b297751e56d5101",
-    "source_path": "skills/executing-plans/SKILL.md",
-    "source": "local",
+    "hash": "45946579854d282fa3911ec5464e90ad6d53bd95102df3f65051b47405aece2d",
+    "source_path": "Agents & Harnesses/superpowers/skills/executing-plans",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -1903,17 +1903,17 @@
   {
     "id": "finishing-a-development-branch",
     "name": "finishing-a-development-branch",
-    "description": "Use when implementation is complete, all tests pass, and you need to decide how to integrate the work - guides completion of development work by presenting structured options for merge, PR, or cleanup",
+    "description": "Use when implementation is complete, all tests pass, and you need to decide how to integrate the work",
     "path": "finishing-a-development-branch",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "1a432e08653fff43cd1a7597eade92b35943e97ff489738dcaaaa09c63a10b6d",
-    "source_path": "skills/finishing-a-development-branch/SKILL.md",
-    "source": "local",
+    "hash": "6570dbe0728c7279528905e56ba62138821d79b492cefdff09c4f6203cff01d1",
+    "source_path": "Agents & Harnesses/superpowers/skills/finishing-a-development-branch",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -2050,7 +2050,7 @@
     "publisher": "google-gemini",
     "version": "1.0.0",
     "source_path": "references/gemini-skills/skills/gemini-api-dev",
-    "hash": "d15c61d5b666d8a0d511358dbfa4fe5eabe7f927528aa9be82d8a4cfc5333f0c",
+    "hash": "8668c9e00e1fa51ba9a8a0dc4758fec62c81d1751d9173afc498f5c677b5ec38",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -2112,7 +2112,7 @@
     "publisher": "google-gemini",
     "version": "1.0.0",
     "source_path": "references/gemini-skills/skills/gemini-live-api-dev",
-    "hash": "ccc607e8586a53e8c4577aa879eec467354b8d5b81475bad028208eab712da4a",
+    "hash": "ba218dc59b88364a39d0aab44adf811b7aa7181857dd1e62a76cc7eb012d5f54",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -2133,7 +2133,7 @@
     "publisher": "google-gemini",
     "version": "1.0.0",
     "source_path": "references/gemini-skills/skills/gemini-omni-flash-api",
-    "hash": "a63f49aa0e02853e05b560e403678e9f9920b95a2cca98aa411d544a06155170",
+    "hash": "39b0486de4550b97b68de2a3b9aa0577f69855008d12ef7adf96e62130cfef07",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -2181,7 +2181,7 @@
     "publisher": "google-gemini",
     "version": "1.0.0",
     "source_path": "references/gemini-skills/skills/genie-4-live-world",
-    "hash": "0ca907dc54d5feadeba89d7c8a58407ffe0291c6fce4ce6b5bd65125c4ec445d",
+    "hash": "bf2e414a30060c456f97e118767d00c492fc9670904fc27f03898bff1836dc3d",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00"
@@ -2921,7 +2921,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "7a36af1582ab0b4081458d321beefd1e74e18ee48046983c38e06fa93a94f210",
+    "hash": "f805442a33057e5b311ae9cf6c61c301247e88ce2313fcec8494d5f766adfe2a",
     "source_path": "skills/ln-150-presentation-creator/SKILL.md",
     "source": "local",
     "editable": true
@@ -3317,7 +3317,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "111c12013cf15ceb06f4929cfcdd64b842abb5d02d4126a3c343cf4800231891",
+    "hash": "67c041b60198bf709da97fc973946fcbe19829931f983d4172f624596049c7bb",
     "source_path": "skills/ln-640-pattern-evolution-auditor/SKILL.md",
     "source": "local",
     "editable": true
@@ -3727,7 +3727,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "c30dc9e604bcb602c65a79f0cc301f97a537b102d39998af298463ba3f21881d",
+    "hash": "3d085aaf04e736704ed4686d0297f86d8248275e7f7f2a4517ba3899e60809c2",
     "source_path": "skills/ln-810-performance-optimizer/SKILL.md",
     "source": "local",
     "editable": true
@@ -4431,13 +4431,13 @@
     "path": "receiving-code-review",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "fa8c709554178e4220c7e6a403947bd3ab12df8d6c6c76ed2e9ce8763d68b673",
-    "source_path": "skills/receiving-code-review/SKILL.md",
-    "source": "local",
+    "hash": "e5dd23be2d93f751c8b28d647c4b139754aedfe75648cd8e1100e47f5da0c3c5",
+    "source_path": "Agents & Harnesses/superpowers/skills/receiving-code-review",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -4936,13 +4936,13 @@
     "path": "requesting-code-review",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "da2dfc5126d4d7f0547f257ef5a4e53569273698ac9d0a81db1950e8fd4654e6",
-    "source_path": "skills/requesting-code-review/SKILL.md",
-    "source": "local",
+    "hash": "d82aa5f267ea89177072b869bec705de505c0da4e77b0dc63fccf2c78cea27dd",
+    "source_path": "Agents & Harnesses/superpowers/skills/requesting-code-review",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5083,7 +5083,7 @@
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "bb12189a2d136fc673de47cd1809daaeba068e2a4d850ad5042ccd4c2dfc9c51",
+    "hash": "85a4bb89e81f7dc1eef08cd77cb299594bba382d0d512dcbba19b8636ec0294d",
     "source_path": "skills/skill-creator/SKILL.md",
     "source": "local",
     "editable": true
@@ -5201,13 +5201,13 @@
     "path": "systematic-debugging",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "fd90ba05958f75dcebad80bc10d14e266d7f1cd0ef94bfeb5d01d9bd02c8610c",
-    "source_path": "skills/systematic-debugging/SKILL.md",
-    "source": "local",
+    "hash": "7367e2614a0ab0228a7718048ebf3faf7d94150249bd5d2dac4730ab7ba90a77",
+    "source_path": "Agents & Harnesses/superpowers/skills/systematic-debugging",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5263,11 +5263,11 @@
     "path": "test-driven-development",
     "category": "engineering",
     "tier": "atomic",
-    "publisher": "addyosmani",
+    "publisher": "obra",
     "version": "1.0.0",
-    "source": "addyosmani-agent-skills",
-    "source_path": "references/addyosmani-agent-skills/skills/test-driven-development",
-    "hash": "7335dd18d9c7e17619d4c8c4fbf84c2f223cbe8102a4b54a0b5dfeaee02b8e2f",
+    "source": "superpowers",
+    "source_path": "Agents & Harnesses/superpowers/skills/test-driven-development",
+    "hash": "8e8772822d25e4dfc9295cf4526c6251a10458c7417ac50c4b42e5d9fc91e0b0",
     "requires": [],
     "allowed_tools": [],
     "imported_at": "2026-12-24T17:44:28+00:00",
@@ -5390,7 +5390,7 @@
     "requires": [],
     "allowed_tools": [],
     "source_path": "skills/ui-ux-system/SKILL.md",
-    "hash": "280752fbdd9a282163caecec54c6046e58a73f3b9fd0978e86980baf98ec136f"
+    "hash": "f004f47f49a08294552ec5152c946a972e74d0806387f86141d25e04f458f44b"
   },
   {
     "id": "upload-to-stitch",
@@ -5443,17 +5443,17 @@
   {
     "id": "using-git-worktrees",
     "name": "using-git-worktrees",
-    "description": "Use when starting feature work that needs isolation from current workspace or before executing implementation plans - creates isolated git worktrees with smart directory selection and safety verification",
+    "description": "Use when starting feature work that needs isolation from current workspace or before executing implementation plans - ensures an isolated workspace exists via native tools or git worktree fallback",
     "path": "using-git-worktrees",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "12d0b6f7608fc713ced0508d18593cda5864e7561356d4804eb869cb07f635b0",
-    "source_path": "skills/using-git-worktrees/SKILL.md",
-    "source": "local",
+    "hash": "c6afd0747e4e8545ec718e60717a9d5f6397b9356fe333381610837891aae93a",
+    "source_path": "Agents & Harnesses/superpowers/skills/using-git-worktrees",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5463,13 +5463,13 @@
     "path": "verification-before-completion",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "2090b4b6cbdd2c0aacf9618b9ffac65c6b2a0533e43ac1534eaf306d5749fdfd",
-    "source_path": "skills/verification-before-completion/SKILL.md",
-    "source": "local",
+    "hash": "d8a53168f152b6163bd3447f7d4c20b6b4cddf6bd907f9aa5856b514c032db0e",
+    "source_path": "Agents & Harnesses/superpowers/skills/verification-before-completion",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5511,13 +5511,13 @@
     "path": "writing-plans",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "42e3ec568b14f98774ca827459de9d3f89e4dc42fb38a9319574cb21366d8497",
-    "source_path": "skills/writing-plans/SKILL.md",
-    "source": "local",
+    "hash": "0da342a77f570d0d12cce3f8e67a1dbc430c7810e7677afc9551103985796cb2",
+    "source_path": "Agents & Harnesses/superpowers/skills/writing-plans",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5527,13 +5527,13 @@
     "path": "writing-skills",
     "category": "general",
     "tier": "atomic",
-    "publisher": "decisionsai",
+    "publisher": "obra",
     "version": "1.0.0",
     "requires": [],
     "allowed_tools": [],
-    "hash": "fb6adc13c316997806e96c73e8cfb29c6a9fe2086d317862021a565b1e737c99",
-    "source_path": "skills/writing-skills/SKILL.md",
-    "source": "local",
+    "hash": "a12a5c2c94bac16961dbfb4a6d44aa98ed2868eb522e2cf4668d23cd3e7d8dae",
+    "source_path": "Agents & Harnesses/superpowers/skills/writing-skills",
+    "source": "superpowers",
     "editable": true
   },
   {
@@ -5551,5 +5551,751 @@
     "source_path": "skills/xlsx/SKILL.md",
     "source": "local",
     "editable": true
+  },
+  {
+    "id": "diagnosing-superpowers",
+    "name": "diagnosing-superpowers",
+    "description": "Use when a superpowers session went wrong and your human partner wants to know why \u2014 repeated work, ignored plans, stumbles, poor results, a skill that didn't fire, \"it took too long\", \"why is it so expensive\", \"what is it doing\" \u2014 or wants to build a bug report for the superpowers maintainers, for the current session or a past one identified by id or path, on any harness.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "obra",
+    "source": "superpowers",
+    "source_path": "Agents & Harnesses/superpowers/skills/diagnosing-superpowers",
+    "version": "7.1.0",
+    "hash": "98f6e7a318eb3517a5112120c9a063277f0c707aa369348b8ef1c0cc6b759b64",
+    "tags": [
+      "superpowers",
+      "workflow",
+      "diagnosing-superpowers"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "subagent-driven-development",
+    "name": "subagent-driven-development",
+    "description": "Use when executing implementation plans with independent tasks in the current session",
+    "category": "engineering",
+    "tier": "workflow",
+    "publisher": "obra",
+    "source": "superpowers",
+    "source_path": "Agents & Harnesses/superpowers/skills/subagent-driven-development",
+    "version": "7.1.0",
+    "hash": "1a5a8723101b267f224f1162cc5adf9ee635b41ec2de505283735aa180e946df",
+    "tags": [
+      "superpowers",
+      "workflow",
+      "subagent-driven-development"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "grill-with-docs",
+    "name": "grill-with-docs",
+    "description": "A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mattpocock",
+    "source": "mattpocock-skills",
+    "source_path": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/grill-with-docs",
+    "version": "1.0.0",
+    "hash": "2dff19547f0f72000f8b88868e21b7d76c27cf5c7ececc6edf4042bbe06157ac",
+    "tags": [
+      "mattpocock-skills",
+      "engineering",
+      "grill-with-docs"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "implement-spec",
+    "name": "implement-spec",
+    "description": "Implement the result of /to-spec and /to-tickets in code.",
+    "category": "engineering",
+    "tier": "workflow",
+    "publisher": "mattpocock",
+    "source": "mattpocock-skills",
+    "source_path": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/implement-spec",
+    "version": "1.0.0",
+    "hash": "5824144d7f58f92d9b981d717bb5186def9c7bbbf2962ef028384c6f1fe3b596",
+    "tags": [
+      "mattpocock-skills",
+      "engineering",
+      "implement-spec"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "improve-codebase-architecture",
+    "name": "improve-codebase-architecture",
+    "description": "Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mattpocock",
+    "source": "mattpocock-skills",
+    "source_path": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/improve-codebase-architecture",
+    "version": "1.0.0",
+    "hash": "00c852e8b40ce9a6cf9d7b91aab149a7c73c25ff1a01c0231dee957e1b8ccf4f",
+    "tags": [
+      "mattpocock-skills",
+      "engineering",
+      "improve-codebase-architecture"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "setup-ts-deep-modules",
+    "name": "setup-ts-deep-modules",
+    "description": "Wire dependency-cruiser into a TypeScript repo so each package is a deep module, with implementation hidden in subfolders and reachable only through its entry-point files. User-invoked.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mattpocock",
+    "source": "mattpocock-skills",
+    "source_path": "Skills & Prompt Packs/mattpocock-skills/skills/in-progress/setup-ts-deep-modules",
+    "version": "1.0.0",
+    "hash": "5b95e95e85072997a5b1eee31ae0228488eaac1727562bc450ef1f7426c53f9a",
+    "tags": [
+      "mattpocock-skills",
+      "engineering",
+      "setup-ts-deep-modules"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "git-guardrails-claude-code",
+    "name": "git-guardrails-claude-code",
+    "description": "Set up Claude Code hooks to block dangerous git commands (push, reset --hard, clean, branch -D, etc.) before they execute. Use when user wants to prevent destructive git operations, add git safety hooks, or block git push/reset in Claude Code.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mattpocock",
+    "source": "mattpocock-skills",
+    "source_path": "Skills & Prompt Packs/mattpocock-skills/skills/misc/git-guardrails-claude-code",
+    "version": "1.0.0",
+    "hash": "8d9c6499217ae7cebd8aba75d529bcb96e54a80e91157976149c502075fc31ab",
+    "tags": [
+      "mattpocock-skills",
+      "engineering",
+      "git-guardrails-claude-code"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "plan-arbiter",
+    "name": "plan-arbiter",
+    "description": "Use when asked to compare, cross-review, merge, judge, choose, or arbitrate competing plans from multiple agents such as Codex and Claude Code; when given two or more proposed plans, session IDs, transcripts, plan documents, PR descriptions, or pasted strategies; or when the user wants one recommended execution plan after agents review each other's proposals.",
+    "category": "workflow",
+    "tier": "atomic",
+    "publisher": "builderio",
+    "source": "builderio-skills",
+    "source_path": "Skills & Prompt Packs/builderio-skills/skills/plan-arbiter",
+    "version": "1.0.0",
+    "hash": "562ca061aa09c47f693ccecd3649ab663dfcbe7419d0d7ff3b88b822d53e92c6",
+    "tags": [
+      "builderio-skills",
+      "workflow",
+      "plan-arbiter"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "stay-within-limits",
+    "name": "stay-within-limits",
+    "description": "Use when long-running or parallel agent work must respect 5-hour and weekly usage limits by checking usage between waves, pausing near the cap, and resuming only when the window is clear.",
+    "category": "workflow",
+    "tier": "atomic",
+    "publisher": "builderio",
+    "source": "builderio-skills",
+    "source_path": "Skills & Prompt Packs/builderio-skills/skills/stay-within-limits",
+    "version": "1.0.0",
+    "hash": "f0620ac52946bb7adec624e09af5a4f3f5f3d7bcaeebc651279be3fa3170d84e",
+    "tags": [
+      "builderio-skills",
+      "workflow",
+      "stay-within-limits"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "read-the-damn-docs",
+    "name": "read-the-damn-docs",
+    "description": "Use when implementing, integrating, upgrading, debugging, or answering anything involving third-party APIs, libraries, frameworks, CLIs, cloud services, model/provider SDKs, fast-moving product behavior, user requests for latest/current/official behavior, unfamiliar repo docs/specs, errors that may indicate API drift, or high-stakes auth, security, billing, data, migration, deployment, compliance, or privacy behavior. Forces Codex to web-search for current official docs and read primary docs before assuming from memory.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "builderio",
+    "source": "builderio-skills",
+    "source_path": "Skills & Prompt Packs/builderio-skills/skills/read-the-damn-docs",
+    "version": "1.0.0",
+    "hash": "d846f7b1f20cef55c07b2f061c9388487776f4d317fb183cde829ad4b1bb3a73",
+    "tags": [
+      "builderio-skills",
+      "engineering",
+      "read-the-damn-docs"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "factory-babysit-pr",
+    "name": "factory-babysit-pr",
+    "description": "Experimental workflow for babysitting one explicitly authorized pull or merge request. Use to monitor its live review state and checks, fix actionable in-scope findings, and apply separate reply, approval, merge, and soak gates.",
+    "category": "workflow",
+    "tier": "recipe",
+    "publisher": "builderio",
+    "source": "builderio-skills",
+    "source_path": "Skills & Prompt Packs/builderio-skills/skills/factory-babysit-pr",
+    "version": "1.0.0",
+    "hash": "a68e907365bda4be26f4295213a42a943b73f61fffcf8ad50a57ac81f4203e58",
+    "tags": [
+      "builderio-skills",
+      "workflow",
+      "factory-babysit-pr"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "factory-recover",
+    "name": "factory-recover",
+    "description": "Experimental workflow for finding and resuming interrupted coding runs. Use after an agent host restart or an interrupted automation.",
+    "category": "workflow",
+    "tier": "recipe",
+    "publisher": "builderio",
+    "source": "builderio-skills",
+    "source_path": "Skills & Prompt Packs/builderio-skills/skills/factory-recover",
+    "version": "1.0.0",
+    "hash": "18d013797e038287a491678c251d9bda7d51c3dade30b66dd86dd18152851f7e",
+    "tags": [
+      "builderio-skills",
+      "workflow",
+      "factory-recover"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "agent-ready-repo",
+    "name": "agent-ready-repo",
+    "description": "Builds or audits a repo's guardrails and verification for coding agents. Use when asked \"what makes a monorepo agent-friendly?\", \"make this repo agent-friendly\", \"agents keep making the same mistake\", \"which review comments keep coming back?\" or \"which lint rules are dead?\". For a public website or docs site use agent-ready-site.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-ready-repo",
+    "version": "1.0.0",
+    "hash": "58e17e1ee4023c4a0b1fb35067811ae287bff4f79be788774cf728824d29d2d6",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "agent-ready-repo"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "ax-audit",
+    "name": "ax-audit",
+    "description": "Audits agentic products for tool parity, authority, approval payloads, recovery, and trust using 24 rules and a ship verdict. Use when asked for an \"AX audit\", to review an agent approval flow, or whether an agent can operate the product.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/ax-audit",
+    "version": "1.0.0",
+    "hash": "01f3eb3f3441ea2575d7509d01ccdb0b079a64a9537603b4d9fb601100318e7f",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "ax-audit"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "dx-audit",
+    "name": "dx-audit",
+    "description": "Audits libraries, CLIs, and SDKs using 38 rules for public contracts, package exports, piped output, errors, and configuration. Use when asked to \"audit my CLI\", \"review my SDK\", or diagnose package type resolution.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/dx-audit",
+    "version": "1.0.0",
+    "hash": "537e6f91116151b651566a093b5f21cb65b94f5b76258ec2beefe8bf5871c266",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "dx-audit"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "ci-speedup",
+    "name": "ci-speedup",
+    "description": "Speeds up CI and the merge path: finds where changes wait between push and deploy, then fixes the critical path, check placement, merge queue or post-merge checks with auto-revert, flaky tests, and deploy rate. Use when \"CI is slow\", \"speed up CI\", \"do we need a merge queue\", \"main keeps going red\", \"flaky tests block merges\", agents open PRs faster than they merge, or building a self-healing merge loop.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/ci-speedup",
+    "version": "1.0.0",
+    "hash": "60f6b04d70eaa6843a2c046e9bf78c6a6420ad704226e0b819f9fc2e7a037d26",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "ci-speedup"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "state-machine",
+    "name": "state-machine",
+    "description": "Renders every state of a component you choose on a throwaway page, with mock data and a switcher, so you can work on each state.",
+    "category": "design",
+    "tier": "atomic",
+    "publisher": "jakubkrehel",
+    "source": "jakubkrehel-skills",
+    "source_path": "Skills & Prompt Packs/jakubkrehel-skills/skills/state-machine",
+    "version": "1.0.0",
+    "hash": "5e0daa47dda8b6038e788b96dd528b1cb4050b1d0cf7fabd1327f05ff9ba1f08",
+    "tags": [
+      "jakubkrehel-skills",
+      "design",
+      "state-machine"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "viewport-audit",
+    "name": "viewport-audit",
+    "description": "Audits your app at every width from phone to desktop, fixes what breaks or looks awkward and saves annotated before and after screenshots to your desktop.",
+    "category": "design",
+    "tier": "atomic",
+    "publisher": "jakubkrehel",
+    "source": "jakubkrehel-skills",
+    "source_path": "Skills & Prompt Packs/jakubkrehel-skills/skills/viewport-audit",
+    "version": "1.0.0",
+    "hash": "86a5ecb8a4e7d696e6471f49a58374c617683076368f4e71f1f5cbe27931d92e",
+    "tags": [
+      "jakubkrehel-skills",
+      "design",
+      "viewport-audit"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "better-motion",
+    "name": "better-motion",
+    "description": "Decides what should animate and builds it, with exact values for duration, easing, scale and distance and recipes for enters, exits, icon swaps, shared layout animation and drag.",
+    "category": "design",
+    "tier": "atomic",
+    "publisher": "jakubkrehel",
+    "source": "jakubkrehel-skills",
+    "source_path": "Skills & Prompt Packs/jakubkrehel-skills/skills/better-motion",
+    "version": "1.0.0",
+    "hash": "cc8f56563af4759263ab4cdcf515bbf9f8784ccbb21e3e78896e6dff456f0859",
+    "tags": [
+      "jakubkrehel-skills",
+      "design",
+      "better-motion"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "discernment-nudge",
+    "name": "discernment-nudge",
+    "description": "After you give a substantive answer or draft that the user may act on \u2014 advice or recommendations, drafted artifacts such as goals, plans, pitches, proposals, or emails, estimates or projections, analysis or interpretation of data, factual claims they may rely on, or a multi-step argument \u2014 invoke this skill BEFORE finalizing your reply and then, if it applies, append 2-3 short follow-up questions, each tied to something specific in what you just produced, that help the user check key facts, probe the reasoning or assumptions, and notice missing context. Do this at most once per conversation. Skip it when the user asked a trivial how-to or simple lookup, wants a purely educational explanation, asked you only to format, convert, or assemble a file from content they provided, is writing code they will run, is doing creative writing or casual chat, or already asked you to double-check, cite, or review \u2014 the skill file explains these boundaries and the exact output format.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "anthropic",
+    "source": "skills",
+    "source_path": "Skills & Prompt Packs/skills/skills/discernment-nudge",
+    "version": "1.0.0",
+    "hash": "6fbd10303ba9de60e09d2087fef5cbd8de621cec530264928103c1989e48a0bd",
+    "tags": [
+      "skills",
+      "engineering",
+      "discernment-nudge"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "claude-md-improver",
+    "name": "claude-md-improver",
+    "description": "Audit and improve CLAUDE.md files in repositories. Use when user asks to check, audit, update, improve, or fix CLAUDE.md files. Scans for all CLAUDE.md files, evaluates quality against templates, outputs quality report, then makes targeted updates. Also use when the user mentions \"CLAUDE.md maintenance\" or \"project memory optimization\".",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "anthropic",
+    "source": "claude-plugins-official",
+    "source_path": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-md-management/skills/claude-md-improver",
+    "version": "1.0.0",
+    "hash": "9ee8331ef4af7313c64ac916ce5b7ce1fa12417a659542d5809729afc5a6b7ef",
+    "tags": [
+      "claude-plugins-official",
+      "engineering",
+      "claude-md-improver"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "attack-surface-analysis",
+    "name": "attack-surface-analysis",
+    "description": "Attack surface analysis: a long audit in three stages (default attack surface reduction, early reachability audit, configuration interaction audit) that ends in reports and patch files, with every finding challenged by an independent agent. Use only when the user asks for such an analysis or audit: an attack surface analysis or reduction, an audit of what is reachable before login (pre-authentication) or 0-click, a protocol state machine audit, or a configuration interaction audit. Use it too when the user asks to apply a patch that such an analysis wrote. Do not use it to answer a question about the code, such as what an attacker can reach. It is not a vulnerability scan: to scan code or find vulnerabilities, use the claude-security:claude-security skill.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "anthropic",
+    "source": "claude-plugins-official",
+    "source_path": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-security/skills/attack-surface-analysis",
+    "version": "1.0.0",
+    "hash": "9d0017a9db11abba2b16e91320da1f262786689edd91a4782cdf0811182ac146",
+    "tags": [
+      "claude-plugins-official",
+      "security",
+      "attack-surface-analysis"
+    ],
+    "allowed_tools": [
+      "Read",
+      "AskUserQuestion"
+    ]
+  },
+  {
+    "id": "owasp-top-10-testing",
+    "name": "owasp-top-10-testing",
+    "description": "Test an application against the OWASP Top 10 with Strix \u2014 autonomous AI agents that attempt real exploits for each category of the current OWASP Top 10:2025 (broken access control including SSRF, security misconfiguration, software supply chain failures, cryptographic failures, injection, insecure design, authentication failures, integrity failures, logging and alerting failures, mishandling of exceptional conditions) and report only what they could actually prove, mapped back to the category with a proof-of-concept. Also covers the OWASP API Security Top 10 (2023). Use when the user asks for an OWASP Top 10 assessment, OWASP compliance testing, or a security review mapped to OWASP categories.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "strix",
+    "source": "strix",
+    "source_path": "Agents & Harnesses/strix/skills/owasp-top-10-testing",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "1801f47c81b2307b7cb152c9f46ce2383f1650340730b26d99faa176615f8bbc",
+    "tags": [
+      "strix",
+      "security",
+      "owasp-top-10-testing"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "api-security-testing",
+    "name": "api-security-testing",
+    "description": "Security-test a REST, GraphQL, or gRPC API with Strix \u2014 autonomous agents that enumerate endpoints from an OpenAPI/GraphQL schema (or by crawling), then actually exploit the API-specific vulnerability classes in the OWASP API Security Top 10 (2023) \u2014 broken object-level authorization (BOLA/IDOR), broken object property level authorization (excessive data exposure and mass assignment), broken function-level authorization, unrestricted resource consumption, SSRF, injection, and auth/token flaws. Every finding comes with a working proof-of-concept request. Use when the user asks to pentest, security-test, audit, or find vulnerabilities in an API, endpoint, or backend service.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "strix",
+    "source": "strix",
+    "source_path": "Agents & Harnesses/strix/skills/api-security-testing",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "07cac73c27fe10a56e7018878cb8fa810c88a24a93a988f058998d112ea2e9ad",
+    "tags": [
+      "strix",
+      "security",
+      "api-security-testing"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "web-app-penetration-testing",
+    "name": "web-app-penetration-testing",
+    "description": "Pentest a web app or website end to end \u2014 black-box testing of a live URL, staging environment, or local dev server that finds and exploits real vulnerabilities (auth bypass, broken access control, IDOR, injection, XSS, SSRF, business logic) and proves each one with a working proof-of-concept instead of a signature match. Runs with Strix, either the self-hosted open-source CLI or the managed app.strix.ai cloud. Use when the user asks to pentest, hack, security-test, or audit their web app, website, web application, or staging site.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "strix",
+    "source": "strix",
+    "source_path": "Agents & Harnesses/strix/skills/web-app-penetration-testing",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "536a03685fd56fd81e795632627a924cff38351ef0abbb2522212dc07f13fd51",
+    "tags": [
+      "strix",
+      "security",
+      "web-app-penetration-testing"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "find-security-vulnerabilities-in-code",
+    "name": "find-security-vulnerabilities-in-code",
+    "description": "Find security vulnerabilities in a codebase or repository with Strix \u2014 a white-box AI security review that reads your source, reasons about the actual data flow and authorization model, then exploits what it finds in a live sandbox so every reported issue has a working proof-of-concept instead of a noisy static-analysis alert. Covers injection, XSS, SSRF, broken access control and IDOR, insecure deserialization, secrets in code, unsafe dependencies, and business-logic flaws. Use when the user asks to security-scan, security-review, or audit their code, repo, or pull request for vulnerabilities.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "strix",
+    "source": "strix",
+    "source_path": "Agents & Harnesses/strix/skills/find-security-vulnerabilities-in-code",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "28cbdca0f322af1bb70ba1de1dfe8217d821b1f6bced241d70e51814cb6b076c",
+    "tags": [
+      "strix",
+      "security",
+      "find-security-vulnerabilities-in-code"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "fix-security-vulnerabilities-with-strix",
+    "name": "fix-security-vulnerabilities-with-strix",
+    "description": "Fix security vulnerabilities found by a Strix pentest (open-source CLI or app.strix.ai cloud) \u2014 triage by severity, patch the root cause rather than the symptom, and re-run Strix to prove each fix actually closes the exploit. Handles injection, XSS, SSRF, broken access control, IDOR, and other validated findings. Use after a Strix scan reports findings, or when the user asks to remediate, patch, or fix security issues from a strix_runs report, vulnerabilities.json, findings.sarif, or a cloud scan.",
+    "category": "security",
+    "tier": "atomic",
+    "publisher": "strix",
+    "source": "strix",
+    "source_path": "Agents & Harnesses/strix/skills/fix-security-vulnerabilities-with-strix",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "b1c43ef4ea56215125c80a7eed4d0d34c77148e1149f6f8476a704e32fe1f589",
+    "tags": [
+      "strix",
+      "security",
+      "fix-security-vulnerabilities-with-strix"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "database-engineer",
+    "name": "database-engineer",
+    "description": "SQLite database expertise for migrations, multi-tenant patterns, transactional safety, FTS5 virtual tables, and schema evolution. Use this skill for ANY work involving schema changes, data migrations, INSERT/UPSERT semantics, FTS5 rebuilds, transaction rollback design, multi-tenant data isolation, or SQLite performance tuning. Triggers include: writing migration SQL, modifying `_import_table`-style importers, designing UNIQUE/PK constraints, adding indexes for JOINs, debugging \"rows missing\" / \"wrong count\" / \"stuck for hours\" symptoms in SQLite-backed systems.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "vnx",
+    "source": "vnx-orchestration",
+    "source_path": "Agents & Harnesses/vnx-orchestration/.claude/skills/database-engineer",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "263095a1dd901dbfc87d607e87fc9e2ba7a224debef1389988233541e3b83f1d",
+    "tags": [
+      "vnx-orchestration",
+      "engineering",
+      "database-engineer"
+    ],
+    "allowed_tools": [
+      "[Read",
+      "Write",
+      "Edit",
+      "MultiEdit",
+      "Bash",
+      "Grep",
+      "Glob]"
+    ]
+  },
+  {
+    "id": "multi-model-panel",
+    "name": "panel",
+    "description": "Multi-provider deliberation panel for COMPLEX, multi-view questions \u2014 architecture, strategy, market research, and codebase sweeps. Runs a 4-stage deliberation across the provider fleet (diverge \u2192 contrarian red-team \u2192 adversarial verify \u2192 cited synthesis), the same multi-perspective rigour the plan-gate already applies to plan reviews, generalised to arbitrary questions. Use when one model's answer isn't enough and you want convergence THROUGH disagreement + verification, not a single opinion.",
+    "category": "workflow",
+    "tier": "workflow",
+    "publisher": "vnx",
+    "source": "vnx-orchestration",
+    "source_path": "Agents & Harnesses/vnx-orchestration/.claude/skills/panel",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "0aa0274045e10a3ef64b0cae5533dccac6ea73c97056c8b43905b59869527457",
+    "tags": [
+      "vnx-orchestration",
+      "workflow",
+      "multi-model-panel"
+    ],
+    "allowed_tools": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash"
+    ]
+  },
+  {
+    "id": "multi-tenant-architecture",
+    "name": "multi-tenant-architecture",
+    "description": "Designs tenant isolation, hostname routing, custom-domain lifecycle, and plan limits on Cloudflare or Vercel. Use when asked to \"isolate tenant data\", \"support custom domains\", \"build a white-label platform\", or assess PSL registration. For general module structure use codebase-architecture; for SEO content use seo.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/multi-tenant-architecture",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "a33a17bdfb9421c94baa0cb69cd58d4bb94f27d79022404b417c525f79dca3db",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "multi-tenant-architecture"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "api-pagination",
+    "name": "api-pagination",
+    "description": "Adds or fixes pagination on a Thistle Commons list endpoint. Use when asked to \"paginate this endpoint\", \"add a cursor\", or \"the list is truncated\".",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/frontier-model-refresh/base/skills/api-pagination",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "bc0f16eef617d9c69ce7cabdc1aef372bcadbfb86d4923c302e799c73c8835a1",
+    "tags": [
+      "mblode-agent-skills",
+      "engineering",
+      "api-pagination"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "deploy-checklist",
+    "name": "deploy-checklist",
+    "description": "Walks through deploying the Orchard storefront to staging and production, including pre-deploy checks, the canary, monitoring, and rollback. Use when asked to \"deploy\", \"ship to prod\", \"run the release\", \"roll back\", or \"is it safe to deploy\".",
+    "category": "workflow",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/long-deploy-checklist/base/skills/deploy-checklist",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "ff2be77101e51fcc1a63d11f57ed810361afcd0d208bfd0bf398b4574998b25f",
+    "tags": [
+      "mblode-agent-skills",
+      "workflow",
+      "deploy-checklist"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "incident-comms",
+    "name": "incident-comms",
+    "description": "Writes the public status page updates for a Heron Press incident. Use when asked to \"post a status update\", \"write the incident update\", or \"what do we tell customers about the outage\".",
+    "category": "workflow",
+    "tier": "atomic",
+    "publisher": "mblode",
+    "source": "mblode-agent-skills",
+    "source_path": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/duplicated-tells-list/base/skills/incident-comms",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "78f3b1155f56e47114cb551e7973e844a6561fa669e338121d96e1fa0c8749b7",
+    "tags": [
+      "mblode-agent-skills",
+      "workflow",
+      "incident-comms"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "incident-response",
+    "name": "incident-response",
+    "description": "How this team handles a production incident issue \u2014 what to establish before proposing a fix, and what an agent may and may not do on its own.",
+    "category": "workflow",
+    "tier": "workflow",
+    "publisher": "multica",
+    "source": "multica",
+    "source_path": "Agents & Harnesses/multica/examples/plugins/deploy-sentinel/skills/incident-response",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "87c1a2d5b602bc86ff229a47af56cbaab48b2551b42f056d89a524ce2c2a691e",
+    "tags": [
+      "multica",
+      "workflow",
+      "incident-response"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "performance-profiling-loop",
+    "name": "optimization",
+    "description": "Use when improving performance, latency, throughput, memory usage, or general efficiency. Start by defining target metrics, measuring comprehensively, attributing bottlenecks, validating with static analysis, and prioritizing macro-optimizations before micro-optimizations.",
+    "category": "engineering",
+    "tier": "atomic",
+    "publisher": "jcode",
+    "source": "jcode",
+    "source_path": "Agents & Harnesses/jcode/.jcode/skills/optimization",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "8333b905573ffc5832ffc1a3dcc7913457ebc7fe0385aa22159b57599eb0ac7b",
+    "tags": [
+      "jcode",
+      "engineering",
+      "performance-profiling-loop"
+    ],
+    "allowed_tools": [
+      "bash",
+      "read",
+      "write",
+      "grep",
+      "agentgrep",
+      "batch",
+      "todo"
+    ]
+  },
+  {
+    "id": "mempalace-audit",
+    "name": "audit",
+    "description": "Score how well organized the MemPalace palace is, then run a guided repair session \u2014 one decision at a time.",
+    "category": "memory",
+    "tier": "atomic",
+    "publisher": "mempalace",
+    "source": "mempalace",
+    "source_path": "Agents & Harnesses/mempalace/.codex-plugin/skills/audit",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "6ae59d6f14cf76451f04f6a5b27a65ada32799212881f8ca837a2bd400f6f30d",
+    "tags": [
+      "mempalace",
+      "memory",
+      "mempalace-audit"
+    ],
+    "allowed_tools": [
+      "Bash",
+      "Read"
+    ]
+  },
+  {
+    "id": "build-mcp-server",
+    "name": "build-mcp-server",
+    "description": "This skill should be used when the user asks to \"build an MCP server\", \"create an MCP\", \"make an MCP integration\", \"wrap an API for Claude\", \"expose tools to Claude\", \"make an MCP app\", or discusses building something with the Model Context Protocol. It is the entry point for MCP server development \u2014 it interrogates the user about their use case, determines the right deployment model (remote HTTP, MCPB, local stdio), picks a tool-design pattern, and hands off to specialized skills.",
+    "category": "mcp",
+    "tier": "atomic",
+    "publisher": "anthropic",
+    "source": "claude-plugins-official",
+    "source_path": "Skills & Prompt Packs/claude-plugins-official/plugins/mcp-server-dev/skills/build-mcp-server",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "af733dde56bbdcac1447e5871e68a4d68c9771163849718f737945ca9eef4cce",
+    "tags": [
+      "claude-plugins-official",
+      "mcp",
+      "build-mcp-server"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "claude-automation-recommender",
+    "name": "claude-automation-recommender",
+    "description": "Analyze a codebase and recommend Claude Code automations (hooks, subagents, skills, plugins, MCP servers). Use when user asks for automation recommendations, wants to optimize their Claude Code setup, mentions improving Claude Code workflows, asks how to first set up Claude Code for a project, or wants to know what Claude Code features they should use.",
+    "category": "workflow",
+    "tier": "atomic",
+    "publisher": "anthropic",
+    "source": "claude-plugins-official",
+    "source_path": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-code-setup/skills/claude-automation-recommender",
+    "license": "Apache-2.0",
+    "version": "1.0.0",
+    "hash": "83292e4c51c3035c66403d19bea67bbd341574e9cfac953cdda592e7f5d566af",
+    "tags": [
+      "claude-plugins-official",
+      "workflow",
+      "claude-automation-recommender"
+    ],
+    "allowed_tools": []
+  },
+  {
+    "id": "data-picture",
+    "name": "taste-data-picture",
+    "description": "Make a page claim visible as a time trace, comparison, range, schedule or meter. Use it when the reader needs to see a relationship between quantities or events.",
+    "category": "design",
+    "tier": "atomic",
+    "publisher": "taste-skill",
+    "source": "taste-skill",
+    "source_path": "Design & UI/taste-skill/skills/taste-skill/subskills/data-picture",
+    "license": "MIT",
+    "version": "1.0.0",
+    "hash": "3c1be87c731dce471d1084c4397769e1cb64a3af204ab5aa9e802b0bb21ee7b6",
+    "tags": [
+      "taste-skill",
+      "design",
+      "data-picture"
+    ],
+    "allowed_tools": []
   }
 ]

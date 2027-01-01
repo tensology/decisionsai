@@ -148,7 +148,6 @@ class AnthropicLLMService(BaseLLMService):
             response = await client.messages.create(
                 model=model_name,
                 max_tokens=120,
-                temperature=0.95,
                 messages=[{"role": "user", "content": prompt}],
             )
             return response.content[0].text.strip()

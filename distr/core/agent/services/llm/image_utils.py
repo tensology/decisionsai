@@ -251,7 +251,7 @@ async def analyze_image_with_vision_llm(image_path: str, user_text: str, setting
                 base_url = 'https://api.groq.com/openai/v1'
             elif provider_key == 'kilocode':
                 api_key = settings.get('kilo_key') or settings.get('kilocode_key', api_key)
-                base_url = settings.get('kilocode_url') or 'https://api.kilo.ai/api/gateway'
+                base_url = settings.get('kilocode_url') or 'https://ai-gateway.kilo.ai/api/v1'
             elif provider_key == 'gemini':
                 api_key = settings.get('gemini_key', api_key)
                 base_url = 'https://generativelanguage.googleapis.com/v1beta/openai/'

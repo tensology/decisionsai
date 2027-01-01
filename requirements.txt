@@ -124,7 +124,7 @@ groq>=1.0.0
 mcp>=0.1.0
 # On-demand, reversible context compression for Codex/Cursor/Claude MCP clients.
 # The automatic proxy is intentionally not enabled by DecisionsAI.
-headroom-ai[mcp]==0.37.0
+headroom-ai[mcp]==0.47.0
 httpx>=0.24.0
 # requests is already available via other dependencies
 # Web search (DuckDuckGo — no API key required)

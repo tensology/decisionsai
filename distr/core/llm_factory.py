@@ -294,7 +294,7 @@ def create_stream(
             yield from _stream_openai_compat(
                 model, messages, settings,
                 key_name="kilo_key",
-                base_url="https://api.kilo.ai/api/gateway",
+                base_url="https://ai-gateway.kilo.ai/api/v1",
             )
         elif prov == "gemini" or prov == "google gemini":
             yield from _stream_openai_compat(

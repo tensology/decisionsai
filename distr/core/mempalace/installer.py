@@ -40,7 +40,7 @@ from typing import Any
 
 from distr.core.mempalace.paths import default_palace_path
 
-PINNED_VERSION = "3.11.0"
+PINNED_VERSION = "3.12.1"
 HUB_LABEL = "com.tensology.mempalace-hub"
 CAPTURE_LABEL = "com.tensology.decisions-selfimprove-capture"
 NIGHTLY_LABEL = "com.tensology.decisions-selfimprove-nightly"

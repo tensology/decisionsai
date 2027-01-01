@@ -45,18 +45,21 @@ def publish(root, evidence):
     ticket=json.loads((evidence/'ticket.json').read_text())
     ref=ticket['plan_handoff']
     saved=retrieve_linked_revision(root,ticket_context_notes=ticket)
-    if ref['screen_id']!='orders' or ref['route']!='/shop/orders':
+    screen=ref['screen_id']
+    if screen not in {'orders','order-help'} or ref['route'] != {'orders':'/shop/orders','order-help':'/shop/orders/:id/help'}[screen]:
         raise ValueError('Wrong ticket')
-    dest=Path.home()/'.decisions'/'evidence'/'scene-comparison'/str(int(ref['workspace_id']))/'orders'/saved['scene_digest']
+    dest=Path.home()/'.decisions'/'evidence'/'scene-comparison'/str(int(ref['workspace_id']))/screen/saved['scene_digest']
     results={}
-    built=json.loads((evidence/'built/orders.pen').read_text())
-    original=json.loads((evidence/'orders.pen').read_text())
+    sources = [('built',evidence/'built')]
+    if screen == 'orders':
+        sources.insert(0,('original',evidence))
+    captures = [json.loads((folder/(screen+'.pen')).read_text()) for _, folder in sources]
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         tab = browser.new_page()
         for page in saved['scene']['document']['pages']:
             key=f"{page['state']}-{int(page['viewport'])}"
-            for doc in (original,built):
+            for doc in captures:
                 if doc['document']['route'] != ref['route']:
                     raise ValueError('Capture route mismatch')
                 variant=next(p for p in doc['document']['pages'] if p['id']==page['id'])
@@ -71,13 +74,22 @@ def publish(root, evidence):
             })""")
             for node,box in zip(frame['children'],boxes,strict=True):
                 node.update(box)
-            results[key]=compare(frame,variant['frames'][0])
-            if page['state'] != 'denied':
+            candidate=variant['frames'][0]
+            if screen == 'order-help':
+                # Both shells link to the same in-page product request. The proposal
+                # was drawn on Orders before the Help route existed.
+                from order_help_pilot import PARENT, PATH
+                for surface, path in ((frame,PARENT), (candidate,PATH)):
+                    for layer in surface['children']:
+                        if layer.get('action') == path+'#product-request':
+                            layer['action'] = '#product-request'
+            results[key]=compare(frame,candidate)
+            if screen=='orders' and page['state'] != 'denied':
                 target = next(n['placeholder'] for n in frame['children'] if n.get('binding')=='orders.search_query')
                 if variant.get('input_placeholder') != target:
                     raise ValueError('Rendered search input does not match the selected placeholder')
         browser.close()
-    for kind,source in [('original',evidence),('built',evidence/'built')]:
+    for kind,source in sources:
         (dest/kind).mkdir(parents=True,exist_ok=True,mode=0o700)
         for key in results:
             shutil.copyfile(source/(key+'.png'),dest/kind/(key+'.png'))

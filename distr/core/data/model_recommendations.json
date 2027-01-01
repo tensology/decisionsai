@@ -616,8 +616,8 @@
       "categories": {
         "tool_calling": {
           "paid": {
-            "model_id": "llama-3.3-70b-versatile",
-            "model_name": "Llama 3.3 70B",
+            "model_id": "qwen/qwen3.8-27b",
+            "model_name": "Qwen 3.8 27B",
             "description": "Groq's flagship model with strong reasoning and tool-calling capabilities, running on LPU hardware for ultra-low latency inference.",
             "released": "2025-04",
             "context_window": 131072,
@@ -644,8 +644,8 @@
             ]
           },
           "free": {
-            "model_id": "llama-3.1-8b-instant",
-            "model_name": "Llama 3.1 8B Instant (Free Tier)",
+            "model_id": "qwen/qwen3.8-27b",
+            "model_name": "Qwen 3.8 27B (Free Tier)",
             "description": "Groq's free tier model available without API key billing, suitable for prototyping and light workloads with rate limits.",
             "released": "2024-09",
             "context_window": 8192,
@@ -678,8 +678,8 @@
         },
         "coding": {
           "paid": {
-            "model_id": "llama-3.1-70b-versatile",
-            "model_name": "Llama 3.1 70B",
+            "model_id": "qwen/qwen3.8-27b",
+            "model_name": "Qwen 3.8 27B",
             "description": "Strong coding performance with excellent instruction following, optimized for code generation and completion tasks on Groq's LPU infrastructure.",
             "released": "2025-04",
             "context_window": 131072,

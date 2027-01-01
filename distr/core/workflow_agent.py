@@ -439,7 +439,7 @@ class WorkflowAgent:
     @staticmethod
     def _uses_max_completion_tokens(model: str) -> bool:
         name = (model or "").strip().lower()
-        return name.startswith("gpt-5") or name.startswith("o1") or name.startswith("o3") or name.startswith("o4")
+        return name.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4", "o5", "astra"))
 
     def _resolve_openai_creds(self) -> tuple:
         """Resolve (api_key, base_url) for the current OpenAI-compatible provider."""
@@ -449,7 +449,7 @@ class WorkflowAgent:
             "openai":       (s.get("openai_key", ""),       None),
             "groq":         (s.get("groq_key", ""),         "https://api.groq.com/openai/v1"),
             "openrouter":   (s.get("openrouter_key", ""),   "https://openrouter.ai/api/v1"),
-            "kilocode":     (s.get("kilo_key", ""),         "https://api.kilo.ai/api/gateway"),
+            "kilocode":     (s.get("kilo_key", ""),         "https://ai-gateway.kilo.ai/api/v1"),
             "gemini":       (s.get("gemini_key", ""),       "https://generativelanguage.googleapis.com/v1beta/openai/"),
             "google gemini":(s.get("gemini_key", ""),       "https://generativelanguage.googleapis.com/v1beta/openai/"),
             "nvidia":       (s.get("nvidia_key", ""),       "https://integrate.api.nvidia.com/v1"),

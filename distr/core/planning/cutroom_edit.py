@@ -140,31 +140,23 @@ def voice_preview_with_provider(
             model=settings.get("fishaudio_tts_model"),
         )
     elif chosen == "openai":
-        import httpx
-
-        oai_key = str(settings.get("openai_key") or "").strip()
-        if not oai_key:
-            raise ValueError("Set your OpenAI API key in Settings to use OpenAI TTS.")
-        resp = httpx.post(
-            "https://api.openai.com/v1/audio/speech",
-            headers={"Authorization": f"Bearer {oai_key}"},
-            json={"model": "gpt-4o-mini-tts", "voice": str(voice_id or "alloy"), "input": text, "response_format": "wav"},
-            timeout=45.0,
+        raise ValueError(
+            "OpenAI legacy TTS models (tts-1, tts-1-hd, gpt-4o-mini-tts) are retired as of January 6, 2027. "
+            "Switch to Fish Audio, ElevenLabs, or Kokoro ONNX."
         )
-        if resp.status_code >= 400:
-            raise ValueError(f"OpenAI TTS failed ({resp.status_code}).")
-        raw = resp.content
     elif chosen == "elevenlabs":
         import httpx
+        from distr.core.agent.services.tts.elevenlabs_config import resolve_elevenlabs_tts_model
 
         el_key = str(settings.get("elevenlabs_key") or "").strip()
         if not el_key:
             raise ValueError("Set your ElevenLabs API key in Settings to use ElevenLabs TTS.")
         vid = str(voice_id or settings.get("elevenlabs_voice_id") or "21m00Tcm4TlvDq8ikWAM")
+        el_model = resolve_elevenlabs_tts_model(settings.get("elevenlabs_tts_model"))
         resp = httpx.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
             headers={"xi-api-key": el_key, "Accept": "audio/mpeg"},
-            json={"text": text, "model_id": "eleven_turbo_v2_5"},
+            json={"text": text, "model_id": el_model},
             timeout=45.0,
         )
         if resp.status_code >= 400:

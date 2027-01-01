@@ -206,7 +206,7 @@ def get_anthropic_models(api_key: str):
             "https://api.anthropic.com/v1/models",
             headers={
                 "x-api-key": api_key,
-                "anthropic-version": "2023-06-01"
+                "anthropic-version": "2026-10-21"
             },
             timeout=10
         )

@@ -53,6 +53,7 @@ from distr.core.integrations.relay_auth import (
     ws_token_retry_sleep,
 )
 from distr.core.log_retention import rotate_oversize_file
+from distr.core.secret_redaction import redact_telegram_credentials
 from distr.core.workflow.interactions import TELEGRAM_CHECKPOINT_RECEIPT_PREFIX
 
 # How often to repeat the same "not connected" summary in the main log.
@@ -78,7 +79,7 @@ def redact_telegram_log_secrets(value: str) -> str:
     clean = re.sub(
         r"(?i)([?&]token=)[^\s&]+",
         r"\1[REDACTED]",
-        str(value or ""),
+        redact_telegram_credentials(str(value or "")),
     )
     return re.sub(
         r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
@@ -473,7 +474,7 @@ class TelegramWebSocketManager(
             try:
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
                 with open(self._detailed_log_file, "a", encoding="utf-8") as f:
-                    f.write(f"[{timestamp}] {message}\n")
+                    f.write(f"[{timestamp}] {redact_telegram_log_secrets(message)}\n")
             except Exception:
                 pass
 
@@ -1380,10 +1381,7 @@ class TelegramWebSocketManager(
             # logger.info(f"[Telegram WebSocket] 📥 Received message type: {msg_type}") # Reduced noise
 
             if msg_type == "message_sent":
-                # Log success receipt from server - interesting for debugging uploads
-                logger.info(
-                    f"[Telegram WebSocket] 📥 Server confirmed message sent: {data}"
-                )
+                logger.info("[Telegram WebSocket] Server confirmed message sent")
                 if client_message_id.startswith("oc-card:"):
                     try:
                         from distr.core.initiative.outcome_flow import record_card_message
@@ -1431,7 +1429,7 @@ class TelegramWebSocketManager(
                         except Exception:
                             logger.warning("Could not persist Telegram workflow delivery acknowledgment", exc_info=True)
             elif msg_type == "error":
-                logger.error(f"[Telegram WebSocket] ❌ Server returned ERROR: {data}")
+                logger.error("[Telegram WebSocket] Relay reported a delivery error")
                 err_msg = str(data.get("message") or data.get("reason") or "").lower()
                 if "rate limit" in err_msg or "rate_limit" in err_msg:
                     self._rate_limited_backoff_until = time.time() + 30.0
@@ -1449,7 +1447,7 @@ class TelegramWebSocketManager(
                     elif client_message_id.startswith('proposal-update:'):
                         from distr.core.incoming.telegram_updates import accept_relay_receipt
                         accept_relay_receipt(client_message_id, rate_limited=data.get('reason') == 'relay_rate_limited',
-                                             error=str(data.get('message') or 'Telegram delivery failed'))
+                                             error=redact_telegram_log_secrets(data.get('message') or 'Telegram delivery failed'))
                     else:
                         try:
                             from distr.core.workflow.interactions import (

@@ -23,7 +23,7 @@ DEFAULT_MODELS = ["deepseek/deepseek-v4.1-flash-1214", "minimax/minimax-m3.1-fla
 
 _ENDPOINTS = {
     "openrouter": ("openrouter_key", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"),
-    "kilocode": ("kilo_key", "KILO_API_KEY", "https://api.kilo.ai/api/gateway"),
+    "kilocode": ("kilo_key", "KILO_API_KEY", "https://ai-gateway.kilo.ai/api/v1"),
     "openai": ("openai_key", "OPENAI_API_KEY", "https://api.openai.com/v1"),
     "groq": ("groq_key", "GROQ_API_KEY", "https://api.groq.com/openai/v1"),
     "nvidia": ("nvidia_key", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1"),

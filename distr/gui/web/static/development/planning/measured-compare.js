@@ -10,6 +10,13 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
         <button data-size>Actual size</button><small role="status"></small></header>
         <div class="measured-scroll"><div class="measured-sheet"></div></div></section>`;
     const root = preview.firstElementChild;
+    if (url.endsWith('/order-help')) {
+        const select = root.querySelector('select');
+        select.setAttribute('aria-label', 'Order help state');
+        select.options[0].textContent = 'Customer · Order help';
+        select.add(new Option('Customer · Missing', 'missing'));
+        root.querySelector('[data-view=original]').hidden = true;
+    }
     const sheet = root.querySelector('.measured-sheet');
     const state = root.querySelector('select');
     const status = root.querySelector('small');
@@ -58,7 +65,7 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
             frame.dataset.kind='design';
             frame.srcdoc=data.html;
             sheet.append(frame);
-            for (const kind of ['original','built']) {
+            for (const kind of url.endsWith('/order-help') ? ['built'] : ['original','built']) {
                 const img=new Image();
                 img.alt=kind+' capture';
                 img.dataset.kind=kind;

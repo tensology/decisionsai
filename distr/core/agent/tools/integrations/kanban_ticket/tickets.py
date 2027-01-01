@@ -254,12 +254,12 @@ class TicketCrudMixin:
             if api_key:
                 client = OpenAI(api_key=api_key)
                 resp = client.chat.completions.create(
-                    model="gpt-4o-mini",
+                    model="gpt-6.1-luna",
                     messages=[
                         {"role": "system", "content": "You are a concise project manager assistant."},
                         {"role": "user", "content": prompt},
                     ],
-                    max_tokens=500,
+                    max_completion_tokens=500,
                 )
                 return resp.choices[0].message.content
         except Exception:

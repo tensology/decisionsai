@@ -209,7 +209,7 @@ def anthropic_models(settings: dict) -> tuple[list[dict], str, str]:
         "https://api.anthropic.com/v1/models",
         headers={
             "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
+            "anthropic-version": "2026-10-21",
         },
     )
     try:
@@ -413,6 +413,12 @@ ANTIGRAVITY_FALLBACK_MODELS = (
     ("gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"),
     ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
     ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+    ("claude-opus-5-6-low", "Claude Opus 5.6 (Low)"),
+    ("claude-opus-5-6-medium", "Claude Opus 5.6 (Medium)"),
+    ("claude-opus-5-6-high", "Claude Opus 5.6 (High)"),
+    ("claude-sonnet-5-6-low", "Claude Sonnet 5.6 (Low)"),
+    ("claude-sonnet-5-6-medium", "Claude Sonnet 5.6 (Medium)"),
+    ("claude-sonnet-5-6-high", "Claude Sonnet 5.6 (High)"),
     ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
     ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
     ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),

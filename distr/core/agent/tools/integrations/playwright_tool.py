@@ -470,7 +470,7 @@ _pw_sync.BrowserContext.new_page = _patched_context_new_page
             url_map = {
                 "openrouter": "https://openrouter.ai/api/v1/chat/completions",
                 "groq": "https://api.groq.com/openai/v1/chat/completions",
-                "kilocode": (settings.get("kilocode_url") or "https://api.kilo.ai/api/gateway").rstrip("/") + "/chat/completions",
+                "kilocode": (settings.get("kilocode_url") or "https://ai-gateway.kilo.ai/api/v1").rstrip("/") + "/chat/completions",
                 "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                 "nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
             }

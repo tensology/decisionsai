@@ -170,6 +170,7 @@ def provision_workflow_skills(
     ticket_id: int | None = None,
     board_id: int | None = None,
     project_id: int | None = None,
+    task_text: str = "",
 ) -> list[str]:
     """Push workflow pre_chain/post_chain skills to the active harness. Returns skill ids pushed."""
     field_name = "pre_chain" if chain_type == "pre_chain" else "post_chain"
@@ -178,6 +179,24 @@ def provision_workflow_skills(
         from distr.core.capabilities_pack import merge_harness_pre_chain
 
         skill_ids = merge_harness_pre_chain(skill_ids, project_folder=project_folder)
+        query = " ".join(
+            part.strip()
+            for part in (
+                str(task_text or ""),
+                str(getattr(workflow, "name", "") or ""),
+                str(getattr(workflow, "description", "") or ""),
+            )
+            if part and str(part).strip()
+        )
+        if query:
+            try:
+                from distr.core.agent.skill_awareness import resolve_skill_ids_for_task
+
+                for sid in resolve_skill_ids_for_task(query, limit=3):
+                    if sid not in skill_ids:
+                        skill_ids.append(sid)
+            except Exception:
+                logger.debug("provision_workflow_skills: dynamic skill lookup failed", exc_info=True)
     if not skill_ids or not project_folder:
         return []
     if chain_type == "pre_chain" and project_id:

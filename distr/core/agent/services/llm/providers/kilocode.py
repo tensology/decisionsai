@@ -36,7 +36,7 @@ class KiloCodeLLMService(OpenAICompatibleLLMService):
             AsyncOpenAI,
             provider="kilocode",
             api_key=api_key,
-            base_url="https://api.kilo.ai/api/gateway",
+            base_url="https://ai-gateway.kilo.ai/api/v1",
         )
         super().__init__(api_key=api_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
 

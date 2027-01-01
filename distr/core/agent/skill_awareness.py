@@ -8,6 +8,61 @@ prompt so it knows what tools it has and when to use them.
 
 from __future__ import annotations
 
+import os
+
+
+def resolve_skill_ids_for_task(task_text: str, *, limit: int = 3) -> list[str]:
+    """Return top matched skill IDs for a task/workflow/turn (skill-first lookup)."""
+    if os.environ.get("DECISIONS_AUTO_SKILL_LOOKUP") == "0":
+        return []
+    query = (task_text or "").strip()
+    if not query:
+        return []
+    try:
+        from distr.core.skills.router import route_skills
+
+        hits = route_skills(query, limit=max(1, limit))
+        if hits:
+            return [h.id for h in hits if getattr(h, "id", "")]
+    except Exception:
+        pass
+    try:
+        from distr.core.agent.live_skill_linker import link_skills_for_turn
+
+        linked = link_skills_for_turn(query, max_skills=max(1, limit))
+        return [item.name for item in linked if getattr(item, "name", "")]
+    except Exception:
+        return []
+
+
+def format_skill_first_guidance(task_text: str, *, limit: int = 2) -> str:
+    """Return a compact prompt block naming the top matched skills to consult first."""
+    if os.environ.get("DECISIONS_AUTO_SKILL_LOOKUP") == "0":
+        return ""
+    query = (task_text or "").strip()
+    if not query:
+        return ""
+    try:
+        from distr.core.agent.live_skill_linker import (
+            format_linked_skills_block,
+            link_skills_for_turn,
+        )
+
+        linked = link_skills_for_turn(query, max_skills=max(1, limit))
+        if linked:
+            return format_linked_skills_block(linked)
+    except Exception:
+        pass
+    ids = resolve_skill_ids_for_task(query, limit=max(1, limit))
+    if not ids:
+        return ""
+    bullets = "\n".join(f"- `{sid}`" for sid in ids)
+    return (
+        "## Matched Skills (Consult First)\n"
+        "Before acting, consult and follow the relevant matched skills:\n"
+        f"{bullets}"
+    )
+
 
 
 def get_skill_routing_rules() -> str:

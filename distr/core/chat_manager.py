@@ -360,7 +360,7 @@ class ChatManagerCore:
                                     "MOST RECENT" if i == len(existing_files) else ""
                                 )
                                 if os.path.isfile(fp):
-                                    md = get_file_metadata(fp)
+                                    md = get_file_metadata(fp, probe_content=False)
                                     parts = [f"Size: {md['size_human']}"]
                                     if md["type_description"] != "unknown":
                                         parts.append(f"Type: {md['type_description']}")
@@ -396,7 +396,7 @@ class ChatManagerCore:
                             )
                             latest = existing_files[-1]
                             if os.path.isfile(latest):
-                                lmd = get_file_metadata(latest)
+                                lmd = get_file_metadata(latest, probe_content=False)
                                 lts = file_timestamps.get(latest)
                                 lts_str = _fmt_ts(lts) if lts else "unknown time"
                                 linfo = (
@@ -664,7 +664,20 @@ class ChatManagerCore:
         from distr.core.chat_agents import agent_instructions
 
         identity = agent_instructions(chat_id)
-        messages = [{"role": "system", "content": self.agent_prompt + ("\n\n" + identity if identity else "")}] + thread_messages
+        skill_guidance = ""
+        last_user = next(
+            (str(m.get("content") or "") for m in reversed(thread_messages) if isinstance(m, dict) and m.get("role") == "user" and m.get("content")),
+            "",
+        )
+        if last_user:
+            try:
+                from distr.core.agent.skill_awareness import format_skill_first_guidance
+
+                skill_guidance = format_skill_first_guidance(last_user, limit=2)
+            except Exception:
+                skill_guidance = ""
+        system_content = self.agent_prompt + ("\n\n" + identity if identity else "") + ("\n\n" + skill_guidance if skill_guidance else "")
+        messages = [{"role": "system", "content": system_content}] + thread_messages
         self.chat_histories[chat_id] = messages
         return messages
 

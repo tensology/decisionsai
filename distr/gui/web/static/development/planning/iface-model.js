@@ -330,7 +330,7 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
         const note = sidecar?.note || comments.get(screenKey) || '';
         const rawMethod = String(screen?.attrs?.method || '').toUpperCase();
         const method = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(rawMethod) ? rawMethod : '';
-        const access = base.route === '/shop/orders' && captures?.quarantined?.[screenKey]?.reason?.includes('login')
+        const access = screen?.attrs?.project_shell === 'signed-in-customer' || (base.route === '/shop/orders' && captures?.quarantined?.[screenKey]?.reason?.includes('login'))
             ? 'signed-in' : pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
         const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
         const authZone = classifyAuthZone({ ...base, screenKey }, screen, access);
@@ -1160,4 +1160,32 @@ export function newScreenSource({
         }
     }
     return `${lines.join('\n')}\n`;
+}
+
+// An order is a binding on one page template, never a new page per reference.
+export function branchScreenSource({label, route, id, parent}) {
+    const options = {label, route, id, parentId: parent?.screenKey || parent?.screenId,
+        backLabel: parent?.label ? `Back to ${parent.label.toLowerCase()}` : '', backRoute: parent?.route};
+    if (parent?.route !== '/shop/orders' || route !== '/shop/orders/:id/help') return newScreenSource(options);
+    return newScreenSource({...options, backLabel:'Back to orders', shell:'signed-in-customer',
+        binding:'order.selected', summaryFields:[
+            {label:'Order reference', binding:'order.selected.reference'},
+            {label:'Payment status', binding:'order.selected.payment_status'},
+            {label:'Placed date', binding:'order.selected.created_at'},
+        ], states:[
+            {name:'denied',text:'Sign in to view your orders.'},
+            {name:'missing',text:'Order unavailable'},
+            {name:'empty',text:'No order information available.'},
+            {name:'loading',text:'Loading order…'},
+            {name:'failure',text:'Could not load this order.'},
+        ]}).replace(' parent=', ' change=add parent=');
+}
+
+export function identifyBranchParent(content, line, key) {
+    const lines = content.split('\n');
+    if (!/^screen\s/.test(lines[line - 1]) || !/^[a-z][a-z0-9_-]*$/i.test(key)) {
+        throw Error('Select an existing page before adding a branch.');
+    }
+    lines[line - 1] += ' id=' + key;
+    return lines.join('\n');
 }

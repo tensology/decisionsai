@@ -118,6 +118,7 @@ scripts/*
 !scripts/merrypak_journeys.py
 !scripts/orders_layers.js
 !scripts/orders_pilot.py
+!scripts/order_help_pilot.py
 !scripts/orders_journey.py
 !scripts/verify_orders_design.py
 !scripts/pencil_outlines.py

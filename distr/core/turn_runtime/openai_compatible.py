@@ -13,7 +13,7 @@ _PROVIDERS = {
     "openai": ("openai_key", None),
     "groq": ("groq_key", "https://api.groq.com/openai/v1"),
     "openrouter": ("openrouter_key", "https://openrouter.ai/api/v1"),
-    "kilocode": ("kilo_key", "https://api.kilo.ai/api/gateway"),
+    "kilocode": ("kilo_key", "https://ai-gateway.kilo.ai/api/v1"),
     "gemini": ("gemini_key", "https://generativelanguage.googleapis.com/v1beta/openai/"),
     "nvidia": ("nvidia_key", "https://integrate.api.nvidia.com/v1"),
     "ollama": (None, "http://127.0.0.1:11434/v1"),

@@ -6,6 +6,7 @@ Edit constants below; do not hard-code rates elsewhere.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -133,6 +134,7 @@ def estimate_provider_cost_usd(
     tokens_total: int | None = None,
     cache_read_tokens: int | None = None,
     cache_write_tokens: int | None = None,
+    cache_write_ttl: str | None = None,
     socket_seconds: float | None = None,
     socket_with_video: bool = True,
     provider_reported_cost_usd: float | None = None,
@@ -161,11 +163,16 @@ def estimate_provider_cost_usd(
     uncached_in = max(0, tin - cread) if cread > 0 and tin >= cread else tin
     in_rate = float(rates["input"])
     out_rate = float(rates["output"])
+    norm_prov = normalize_provider(provider)
+    ttl = (cache_write_ttl or "").strip().lower()
+    if not ttl and norm_prov in {"anthropic", "claude_code"}:
+        ttl = (os.environ.get("DECISIONSAI_ANTHROPIC_CACHE_TTL") or "1h").strip().lower()
+    cache_write_mult = 2.0 if ttl == "1h" else 1.25
     cost = (
         (uncached_in / 1_000_000.0) * in_rate
         + (tout / 1_000_000.0) * out_rate
         + (cread / 1_000_000.0) * (in_rate * 0.1)
-        + (cwrite / 1_000_000.0) * (in_rate * 1.25)
+        + (cwrite / 1_000_000.0) * (in_rate * cache_write_mult)
         + sock_cost
     )
     return round(max(0.0, cost), 8)

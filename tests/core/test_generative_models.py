@@ -31,19 +31,26 @@ def pdir(tmp_path):
 def test_catalog_entries_are_complete_and_unique():
     ids = [m["id"] for m in gm.GEN_MODEL_CATALOG]
     assert len(ids) == len(set(ids))
+    providers = {
+        "kie": {"video", "llm", "music", "sfx"}, "pixazo": {"video", "audio", "llm", "music"},
+        "gemini": {"music"}, "suno": {"music"}, "elevenlabs": {"sfx"}, "fal": {"video", "sfx"},
+        "assemblyai": {"audio"}, "local": {"sfx"}, "kling": {"video"}, "higgsfield": {"video"},
+    }
+    assert {m["provider"] for m in gm.GEN_MODEL_CATALOG} == providers.keys()
+    for provider, kinds in providers.items():
+        assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == provider} == kinds
     for m in gm.GEN_MODEL_CATALOG:
-        assert m["kind"] in ("video", "audio", "llm") and m["provider"] in ("kie", "pixazo")
-        assert m["setting_key"] in ("kie_key", "pixazo_key") and m["source"].startswith("https://")
+        assert m["id"].startswith(m["provider"] + ":")
+        assert m["setting_key"] == ("" if m["provider"] == "local" else m["provider"] + "_key")
+        assert m["source"].startswith("https://")
         assert m["cost_usd"] is None or m["cost_usd"] >= 0
         assert 0 <= m["min_images"] <= m["max_images"]
-    assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == "kie"} == {"video", "llm"}
-    assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == "pixazo"} == {"video", "audio", "llm"}
 
 
 def test_list_includes_image_models_and_availability(monkeypatch):
     rows = gm.list_generative_models({"kie_key": "x"})
     kinds = {r["kind"] for r in rows}
-    assert kinds == {"image", "video", "audio", "llm"}
+    assert kinds == {"image", "video", "audio", "llm", "music", "sfx"}
     kie = [r for r in rows if r["provider"] == "kie" and r["kind"] != "image"]
     pix = [r for r in rows if r["provider"] == "pixazo" and r["kind"] != "image"]
     assert all(r["available"] for r in kie) and not any(r["available"] for r in pix)
@@ -222,7 +229,7 @@ def test_routes_list_price_run_and_serve_video(tmp_path, monkeypatch):
     base = "/api/workflows/studio/plan-workspaces/3"
 
     models = api.get(f"{base}/generative-models").json()["models"]
-    assert {m["kind"] for m in models} == {"image", "video", "audio", "llm"}
+    assert {m["kind"] for m in models} == {"image", "video", "audio", "llm", "music", "sfx"}
     assert all("setting_key" not in m for m in models if m["kind"] != "image")
 
     dry = api.post(f"{base}/generative-run", json={"screen_key": "gen-9-n1", "model_id": "kie:kling-2.6/text-to-video", "prompt": "x", "dry_run": True}).json()

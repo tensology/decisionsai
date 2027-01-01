@@ -1,4 +1,5 @@
 {
+  "version": 2,
   "skills": {
     "a11y-debugging": {
       "category": "browser",
@@ -208,13 +209,13 @@
       "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
       "computedHash": "68c3e8ffb6891276d94cbbf1e2fc18c3246b18d87a4560f57b53f7f633f16d91",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "68c3e8ffb6891276d94cbbf1e2fc18c3246b18d87a4560f57b53f7f633f16d91",
-      "localOverrides": false,
+      "localHash": "af133e1e4f35d27c6df2efbd188971a6766daaf2f615f0dcf219ceb24f9155c9",
+      "localOverrides": true,
       "publisher": "addyosmani",
       "source": "addyosmani-agent-skills",
       "sourcePath": "addyosmani-agent-skills/skills/code-review-and-quality",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "code-simplification": {
       "category": "engineering",
@@ -325,13 +326,13 @@
       "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
       "computedHash": "93f9abec732a4c71532c23a128ba75db28fa821931cafada5e6be720fad08d8e",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "93f9abec732a4c71532c23a128ba75db28fa821931cafada5e6be720fad08d8e",
-      "localOverrides": false,
+      "localHash": "2d9b96950793c7a48ee1b39cc941775fd61f61baf19b13ab659dfaa6ba946f09",
+      "localOverrides": true,
       "publisher": "addyosmani",
       "source": "addyosmani-agent-skills",
       "sourcePath": "addyosmani-agent-skills/skills/constraint-driven-development",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "context-engineering": {
       "category": "engineering",
@@ -507,13 +508,13 @@
       "commit": "b60338cdfbccfd2783ada25473513f3b2a20ac5f",
       "computedHash": "79d25f55eddf81d2f6da69c7cb6d4cbd21dd52e5ff613515d09c75da6e2678a7",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "79d25f55eddf81d2f6da69c7cb6d4cbd21dd52e5ff613515d09c75da6e2678a7",
-      "localOverrides": false,
+      "localHash": "3f835286a8f82a9ceac548a2895b61a3605f7f67c64eb91ace97f96aae1b7914",
+      "localOverrides": true,
       "publisher": "google",
       "source": "elephant-goldfish-model",
       "sourcePath": "elephant-goldfish-model/skills/egm-lite",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "egm-resolve": {
       "category": "review",
@@ -663,13 +664,13 @@
       "commit": "f4f25e3c8b55af599231b0a00f97dfd56d031cb2",
       "computedHash": "d15c61d5b666d8a0d511358dbfa4fe5eabe7f927528aa9be82d8a4cfc5333f0c",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "d15c61d5b666d8a0d511358dbfa4fe5eabe7f927528aa9be82d8a4cfc5333f0c",
-      "localOverrides": false,
+      "localHash": "8668c9e00e1fa51ba9a8a0dc4758fec62c81d1751d9173afc498f5c677b5ec38",
+      "localOverrides": true,
       "publisher": "google-gemini",
       "source": "gemini-skills",
       "sourcePath": "gemini-skills/skills/gemini-api-dev",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "gemini-embeddings-rag": {
       "category": "ai",
@@ -702,26 +703,26 @@
       "commit": "f4f25e3c8b55af599231b0a00f97dfd56d031cb2",
       "computedHash": "ccc607e8586a53e8c4577aa879eec467354b8d5b81475bad028208eab712da4a",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "ccc607e8586a53e8c4577aa879eec467354b8d5b81475bad028208eab712da4a",
-      "localOverrides": false,
+      "localHash": "ba218dc59b88364a39d0aab44adf811b7aa7181857dd1e62a76cc7eb012d5f54",
+      "localOverrides": true,
       "publisher": "google-gemini",
       "source": "gemini-skills",
       "sourcePath": "gemini-skills/skills/gemini-live-api-dev",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "gemini-omni-flash-api": {
       "category": "ai",
       "commit": "f4f25e3c8b55af599231b0a00f97dfd56d031cb2",
       "computedHash": "a63f49aa0e02853e05b560e403678e9f9920b95a2cca98aa411d544a06155170",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "a63f49aa0e02853e05b560e403678e9f9920b95a2cca98aa411d544a06155170",
-      "localOverrides": false,
+      "localHash": "39b0486de4550b97b68de2a3b9aa0577f69855008d12ef7adf96e62130cfef07",
+      "localOverrides": true,
       "publisher": "google-gemini",
       "source": "gemini-skills",
       "sourcePath": "gemini-skills/skills/gemini-omni-flash-api",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "generate-design": {
       "category": "design",
@@ -741,13 +742,13 @@
       "commit": "f4f25e3c8b55af599231b0a00f97dfd56d031cb2",
       "computedHash": "0ca907dc54d5feadeba89d7c8a58407ffe0291c6fce4ce6b5bd65125c4ec445d",
       "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "0ca907dc54d5feadeba89d7c8a58407ffe0291c6fce4ce6b5bd65125c4ec445d",
-      "localOverrides": false,
+      "localHash": "bf2e414a30060c456f97e118767d00c492fc9670904fc27f03898bff1836dc3d",
+      "localOverrides": true,
       "publisher": "google-gemini",
       "source": "gemini-skills",
       "sourcePath": "gemini-skills/skills/genie-4-live-world",
       "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "genmedia-audio-engineer": {
       "category": "media",
@@ -1322,17 +1323,13 @@
       "updatedAt": "2026-12-24T19:35:51+00:00"
     },
     "test-driven-development": {
-      "category": "engineering",
-      "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
-      "computedHash": "e5c4696f40f4fb3ab1293d19011ea91788ecdd03db5c60ad8081af67b1168c6d",
-      "importedAt": "2026-12-24T17:44:28+00:00",
-      "localHash": "7335dd18d9c7e17619d4c8c4fbf84c2f223cbe8102a4b54a0b5dfeaee02b8e2f",
-      "localOverrides": true,
-      "publisher": "addyosmani",
-      "source": "addyosmani-agent-skills",
-      "sourcePath": "addyosmani-agent-skills/skills/test-driven-development",
-      "tier": "atomic",
-      "updatedAt": "2026-12-24T19:35:51+00:00"
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/test-driven-development",
+      "commit": "522986d",
+      "computedHash": "8e8772822d25e4dfc9295cf4526c6251a10458c7417ac50c4b42e5d9fc91e0b0",
+      "localHash": "8e8772822d25e4dfc9295cf4526c6251a10458c7417ac50c4b42e5d9fc91e0b0",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
     },
     "troubleshooting": {
       "category": "browser",
@@ -1385,8 +1382,473 @@
       "sourcePath": "addyosmani-agent-skills/skills/using-agent-skills",
       "tier": "atomic",
       "updatedAt": "2026-12-24T19:35:51+00:00"
+    },
+    "brainstorming": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/brainstorming",
+      "commit": "522986d",
+      "computedHash": "d931e6f2a04ba8080f63fc0f4dd028d49025136f69a6ebdc7143a87cf2264fd3",
+      "localHash": "d931e6f2a04ba8080f63fc0f4dd028d49025136f69a6ebdc7143a87cf2264fd3",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "diagnosing-superpowers": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/diagnosing-superpowers",
+      "commit": "522986d",
+      "computedHash": "98f6e7a318eb3517a5112120c9a063277f0c707aa369348b8ef1c0cc6b759b64",
+      "localHash": "98f6e7a318eb3517a5112120c9a063277f0c707aa369348b8ef1c0cc6b759b64",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "dispatching-parallel-agents": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/dispatching-parallel-agents",
+      "commit": "522986d",
+      "computedHash": "1acb899b23c2bdb5af5961e7b97ba43fb2a5593822db755747ef3d5db9f825a4",
+      "localHash": "1acb899b23c2bdb5af5961e7b97ba43fb2a5593822db755747ef3d5db9f825a4",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "executing-plans": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/executing-plans",
+      "commit": "522986d",
+      "computedHash": "cbd216aff16fdb5e8409586d6a5ebc4079c8c40ddb144602ce924d123c3c702e",
+      "localHash": "45946579854d282fa3911ec5464e90ad6d53bd95102df3f65051b47405aece2d",
+      "localOverrides": true,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "finishing-a-development-branch": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/finishing-a-development-branch",
+      "commit": "522986d",
+      "computedHash": "fe5f3d3ca3e5deb812b6561c99680e4767b89df4d153f948d0bdcb167cdc9158",
+      "localHash": "6570dbe0728c7279528905e56ba62138821d79b492cefdff09c4f6203cff01d1",
+      "localOverrides": true,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "receiving-code-review": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/receiving-code-review",
+      "commit": "522986d",
+      "computedHash": "e5dd23be2d93f751c8b28d647c4b139754aedfe75648cd8e1100e47f5da0c3c5",
+      "localHash": "e5dd23be2d93f751c8b28d647c4b139754aedfe75648cd8e1100e47f5da0c3c5",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "requesting-code-review": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/requesting-code-review",
+      "commit": "522986d",
+      "computedHash": "d82aa5f267ea89177072b869bec705de505c0da4e77b0dc63fccf2c78cea27dd",
+      "localHash": "d82aa5f267ea89177072b869bec705de505c0da4e77b0dc63fccf2c78cea27dd",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "subagent-driven-development": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/subagent-driven-development",
+      "commit": "522986d",
+      "computedHash": "d209b2d848e402776d4544341c06aac07d171af79911eeed2068b2111a433d31",
+      "localHash": "1a5a8723101b267f224f1162cc5adf9ee635b41ec2de505283735aa180e946df",
+      "localOverrides": true,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "systematic-debugging": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/systematic-debugging",
+      "commit": "522986d",
+      "computedHash": "7367e2614a0ab0228a7718048ebf3faf7d94150249bd5d2dac4730ab7ba90a77",
+      "localHash": "7367e2614a0ab0228a7718048ebf3faf7d94150249bd5d2dac4730ab7ba90a77",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "using-git-worktrees": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/using-git-worktrees",
+      "commit": "522986d",
+      "computedHash": "c6afd0747e4e8545ec718e60717a9d5f6397b9356fe333381610837891aae93a",
+      "localHash": "c6afd0747e4e8545ec718e60717a9d5f6397b9356fe333381610837891aae93a",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "verification-before-completion": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/verification-before-completion",
+      "commit": "522986d",
+      "computedHash": "d8a53168f152b6163bd3447f7d4c20b6b4cddf6bd907f9aa5856b514c032db0e",
+      "localHash": "d8a53168f152b6163bd3447f7d4c20b6b4cddf6bd907f9aa5856b514c032db0e",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "writing-plans": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/writing-plans",
+      "commit": "522986d",
+      "computedHash": "0da342a77f570d0d12cce3f8e67a1dbc430c7810e7677afc9551103985796cb2",
+      "localHash": "0da342a77f570d0d12cce3f8e67a1dbc430c7810e7677afc9551103985796cb2",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "writing-skills": {
+      "source": "superpowers",
+      "sourcePath": "Agents & Harnesses/superpowers/skills/writing-skills",
+      "commit": "522986d",
+      "computedHash": "a12a5c2c94bac16961dbfb4a6d44aa98ed2868eb522e2cf4668d23cd3e7d8dae",
+      "localHash": "a12a5c2c94bac16961dbfb4a6d44aa98ed2868eb522e2cf4668d23cd3e7d8dae",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:38:45+00:00"
+    },
+    "grill-with-docs": {
+      "source": "mattpocock-skills",
+      "sourcePath": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/grill-with-docs",
+      "commit": "688f28b",
+      "computedHash": "2dff19547f0f72000f8b88868e21b7d76c27cf5c7ececc6edf4042bbe06157ac",
+      "localHash": "2dff19547f0f72000f8b88868e21b7d76c27cf5c7ececc6edf4042bbe06157ac",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "implement-spec": {
+      "source": "mattpocock-skills",
+      "sourcePath": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/implement-spec",
+      "commit": "688f28b",
+      "computedHash": "5824144d7f58f92d9b981d717bb5186def9c7bbbf2962ef028384c6f1fe3b596",
+      "localHash": "5824144d7f58f92d9b981d717bb5186def9c7bbbf2962ef028384c6f1fe3b596",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "improve-codebase-architecture": {
+      "source": "mattpocock-skills",
+      "sourcePath": "Skills & Prompt Packs/mattpocock-skills/skills/engineering/improve-codebase-architecture",
+      "commit": "688f28b",
+      "computedHash": "00c852e8b40ce9a6cf9d7b91aab149a7c73c25ff1a01c0231dee957e1b8ccf4f",
+      "localHash": "00c852e8b40ce9a6cf9d7b91aab149a7c73c25ff1a01c0231dee957e1b8ccf4f",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "setup-ts-deep-modules": {
+      "source": "mattpocock-skills",
+      "sourcePath": "Skills & Prompt Packs/mattpocock-skills/skills/in-progress/setup-ts-deep-modules",
+      "commit": "688f28b",
+      "computedHash": "5b95e95e85072997a5b1eee31ae0228488eaac1727562bc450ef1f7426c53f9a",
+      "localHash": "5b95e95e85072997a5b1eee31ae0228488eaac1727562bc450ef1f7426c53f9a",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "git-guardrails-claude-code": {
+      "source": "mattpocock-skills",
+      "sourcePath": "Skills & Prompt Packs/mattpocock-skills/skills/misc/git-guardrails-claude-code",
+      "commit": "688f28b",
+      "computedHash": "8d9c6499217ae7cebd8aba75d529bcb96e54a80e91157976149c502075fc31ab",
+      "localHash": "8d9c6499217ae7cebd8aba75d529bcb96e54a80e91157976149c502075fc31ab",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "plan-arbiter": {
+      "source": "builderio-skills",
+      "sourcePath": "Skills & Prompt Packs/builderio-skills/skills/plan-arbiter",
+      "commit": "575d037",
+      "computedHash": "562ca061aa09c47f693ccecd3649ab663dfcbe7419d0d7ff3b88b822d53e92c6",
+      "localHash": "562ca061aa09c47f693ccecd3649ab663dfcbe7419d0d7ff3b88b822d53e92c6",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "stay-within-limits": {
+      "source": "builderio-skills",
+      "sourcePath": "Skills & Prompt Packs/builderio-skills/skills/stay-within-limits",
+      "commit": "575d037",
+      "computedHash": "f0620ac52946bb7adec624e09af5a4f3f5f3d7bcaeebc651279be3fa3170d84e",
+      "localHash": "f0620ac52946bb7adec624e09af5a4f3f5f3d7bcaeebc651279be3fa3170d84e",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "read-the-damn-docs": {
+      "source": "builderio-skills",
+      "sourcePath": "Skills & Prompt Packs/builderio-skills/skills/read-the-damn-docs",
+      "commit": "575d037",
+      "computedHash": "d846f7b1f20cef55c07b2f061c9388487776f4d317fb183cde829ad4b1bb3a73",
+      "localHash": "d846f7b1f20cef55c07b2f061c9388487776f4d317fb183cde829ad4b1bb3a73",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "factory-babysit-pr": {
+      "source": "builderio-skills",
+      "sourcePath": "Skills & Prompt Packs/builderio-skills/skills/factory-babysit-pr",
+      "commit": "575d037",
+      "computedHash": "a68e907365bda4be26f4295213a42a943b73f61fffcf8ad50a57ac81f4203e58",
+      "localHash": "a68e907365bda4be26f4295213a42a943b73f61fffcf8ad50a57ac81f4203e58",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "factory-recover": {
+      "source": "builderio-skills",
+      "sourcePath": "Skills & Prompt Packs/builderio-skills/skills/factory-recover",
+      "commit": "575d037",
+      "computedHash": "18d013797e038287a491678c251d9bda7d51c3dade30b66dd86dd18152851f7e",
+      "localHash": "18d013797e038287a491678c251d9bda7d51c3dade30b66dd86dd18152851f7e",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "agent-ready-repo": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-ready-repo",
+      "commit": "340e829",
+      "computedHash": "58e17e1ee4023c4a0b1fb35067811ae287bff4f79be788774cf728824d29d2d6",
+      "localHash": "58e17e1ee4023c4a0b1fb35067811ae287bff4f79be788774cf728824d29d2d6",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "ax-audit": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/ax-audit",
+      "commit": "340e829",
+      "computedHash": "01f3eb3f3441ea2575d7509d01ccdb0b079a64a9537603b4d9fb601100318e7f",
+      "localHash": "01f3eb3f3441ea2575d7509d01ccdb0b079a64a9537603b4d9fb601100318e7f",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "dx-audit": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/dx-audit",
+      "commit": "340e829",
+      "computedHash": "537e6f91116151b651566a093b5f21cb65b94f5b76258ec2beefe8bf5871c266",
+      "localHash": "537e6f91116151b651566a093b5f21cb65b94f5b76258ec2beefe8bf5871c266",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "ci-speedup": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/ci-speedup",
+      "commit": "340e829",
+      "computedHash": "60f6b04d70eaa6843a2c046e9bf78c6a6420ad704226e0b819f9fc2e7a037d26",
+      "localHash": "60f6b04d70eaa6843a2c046e9bf78c6a6420ad704226e0b819f9fc2e7a037d26",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "state-machine": {
+      "source": "jakubkrehel-skills",
+      "sourcePath": "Skills & Prompt Packs/jakubkrehel-skills/skills/state-machine",
+      "commit": "2c72762",
+      "computedHash": "5e0daa47dda8b6038e788b96dd528b1cb4050b1d0cf7fabd1327f05ff9ba1f08",
+      "localHash": "5e0daa47dda8b6038e788b96dd528b1cb4050b1d0cf7fabd1327f05ff9ba1f08",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "viewport-audit": {
+      "source": "jakubkrehel-skills",
+      "sourcePath": "Skills & Prompt Packs/jakubkrehel-skills/skills/viewport-audit",
+      "commit": "2c72762",
+      "computedHash": "86a5ecb8a4e7d696e6471f49a58374c617683076368f4e71f1f5cbe27931d92e",
+      "localHash": "86a5ecb8a4e7d696e6471f49a58374c617683076368f4e71f1f5cbe27931d92e",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "better-motion": {
+      "source": "jakubkrehel-skills",
+      "sourcePath": "Skills & Prompt Packs/jakubkrehel-skills/skills/better-motion",
+      "commit": "2c72762",
+      "computedHash": "cc8f56563af4759263ab4cdcf515bbf9f8784ccbb21e3e78896e6dff456f0859",
+      "localHash": "cc8f56563af4759263ab4cdcf515bbf9f8784ccbb21e3e78896e6dff456f0859",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "discernment-nudge": {
+      "source": "skills",
+      "sourcePath": "Skills & Prompt Packs/skills/skills/discernment-nudge",
+      "commit": "719bc4d",
+      "computedHash": "6fbd10303ba9de60e09d2087fef5cbd8de621cec530264928103c1989e48a0bd",
+      "localHash": "6fbd10303ba9de60e09d2087fef5cbd8de621cec530264928103c1989e48a0bd",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "claude-md-improver": {
+      "source": "claude-plugins-official",
+      "sourcePath": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-md-management/skills/claude-md-improver",
+      "commit": "c9308d8",
+      "computedHash": "9ee8331ef4af7313c64ac916ce5b7ce1fa12417a659542d5809729afc5a6b7ef",
+      "localHash": "9ee8331ef4af7313c64ac916ce5b7ce1fa12417a659542d5809729afc5a6b7ef",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "attack-surface-analysis": {
+      "source": "claude-plugins-official",
+      "sourcePath": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-security/skills/attack-surface-analysis",
+      "commit": "c9308d8",
+      "computedHash": "6fa1f55068fc6ff70f2f6ce2d3d621ff62ae2557bdd1e9f6cb8013beb9e9b223",
+      "localHash": "9d0017a9db11abba2b16e91320da1f262786689edd91a4782cdf0811182ac146",
+      "localOverrides": true,
+      "updatedAt": "2026-12-31T12:39:01+00:00"
+    },
+    "owasp-top-10-testing": {
+      "source": "strix",
+      "sourcePath": "Agents & Harnesses/strix/skills/owasp-top-10-testing",
+      "license": "Apache-2.0",
+      "commit": "1435efc",
+      "computedHash": "1801f47c81b2307b7cb152c9f46ce2383f1650340730b26d99faa176615f8bbc",
+      "localHash": "1801f47c81b2307b7cb152c9f46ce2383f1650340730b26d99faa176615f8bbc",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "api-security-testing": {
+      "source": "strix",
+      "sourcePath": "Agents & Harnesses/strix/skills/api-security-testing",
+      "license": "Apache-2.0",
+      "commit": "1435efc",
+      "computedHash": "07cac73c27fe10a56e7018878cb8fa810c88a24a93a988f058998d112ea2e9ad",
+      "localHash": "07cac73c27fe10a56e7018878cb8fa810c88a24a93a988f058998d112ea2e9ad",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "web-app-penetration-testing": {
+      "source": "strix",
+      "sourcePath": "Agents & Harnesses/strix/skills/web-app-penetration-testing",
+      "license": "Apache-2.0",
+      "commit": "1435efc",
+      "computedHash": "536a03685fd56fd81e795632627a924cff38351ef0abbb2522212dc07f13fd51",
+      "localHash": "536a03685fd56fd81e795632627a924cff38351ef0abbb2522212dc07f13fd51",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "find-security-vulnerabilities-in-code": {
+      "source": "strix",
+      "sourcePath": "Agents & Harnesses/strix/skills/find-security-vulnerabilities-in-code",
+      "license": "Apache-2.0",
+      "commit": "1435efc",
+      "computedHash": "28cbdca0f322af1bb70ba1de1dfe8217d821b1f6bced241d70e51814cb6b076c",
+      "localHash": "28cbdca0f322af1bb70ba1de1dfe8217d821b1f6bced241d70e51814cb6b076c",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "fix-security-vulnerabilities-with-strix": {
+      "source": "strix",
+      "sourcePath": "Agents & Harnesses/strix/skills/fix-security-vulnerabilities-with-strix",
+      "license": "Apache-2.0",
+      "commit": "1435efc",
+      "computedHash": "b1c43ef4ea56215125c80a7eed4d0d34c77148e1149f6f8476a704e32fe1f589",
+      "localHash": "b1c43ef4ea56215125c80a7eed4d0d34c77148e1149f6f8476a704e32fe1f589",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "database-engineer": {
+      "source": "vnx-orchestration",
+      "sourcePath": "Agents & Harnesses/vnx-orchestration/.claude/skills/database-engineer",
+      "license": "MIT",
+      "commit": "b25a569db",
+      "computedHash": "263095a1dd901dbfc87d607e87fc9e2ba7a224debef1389988233541e3b83f1d",
+      "localHash": "263095a1dd901dbfc87d607e87fc9e2ba7a224debef1389988233541e3b83f1d",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "multi-model-panel": {
+      "source": "vnx-orchestration",
+      "sourcePath": "Agents & Harnesses/vnx-orchestration/.claude/skills/panel",
+      "license": "MIT",
+      "commit": "b25a569db",
+      "computedHash": "0aa0274045e10a3ef64b0cae5533dccac6ea73c97056c8b43905b59869527457",
+      "localHash": "0aa0274045e10a3ef64b0cae5533dccac6ea73c97056c8b43905b59869527457",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "multi-tenant-architecture": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/multi-tenant-architecture",
+      "license": "MIT",
+      "commit": "340e829",
+      "computedHash": "a33a17bdfb9421c94baa0cb69cd58d4bb94f27d79022404b417c525f79dca3db",
+      "localHash": "a33a17bdfb9421c94baa0cb69cd58d4bb94f27d79022404b417c525f79dca3db",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "api-pagination": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/frontier-model-refresh/base/skills/api-pagination",
+      "license": "MIT",
+      "commit": "340e829",
+      "computedHash": "bc0f16eef617d9c69ce7cabdc1aef372bcadbfb86d4923c302e799c73c8835a1",
+      "localHash": "bc0f16eef617d9c69ce7cabdc1aef372bcadbfb86d4923c302e799c73c8835a1",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "deploy-checklist": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/long-deploy-checklist/base/skills/deploy-checklist",
+      "license": "MIT",
+      "commit": "340e829",
+      "computedHash": "ff2be77101e51fcc1a63d11f57ed810361afcd0d208bfd0bf398b4574998b25f",
+      "localHash": "ff2be77101e51fcc1a63d11f57ed810361afcd0d208bfd0bf398b4574998b25f",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "incident-comms": {
+      "source": "mblode-agent-skills",
+      "sourcePath": "Skills & Prompt Packs/mblode-agent-skills/skills/agent-skills-creator/evals/fixtures/duplicated-tells-list/base/skills/incident-comms",
+      "license": "MIT",
+      "commit": "340e829",
+      "computedHash": "78f3b1155f56e47114cb551e7973e844a6561fa669e338121d96e1fa0c8749b7",
+      "localHash": "78f3b1155f56e47114cb551e7973e844a6561fa669e338121d96e1fa0c8749b7",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "incident-response": {
+      "source": "multica",
+      "sourcePath": "Agents & Harnesses/multica/examples/plugins/deploy-sentinel/skills/incident-response",
+      "license": "Apache-2.0",
+      "commit": "e415242c5",
+      "computedHash": "87c1a2d5b602bc86ff229a47af56cbaab48b2551b42f056d89a524ce2c2a691e",
+      "localHash": "87c1a2d5b602bc86ff229a47af56cbaab48b2551b42f056d89a524ce2c2a691e",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "performance-profiling-loop": {
+      "source": "jcode",
+      "sourcePath": "Agents & Harnesses/jcode/.jcode/skills/optimization",
+      "license": "MIT",
+      "commit": "4d44b6df8",
+      "computedHash": "8333b905573ffc5832ffc1a3dcc7913457ebc7fe0385aa22159b57599eb0ac7b",
+      "localHash": "8333b905573ffc5832ffc1a3dcc7913457ebc7fe0385aa22159b57599eb0ac7b",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "mempalace-audit": {
+      "source": "mempalace",
+      "sourcePath": "Agents & Harnesses/mempalace/.codex-plugin/skills/audit",
+      "license": "MIT",
+      "commit": "11fd4601",
+      "computedHash": "6ae59d6f14cf76451f04f6a5b27a65ada32799212881f8ca837a2bd400f6f30d",
+      "localHash": "6ae59d6f14cf76451f04f6a5b27a65ada32799212881f8ca837a2bd400f6f30d",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "build-mcp-server": {
+      "source": "claude-plugins-official",
+      "sourcePath": "Skills & Prompt Packs/claude-plugins-official/plugins/mcp-server-dev/skills/build-mcp-server",
+      "license": "Apache-2.0",
+      "commit": "c9308d8",
+      "computedHash": "af733dde56bbdcac1447e5871e68a4d68c9771163849718f737945ca9eef4cce",
+      "localHash": "af733dde56bbdcac1447e5871e68a4d68c9771163849718f737945ca9eef4cce",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "claude-automation-recommender": {
+      "source": "claude-plugins-official",
+      "sourcePath": "Skills & Prompt Packs/claude-plugins-official/plugins/claude-code-setup/skills/claude-automation-recommender",
+      "license": "Apache-2.0",
+      "commit": "c9308d8",
+      "computedHash": "83292e4c51c3035c66403d19bea67bbd341574e9cfac953cdda592e7f5d566af",
+      "localHash": "83292e4c51c3035c66403d19bea67bbd341574e9cfac953cdda592e7f5d566af",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
+    },
+    "data-picture": {
+      "source": "taste-skill",
+      "sourcePath": "Design & UI/taste-skill/skills/taste-skill/subskills/data-picture",
+      "license": "MIT",
+      "commit": "bada7b70",
+      "computedHash": "3c1be87c731dce471d1084c4397769e1cb64a3af204ab5aa9e802b0bb21ee7b6",
+      "localHash": "3c1be87c731dce471d1084c4397769e1cb64a3af204ab5aa9e802b0bb21ee7b6",
+      "localOverrides": false,
+      "updatedAt": "2026-12-31T12:44:47+00:00"
     }
-  },
-  "updatedAt": "2026-12-24T19:35:51+00:00",
-  "version": 2
+  }
 }

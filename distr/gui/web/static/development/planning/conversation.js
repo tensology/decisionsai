@@ -21,7 +21,7 @@ import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES, cleanNotes, buildLayoutPayload, countSitemapPages, pencilThumbFor } from './iface-model.js?v=20270112-pencil1';
+import { buildIfaceModel, focusIfaceJourney, layoutIface, identifyBranchParent, branchScreenSource, storyboardOrder, SHAPE_KIND, LANES, cleanNotes, buildLayoutPayload, countSitemapPages, pencilThumbFor } from './iface-model.js?v=20270112-pencil1';
 import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20270110-lepton1';
 import { createShotTimelineHost } from './shot-timeline-host.js?v=20270114-deterministic1';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20270114-openpencil1';
@@ -3585,29 +3585,27 @@ export function createPlanConversation(host, root) {
                 const sidecar = readSidecar(item?.content || '', 'wire');
                 const body = (sidecar.error ? (item?.content || '') : sidecar.body).replace(/\s+$/, '');
                 const route = form.elements.route.value.trim();
+                if (!endpoint && route && parseWireframe(body).screens.some(s => s.attrs.route === route)) throw Error('A page already uses this route.');
                 if (endpoint && !/^\/(?!\/)[^\s\\#]*$/.test(route)) throw new Error('Use a local endpoint route, such as /api/items.');
                 const source = endpoint
                     ? `screen ${JSON.stringify(name)} id=${id} layer=ajax method=${form.elements.method.value} route=${JSON.stringify(route)}\n`
-                    : newScreenSource({ label: name, route, id, parentId: linkFrom?.screenId || '', backLabel: linkFrom?.label ? `Back to ${linkFrom.label.toLowerCase()}` : '', backRoute: linkFrom?.route || '' });
+                    : branchScreenSource({ label: name, route, id, parent: linkFrom });
                 const added = `${body ? `${body}\n` : ''}${source}`;
                 let content = !sidecar.error && Object.keys(sidecar.nodes).length ? writeSidecar(added, 'wire', sidecar.nodes) : added;
                 if (linkFrom?.screenId) {
                     const parsedNext = parseWireframe(content).screens || [];
                     const srcScreen = parsedNext.find((s) => s.id === linkFrom.screenId || s.attrs?.id === linkFrom.screenId);
                     if (srcScreen) {
+                        if (!srcScreen.attrs.id && linkFrom.screenKey) content = identifyBranchParent(content, srcScreen.line, linkFrom.screenKey);
                         const links = { ...(linkFrom.links || {}), [id]: name };
                         const updated = updateNodeMeta(content, 'wire', {
-                            key: srcScreen.attrs?.id || srcScreen.id,
+                            key: srcScreen.attrs?.id || linkFrom.screenKey || srcScreen.id,
                             line: srcScreen.line,
                             label: srcScreen.label,
                             patch: { links },
                         });
                         content = updated.content;
                     }
-                }
-                if (pinAt && Number.isFinite(pinAt.x) && Number.isFinite(pinAt.y)) {
-                    session.ifaceLayout = { ...(session.ifaceLayout || {}), [id]: { x: pinAt.x, y: pinAt.y, pinned: true } };
-                    api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes: session.ifaceLayout } }).catch(() => {});
                 }
                 if (!item) {
                     const created = await api(path(session, '/items'), { method: 'POST', body: { item_type: 'wireframe', title: 'Interfaces', content_format: 'wire', content } });
@@ -3619,6 +3617,10 @@ export function createPlanConversation(host, root) {
                 }
                 let opened = false;
                 await applyPageSource(session, item, content, () => {
+                    if (pinAt && Number.isFinite(pinAt.x) && Number.isFinite(pinAt.y)) {
+                        session.ifaceLayout = { ...(session.ifaceLayout || {}), [id]: { x: pinAt.x, y: pinAt.y, pinned: true } };
+                        api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes: session.ifaceLayout } }).catch(() => {});
+                    }
                     if (endpoint) delete (session.openPage || {})[item.id];
                     if (!label || endpoint || !current(session) || session.tab !== 'wireframes' || selected(session) !== item
                         || !drawer.closest('.plan-drawer-backdrop.open')) return;

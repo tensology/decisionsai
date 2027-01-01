@@ -13,7 +13,7 @@ const leaves = 'field input textarea select dropdown option checkbox radio toggl
 const types = new Set([...containers, ...leaves]);
 const common = 'id label width height gap padding bind binding erd state template_lock requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep items show at768 change spec'.split(' ');
 const attributes = {
-    screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
+    screen: 'device uses parent project_shell route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
     field: 'type name value placeholder required min max step', textarea: 'name value placeholder required rows',
     select: 'name value placeholder required options', dropdown: 'name value placeholder required options',
@@ -941,14 +941,17 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
             const weightedTextChanges = (base.fw || merged.fw) && ['text', 'heading', 'link'].includes(node.type)
                 && ['fs', 'lh', 'fw', 'bold', 'lines'].some(key => merged[key] !== base[key]);
             if (leaf && (merged.lines !== base.lines || merged.tw !== base.tw || weightedTextChanges)) {
-                // Redraw text bars when the narrow layout changes their geometry.
+                // Match the actual leaf element. Labelled text uses a span, placeholders use an i.
                 const phone = leafInner(node, merged, here);
                 let barStyle = phone.inner.match(/style="([^"]*)"/)?.[1] || '';
-                if (weightedTextChanges) {
+                const tag = phone.inner.startsWith('<span ') ? 'span' : 'i';
+                if (tag === 'span') {
+                    barStyle = barStyle.replace(/(^|;)((?:font-size|line-height|font-weight|white-space|overflow-wrap):[^;]+)/g, '$1$2!important');
+                } else if (weightedTextChanges) {
                     // Dimensions and gradient in the desktop inline style win over normal rules.
                     barStyle = barStyle.replace(/(^|;)((?:height|background):[^;]+)/g, '$1$2!important');
                 }
-                css += `${compact}{.${name}{${phone.style}}.${name}>i{${barStyle}}}`;
+                css += `${compact}{.${name}{${phone.style}}.${name}>${tag}{${barStyle}}}`;
             }
         }
         if (responsive && show === 'desktop') css += `${compact}{.${name}{display:none!important}}`;

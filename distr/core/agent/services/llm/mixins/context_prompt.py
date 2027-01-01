@@ -193,7 +193,7 @@ class ContextPromptMixin:
                         context_parts.append(f"      Path resolution: Files inside can be referenced as '{item_path}/filename.ext'")
                         context_parts.append(f"      Indexing: Use IndexFolderTool to index this folder for semantic search when needed")
                     elif os.path.isfile(item_path):
-                        metadata = get_file_metadata(item_path)
+                        metadata = get_file_metadata(item_path, probe_content=False)
                         info_parts = [f"Size: {metadata['size_human']}"]
                         if metadata['type_description'] != 'unknown':
                             info_parts.append(f"Type: {metadata['type_description']}")
