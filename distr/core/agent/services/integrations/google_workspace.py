@@ -1804,15 +1804,15 @@ class GoogleWorkspaceConnector:
         self,
         events: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
-        """Create multiple primary-calendar events in order (one API call each).
+        """Create multiple primary-calendar events in order (bounded concurrent API calls).
 
         Each dict must include: summary (str), start_time (datetime), end_time (datetime).
         Optional: description, location, time_zone, recurrence, reminders.
 
         Returns rows: index, summary, event_id (or None), error (or None).
         """
-        results: List[Dict[str, Any]] = []
-        for pos, ev in enumerate(events):
+        def _create_one(pos_ev: tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
+            pos, ev = pos_ev
             logical_index = ev.get("_batch_index")
             if logical_index is None:
                 logical_index = pos
@@ -1820,25 +1820,19 @@ class GoogleWorkspaceConnector:
             st = ev.get("start_time")
             et = ev.get("end_time")
             if not summary or st is None or et is None:
-                results.append(
-                    {
-                        "index": logical_index,
-                        "summary": summary,
-                        "event_id": None,
-                        "error": "missing summary, start_time, or end_time",
-                    }
-                )
-                continue
+                return {
+                    "index": logical_index,
+                    "summary": summary,
+                    "event_id": None,
+                    "error": "missing summary, start_time, or end_time",
+                }
             if not isinstance(st, datetime) or not isinstance(et, datetime):
-                results.append(
-                    {
-                        "index": logical_index,
-                        "summary": summary,
-                        "event_id": None,
-                        "error": "start_time and end_time must be datetime instances",
-                    }
-                )
-                continue
+                return {
+                    "index": logical_index,
+                    "summary": summary,
+                    "event_id": None,
+                    "error": "start_time and end_time must be datetime instances",
+                }
             try:
                 eid = self.create_calendar_event(
                     summary,
@@ -1851,24 +1845,26 @@ class GoogleWorkspaceConnector:
                     reminders=ev.get("reminders"),
                 )
             except ValueError as exc:
-                results.append(
-                    {
-                        "index": logical_index,
-                        "summary": summary,
-                        "event_id": None,
-                        "error": str(exc),
-                    }
-                )
-                continue
-            results.append(
-                {
+                return {
                     "index": logical_index,
                     "summary": summary,
-                    "event_id": eid,
-                    "error": None if eid else "calendar API returned no id",
+                    "event_id": None,
+                    "error": str(exc),
                 }
-            )
-        return results
+            return {
+                "index": logical_index,
+                "summary": summary,
+                "event_id": eid,
+                "error": None if eid else "calendar API returned no id",
+            }
+
+        indexed = list(enumerate(events))
+        if len(indexed) <= 1:
+            return [_create_one(item) for item in indexed]
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(4, len(indexed))) as pool:
+            return list(pool.map(_create_one, indexed))
 
     def list_calendars(self) -> List[Dict[str, Any]]:
         """List the user's Google Calendars via calendarList."""

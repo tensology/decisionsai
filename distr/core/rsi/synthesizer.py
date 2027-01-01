@@ -26,10 +26,11 @@ from distr.core.rsi.scorecard import DEFAULT_SUITES, REPO_ROOT, compare_scorecar
 from distr.core.rsi.watchdog import DEFAULT_NEGATIVE_MEMORY_PATH
 
 PRIMARY_RSI_MODEL = "deepseek/deepseek-v4.1-flash-1214"
-ESCALATION_RSI_MODEL = "google/gemini-2.5-pro"
+ESCALATION_RSI_MODEL = "google/gemini-3-flash-preview"
 ALLOWED_RSI_MODELS = frozenset({
     "deepseek/deepseek-v4.1-flash-1214",
     "gemini-neon",
+    "google/gemini-3-flash-preview",
     "google/gemini-2.5-pro",
     "google/gemini-neon",
 })
@@ -52,7 +53,7 @@ def _default_llm_call(prompt: str, model: str) -> tuple[str, str]:
     validate_rsi_model(model)
     from distr.core.mempalace.selfimprove import llm
 
-    return llm.complete(prompt, models=[model])
+    return llm.complete(prompt, models=[model], max_tokens=8192)
 
 
 def _load_negative_notes(benchmark_id: str, neg_path: Path | str) -> list[str]:

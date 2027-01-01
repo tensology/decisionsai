@@ -52,7 +52,7 @@ def config() -> tuple[str, list[str]]:
 
 
 def complete(prompt: str, *, timeout: int = 240, provider: str | None = None,
-             models: list[str] | None = None) -> tuple[str, str]:
+             models: list[str] | None = None, max_tokens: int = 2000) -> tuple[str, str]:
     """Return (model_used, text). Tries each configured model; raises RuntimeError if none answers."""
     configured_provider, configured_models = config()
     provider = (provider or configured_provider).strip().lower()
@@ -65,7 +65,7 @@ def complete(prompt: str, *, timeout: int = 240, provider: str | None = None,
     base = _ENDPOINTS[provider][2]
     errors = []
     for model in models:
-        body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": 2000,
+        body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": int(max_tokens),
                            "messages": [{"role": "user", "content": prompt}]}).encode()
         req = urllib.request.Request(base.rstrip("/") + "/chat/completions", data=body, method="POST", headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json",

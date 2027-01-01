@@ -278,7 +278,7 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'update_calendar_events_batch', 'delete_calendar_event', 'delete_calendar_events_batch', 'delete_calendar_events_matching', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'list_calendars', 'create_calendar_event', 'update_calendar_event', 'update_calendar_events_batch', 'delete_calendar_event', 'delete_calendar_events_batch', 'delete_calendar_events_matching', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -291,6 +291,14 @@ class GoogleWorkspaceInput(BaseModel):
             "Only for action='create_calendar_events_batch': non-empty list of objects, each with "
             "summary, start_time, end_time (ISO 8601 strings), optional description, location, time_zone, recurrence, and reminders. "
             "Prefer passing here instead of params.events so the full list is not stripped as an 'unknown' field."
+        ),
+    )
+    events_file: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only for action='create_calendar_events_batch': path to a JSON file written by execute_code "
+            "containing a list of event objects (or list of weekly batch lists). Supports up to 2000 events "
+            "in one tool call with automatic chunking. Preferred for large protocols (>50 events)."
         ),
     )
     updates: Optional[Any] = Field(
@@ -583,6 +591,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         action: Optional[str] = None,
         params: Optional[Dict[str, Any]] = None,
         events: Optional[Any] = None,
+        events_file: Optional[str] = None,
         event_ids: Optional[Any] = None,
         updates: Optional[Any] = None,
         **kwargs,
@@ -648,6 +657,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             pe = params.get("events")
             if pe in (None, [], ""):
                 params["events"] = events
+        if events_file is None and kwargs.get("events_file") is not None:
+            events_file = kwargs.get("events_file")
+        if events_file and not params.get("events_file"):
+            params["events_file"] = events_file
 
         if event_ids is None and kwargs.get("event_ids") is not None:
             event_ids = kwargs.get("event_ids")
