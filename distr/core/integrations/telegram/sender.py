@@ -589,6 +589,46 @@ class TelegramSenderMixin:
             return False
         return True
 
+    def send_telegram_draft(
+        self,
+        text: str,
+        *,
+        draft_id: int,
+        chat_id: Optional[Any] = None,
+        message_thread_id: Optional[int] = None,
+    ) -> bool:
+        """Stream a live typing draft via Telegram Bot API 10.5 sendMessageDraft."""
+        destination = _outbound_destination(self)
+        if destination is None:
+            logger.error("No valid private Telegram destination; draft update was not queued.")
+            return False
+        try:
+            did = int(draft_id)
+        except (TypeError, ValueError):
+            logger.warning("Telegram draft skipped: invalid draft_id")
+            return False
+        cleaned = _audit_outbound_telegram_text(str(text or ""))
+        if did <= 0 or not cleaned:
+            return False
+        msg: Dict[str, Any] = {
+            "type": "send_message_draft",
+            "draft_id": did,
+            "text": cleaned[:4096],
+        }
+        if message_thread_id is not None:
+            msg["message_thread_id"] = int(message_thread_id)
+        msg.update(destination)
+        if chat_id is not None:
+            raw = str(chat_id).strip()
+            if raw.lstrip("-").isdigit():
+                msg["chat_id"] = int(raw)
+        try:
+            self._message_queue.put_nowait(msg)
+        except queue.Full:
+            logger.debug("[Telegram] Outbound queue is full; draft update skipped")
+            return False
+        return True
+
     def _process_message_queue(self):
         """Pop queue run by QTimer."""
         if not self.is_connected():

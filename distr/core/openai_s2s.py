@@ -39,6 +39,21 @@ OPENAI_REALTIME_VOICES = frozenset(
 _DEFAULT_REALTIME_VOICE = "marin"
 
 
+# Retiring preview/legacy Realtime aliases (older snapshots retire 2027-01-20).
+RETIRING_OPENAI_S2S_MODELS = frozenset({"gpt-realtime", "gpt-realtime-1.5"})
+DEFAULT_OPENAI_S2S_MODEL = "gpt-realtime-2.1"
+
+
+def resolve_openai_s2s_model(model_id: str | None) -> str:
+    """Remap retiring legacy Realtime aliases to the current GA model."""
+    mid = str(model_id or "").strip()
+    if not mid:
+        return DEFAULT_OPENAI_S2S_MODEL
+    if mid.lower() in RETIRING_OPENAI_S2S_MODELS:
+        return DEFAULT_OPENAI_S2S_MODEL
+    return mid
+
+
 def is_openai_s2s_model(model_id: str | None) -> bool:
     """True for OpenAI Realtime conversation (speech-to-speech) models."""
     if not model_id:

@@ -1420,9 +1420,16 @@ class ClaudeCodeBackend(OneShotCliBackend):
     setup_instructions = "Install Claude Code and authenticate it, then make sure the claude command is on PATH."
 
     def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
-        # --mcp-config/--allowedTools are variadic: keep them before -p.
+        # --mcp-config/--allowedTools/--add-dir are variadic: keep them before -p.
         dev = _claude_dev_mcp_args(task) if _reg()._dev_tools_enabled(task) else []
-        cmd = [executable] + dev + self.command_args
+        extra_dirs: list[str] = []
+        raw_add_dirs = (task.adapter_options or {}).get("add_dirs")
+        if isinstance(raw_add_dirs, (list, tuple)):
+            for d in raw_add_dirs:
+                s = str(d or "").strip()
+                if s:
+                    extra_dirs += ["--add-dir", s]
+        cmd = [executable] + dev + extra_dirs + self.command_args
         if task.model and task.model != "default":
             cmd += ["--model", task.model]
         from distr.core.turn_runtime.anthropic_adapter import FABLE_52_PROGRESS_INSTRUCTION, fable_52_effort, is_fable_52
@@ -1431,6 +1438,37 @@ class ClaudeCodeBackend(OneShotCliBackend):
             effort = fable_52_effort(str(task.adapter_options.get("reasoning_effort") or ""))
             cmd += ["--effort", effort, "--append-system-prompt", FABLE_52_PROGRESS_INSTRUCTION]
         return cmd + [task.instruction]
+
+    @staticmethod
+    def sanitize_extra_body_for_model(raw_extra_body: str, model: str | None) -> str:
+        """Strip Sonnet 5.6-incompatible thinking flags from CLAUDE_CODE_EXTRA_BODY."""
+        if not raw_extra_body or not model:
+            return raw_extra_body
+        ml = str(model).strip().lower()
+        if "sonnet-5-6" not in ml and "sonnet-5.6" not in ml and "sonnet 5.6" not in ml:
+            return raw_extra_body
+        try:
+            payload = json.loads(raw_extra_body)
+        except Exception:
+            return raw_extra_body
+        if not isinstance(payload, dict):
+            return raw_extra_body
+        changed = False
+        thinking = payload.get("thinking")
+        if isinstance(thinking, dict) and str(thinking.get("type") or "").lower() in {"disabled", "between_tools"}:
+            payload.pop("thinking", None)
+            changed = True
+        elif isinstance(thinking, str) and thinking.lower() in {"disabled", "between_tools"}:
+            payload.pop("thinking", None)
+            changed = True
+        return json.dumps(payload, separators=(",", ":")) if changed else raw_extra_body
+
+    def _task_subprocess_env(self, task: ProjectTask) -> dict[str, str]:
+        env = super()._task_subprocess_env(task)
+        raw = env.get("CLAUDE_CODE_EXTRA_BODY")
+        if raw:
+            env["CLAUDE_CODE_EXTRA_BODY"] = self.sanitize_extra_body_for_model(raw, task.model)
+        return env
 
 
 class CodexBackend(OneShotCliBackend):
@@ -1798,6 +1836,25 @@ class WarpAgentBackend(OneShotCliBackend):
         if task.model and task.model not in ("auto", "default", ""):
             cmd += ["--model", task.model]
         return cmd + ["--prompt", task.instruction]
+
+
+class DeepSeekHarnessBackend(OneShotCliBackend):
+    """DeepSeek Harness (@deepseek-ai/dsh) CLI backend."""
+
+    id = "deepseek_harness"
+    name = "DeepSeek Harness (dsh)"
+    description = "DeepSeek Harness CLI (@deepseek-ai/dsh) with auxiliary model routing."
+    executable_candidates = ["dsh"]
+    command_args = ["run"]
+    setup_instructions = (
+        "Install DeepSeek Harness: npm install -g @deepseek-ai/dsh and configure DEEPSEEK_API_KEY."
+    )
+
+    def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
+        cmd = [executable] + self.command_args
+        if task.model and task.model not in ("auto", "default", ""):
+            cmd += ["--model", task.model]
+        return cmd + [task.instruction]
 
 
 

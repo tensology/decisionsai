@@ -136,6 +136,7 @@ from .backends import (
     CodexIdeBackend,
     CursorBackend,
     CursorIdeBackend,
+    DeepSeekHarnessBackend,
     HermesAgentBackend,
     IdeHandoffBackend,
     OneShotCliBackend,
@@ -167,6 +168,7 @@ _BACKENDS: dict[str, ProjectCliBackend] = {
     "hermes_agent": HermesAgentBackend(),
     "cline": ClineBackend(),
     "opencode": OpenCodeBackend(),
+    "deepseek_harness": DeepSeekHarnessBackend(),
 }
 
 
@@ -183,6 +185,8 @@ def normalize_backend_id(value: str | None) -> str:
         "cursor_extension": "cursor",
         "vscode_ide": "cursor_ide",
         "vscode": "cursor_ide",
+        "dsh": "deepseek_harness",
+        "deepseek_cli": "deepseek_harness",
         "vs_code": "cursor_ide",
         "visual_studio_code": "cursor_ide",
         "vscode_extension": "cursor_ide",

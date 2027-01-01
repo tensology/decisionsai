@@ -139,3 +139,266 @@ def test_file_metadata_probe_content_false_never_opens_audio_or_image(tmp_path: 
     assert meta["size"] == 10
     assert meta["audio_info"] is None
 
+
+def test_phase3_reasoning_effort_forwarding_and_gemini_minimal_guard():
+    from distr.core.turn_runtime.model_registry import create_native_model_adapter
+    from distr.core.turn_runtime.openai_compatible import OpenAICompatibleModelAdapter
+
+    captured_kwargs = {}
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            captured_kwargs.update(kwargs)
+            return []
+
+    class _FakeClient:
+        chat = type("Chat", (), {"completions": _FakeCompletions()})()
+
+    adapter = create_native_model_adapter(
+        provider="gemini",
+        model="gemini-4-carbon",
+        settings={"gemini_key": "test-key"},
+        client=_FakeClient(),
+        reasoning_effort="minimal",
+    )
+    inner = adapter.adapter
+    assert isinstance(inner, OpenAICompatibleModelAdapter)
+    assert inner.reasoning_effort == "minimal"
+    inner._complete_sync([{"role": "user", "content": "hi"}], [], None)
+    assert captured_kwargs["reasoning_effort"] == "low"
+
+    assert OpenAICompatibleModelAdapter._resolve_reasoning_effort("gemini", "gemini-helium", "minimal") == "minimal"
+    assert OpenAICompatibleModelAdapter._resolve_reasoning_effort("openai", "gpt-6", "high") == "high"
+    assert OpenAICompatibleModelAdapter._resolve_reasoning_effort("ollama", "qwen4", "high") is None
+
+
+def test_phase3_mcp_sep2243_header_and_sep2549_list_caching():
+    from distr.core.mcp.client import MCPServerSession
+    from distr.core.mcp.config import MCPServerConfig
+    from distr.core.mcp.streamable_sdk import StreamableSdkSession
+
+    sess = StreamableSdkSession("https://connect.composio.dev/mcp", headers={"Authorization": "Bearer x"}, protocol="2026-07-28")
+    assert sess._headers["MCP-Protocol-Version"] == "2026-07-28"
+
+    calls = {"n": 0}
+
+    class _FakeStreamable:
+        def list_tools(self, *, timeout=60.0):
+            calls["n"] += 1
+            return {
+                "tools": [{"name": "search", "description": "Search"}],
+                "_meta": {"ttlMs": 60000, "cacheScope": "session"},
+            }
+
+    cfg = MCPServerConfig(name="composio", transport="streamable_http", url="https://connect.composio.dev/mcp")
+    conn = MCPServerSession(cfg)
+    conn._streamable = _FakeStreamable()
+
+    first = conn.list_tools()
+    second = conn.list_tools()
+    assert len(first) == 1 and first[0]["name"] == "search"
+    assert second == first
+    assert calls["n"] == 1
+
+    conn._mark_dead()
+    assert conn._tools_cache is None
+
+
+def test_phase3_claude_code_add_dir_and_sonnet56_thinking_guard(tmp_path):
+    from distr.core.project_cli_backends.registry.backends import ClaudeCodeBackend
+    from distr.core.project_cli_backends.base import ProjectTask
+
+    backend = ClaudeCodeBackend()
+    extra = str(tmp_path / "shared-lib")
+    task = ProjectTask(
+        project_id=1,
+        project_name="Demo",
+        folder=str(tmp_path),
+        instruction="check repo",
+        model="claude-sonnet-5-6",
+        adapter_options={"add_dirs": [extra]},
+    )
+    cmd = backend._build_command("/usr/local/bin/claude", task)
+    assert "--add-dir" in cmd
+    assert cmd[cmd.index("--add-dir") + 1] == extra
+    assert cmd.index("--add-dir") < cmd.index("-p")
+
+    cleaned = ClaudeCodeBackend.sanitize_extra_body_for_model(
+        '{"thinking":{"type":"disabled"},"max_tokens":4096}',
+        "claude-sonnet-5-6",
+    )
+    assert "thinking" not in cleaned
+    assert "max_tokens" in cleaned
+
+    unchanged = ClaudeCodeBackend.sanitize_extra_body_for_model(
+        '{"thinking":{"type":"disabled"}}',
+        "claude-opus-5-5",
+    )
+    assert "disabled" in unchanged
+
+
+def test_phase3_openai_s2s_remap_shutdown_date_and_agent_trace_rfc010(tmp_path, monkeypatch):
+    from distr.core.agent_trace import record_agent_trace
+    from distr.core.openai_s2s import resolve_openai_s2s_model
+    from distr.gui.utils import get_ollama_models
+
+    assert resolve_openai_s2s_model("gpt-realtime") == "gpt-realtime-2.1"
+    assert resolve_openai_s2s_model("gpt-realtime-1.5") == "gpt-realtime-2.1"
+    assert resolve_openai_s2s_model("gpt-realtime-2.1") == "gpt-realtime-2.1"
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {"id": "gpt-6"},
+                    {"id": "gpt-5.4-nano", "shutdown_date": "2027-04-01"},
+                ]
+            }
+
+    monkeypatch.setattr(get_ollama_models.requests, "get", lambda *a, **kw: _FakeResp())
+    models = get_ollama_models.get_openai_models("sk-test")
+    by_id = {m["id"]: m for m in models}
+    assert by_id["gpt-5.4-nano"]["shutdown_date"] == "2027-04-01"
+    assert "shutdown_date" not in by_id["gpt-6"]
+
+    rec = record_agent_trace(
+        project_folder=tmp_path,
+        harness="codex",
+        model="gpt-6",
+        prompt="update header",
+        success=True,
+        run_id=42,
+        file_attributions=[
+            {"path": "src/app.py", "ranges": [{"start_line": 10, "end_line": 22}]}
+        ],
+    )
+    assert rec is not None
+    assert rec["rfc_version"] == "0.1.0"
+    assert rec["files"][0]["path"] == "src/app.py"
+    assert rec["files"][0]["conversations"][0]["contributor"] == {"type": "ai", "model_id": "gpt-6"}
+    assert rec["files"][0]["conversations"][0]["ranges"] == [{"start_line": 10, "end_line": 22}]
+
+
+def test_phase4_google_workspace_mandate_transport_and_30d_retention(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from distr.core.agent.services.integrations import google_workspace as gw
+
+    monkeypatch.delenv("DECISIONSAI_WORKSPACE_AGENT_TRANSPORT", raising=False)
+    monkeypatch.delenv("GOOGLE_WORKSPACE_MCP_URL", raising=False)
+    assert gw.resolve_workspace_agent_transport() == "rest"
+    assert gw.warn_if_direct_workspace_rest("gmail/v1/messages", caller="agent") is True
+
+    monkeypatch.setenv("GOOGLE_WORKSPACE_MCP_URL", "https://workspace.googleapis.com/mcp")
+    assert gw.resolve_workspace_agent_transport() == "mcp"
+    assert gw.warn_if_direct_workspace_rest("gmail/v1/messages", caller="agent") is False
+
+    now = datetime(2027, 2, 15, tzinfo=timezone.utc)
+    assert gw.is_within_workspace_retention(now - timedelta(days=29), now=now) is True
+    assert gw.is_within_workspace_retention(now - timedelta(days=31), now=now) is False
+
+
+def test_phase4_openai_responses_api_streaming_and_tool_calls():
+    from distr.core.turn_runtime.openai_compatible import OpenAICompatibleModelAdapter
+
+    captured = {}
+
+    class _FakeResponses:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return [
+                {"type": "response.output_text.delta", "delta": "Checking "},
+                {"type": "response.output_text.delta", "delta": "status."},
+                {
+                    "type": "response.output_item.added",
+                    "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read_file"},
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_1",
+                    "delta": '{"path":"README.md"}',
+                },
+                {
+                    "type": "response.completed",
+                    "response": {"status": "completed", "usage": {"input_tokens": 120, "output_tokens": 45}},
+                },
+            ]
+
+    class _FakeClient:
+        responses = _FakeResponses()
+
+    deltas = []
+    adapter = OpenAICompatibleModelAdapter(
+        provider="openai",
+        model="gpt-6",
+        settings={"openai_key": "sk-test"},
+        client=_FakeClient(),
+        reasoning_effort="high",
+        use_responses_api=True,
+    )
+    resp = adapter._complete_sync(
+        [{"role": "user", "content": "Inspect README"}],
+        [{"type": "function", "function": {"name": "read_file", "description": "Read", "parameters": {"type": "object"}}}],
+        deltas.append,
+    )
+    assert captured["reasoning"] == {"effort": "high"}
+    assert captured["tools"][0]["name"] == "read_file"
+    assert resp.text == "Checking status."
+    assert deltas == ["Checking ", "status."]
+    assert len(resp.tool_calls) == 1
+    assert resp.tool_calls[0].name == "read_file"
+    assert resp.tool_calls[0].arguments == {"path": "README.md"}
+    assert resp.finish_reason == "tool_calls"
+    assert resp.usage["input_tokens"] == 120
+
+
+def test_phase4_telegram_send_message_draft():
+    import queue
+    from distr.core.integrations.telegram.sender import TelegramSenderMixin
+
+    class _FakeSender(TelegramSenderMixin):
+        def __init__(self):
+            self._message_queue = queue.Queue()
+            self.telegram_user_id = 984897897
+            self.chat_id = 984897897
+            self.app_user_id = "user_1"
+
+    sender = _FakeSender()
+    ok = sender.send_telegram_draft("Working on the fix...", draft_id=7)
+    assert ok is True
+    queued = sender._message_queue.get_nowait()
+    assert queued["type"] == "send_message_draft"
+    assert queued["draft_id"] == 7
+    assert queued["text"] == "Working on the fix..."
+    assert queued["chat_id"] == 984897897
+    assert sender.send_telegram_draft("bad id", draft_id=0) is False
+
+
+def test_phase4_deepseek_harness_and_deepwiki_mcp(tmp_path):
+    from distr.core.project_cli_backends.base import ProjectTask
+    from distr.core.project_cli_backends.registry import get_backend, normalize_backend_id
+
+    assert normalize_backend_id("dsh") == "deepseek_harness"
+    backend = get_backend("deepseek_harness")
+    assert backend is not None and backend.id == "deepseek_harness"
+    task = ProjectTask(
+        project_id=1,
+        project_name="Demo",
+        folder=str(tmp_path),
+        instruction="summarize repo",
+        model="deepseek-v4.1-flash-1214",
+    )
+    cmd = backend._build_command("/usr/local/bin/dsh", task)
+    assert cmd == ["/usr/local/bin/dsh", "run", "--model", "deepseek-v4.1-flash-1214", "summarize repo"]
+
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((repo_root / "models" / "mcp_config.json").read_text(encoding="utf-8"))
+    by_name = {s["name"]: s for s in cfg["servers"]}
+    assert "deepwiki" in by_name
+    assert by_name["deepwiki"]["url"] == "https://mcp.deepwiki.com/mcp"
+    assert by_name["deepwiki"]["protocol"] == "2026-07-28"
+    assert by_name["deepwiki"]["enabled"] is False
+
+
+

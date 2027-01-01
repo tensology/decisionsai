@@ -120,20 +120,35 @@ class MCPServerSession:
         return False
 
     def list_tools(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        cached_tools = getattr(self, "_tools_cache", None)
+        cached_until = getattr(self, "_tools_cache_until", 0.0)
+        if cached_tools is not None and now < cached_until:
+            return list(cached_tools)
         try:
             if self._stdio:
                 raw = self._stdio.list_tools()
-                tools = raw.get("tools") if isinstance(raw, dict) else None
-                return tools if isinstance(tools, list) else []
-            if self._streamable:
+            elif self._streamable:
                 raw = self._streamable.list_tools(timeout=60.0)
-                tools = raw.get("tools") if isinstance(raw, dict) else None
-                return tools if isinstance(tools, list) else []
+            else:
+                raise MCPTransportError("not connected")
+            tools = raw.get("tools") if isinstance(raw, dict) else None
+            result = tools if isinstance(tools, list) else []
+            meta = raw.get("_meta") if isinstance(raw, dict) else None
+            if isinstance(meta, dict):
+                ttl_ms = meta.get("ttlMs")
+                cache_scope = str(meta.get("cacheScope") or "session").strip().lower()
+                if isinstance(ttl_ms, (int, float)) and ttl_ms > 0 and cache_scope != "none":
+                    self._tools_cache = list(result)
+                    self._tools_cache_until = now + min(float(ttl_ms) / 1000.0, 300.0)
+                else:
+                    self._tools_cache = None
+                    self._tools_cache_until = 0.0
+            return result
         except (BrokenPipeError, OSError, MCPStdioRpcError) as e:
             logger.warning("MCP list_tools failed (%s): %s", self.name, e)
             self._mark_dead()
             raise MCPTransportError(str(e)) from e
-        raise MCPTransportError("not connected")
 
     def call_tool(self, tool_name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         try:
@@ -148,6 +163,8 @@ class MCPServerSession:
         raise MCPTransportError("not connected")
 
     def _mark_dead(self) -> None:
+        self._tools_cache = None
+        self._tools_cache_until = 0.0
         with self._lock:
             if self._stdio:
                 try:

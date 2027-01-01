@@ -12,6 +12,46 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 AGENT_TRACE_SCHEMA_VERSION = "1.0"
+AGENT_TRACE_RFC_VERSION = "0.1.0"
+
+
+def build_rfc_010_trace_files(
+    file_attributions: list[dict[str, Any]] | None,
+    *,
+    model: str = "",
+    conversation_url: str = "",
+) -> list[dict[str, Any]]:
+    """Build Cursor Agent Trace RFC 0.1.0 file/line-range attribution entries."""
+    out: list[dict[str, Any]] = []
+    for item in file_attributions or []:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip()
+        if not path:
+            continue
+        ranges_out: list[dict[str, Any]] = []
+        for rng in item.get("ranges") or []:
+            if not isinstance(rng, dict):
+                continue
+            start_line = int(rng.get("start_line") or 1)
+            end_line = int(rng.get("end_line") or start_line)
+            if end_line < start_line:
+                end_line = start_line
+            entry: dict[str, Any] = {"start_line": start_line, "end_line": end_line}
+            if rng.get("content_hash"):
+                entry["content_hash"] = str(rng["content_hash"])
+            ranges_out.append(entry)
+        conv: dict[str, Any] = {
+            "contributor": {
+                "type": "ai",
+                "model_id": str(item.get("model_id") or model or "").strip(),
+            },
+            "ranges": ranges_out,
+        }
+        if conversation_url:
+            conv["url"] = conversation_url
+        out.append({"path": path, "conversations": [conv]})
+    return out
 
 
 def _redact(text: str) -> str:
@@ -52,6 +92,7 @@ def record_agent_trace(
     run_id: int | None = None,
     ticket_id: int | None = None,
     origin: str = "",
+    file_attributions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Append one redacted Agent Trace JSONL record for a completed harness run."""
     folder = str(project_folder or "").strip()
@@ -79,6 +120,13 @@ def record_agent_trace(
         "visual_receipts": list(visual_receipts or []),
         "action_timings": list(action_timings or []),
     }
+    if file_attributions:
+        record["rfc_version"] = AGENT_TRACE_RFC_VERSION
+        record["files"] = build_rfc_010_trace_files(
+            file_attributions,
+            model=str(model or "").strip(),
+            conversation_url=f"decisions://run/{run_id}" if run_id is not None else "",
+        )
     try:
         path = trace_log_path(folder)
         with open(path, "a", encoding="utf-8") as fh:

@@ -49,6 +49,9 @@ class StreamableSdkSession:
         self._url = url
         self._headers = dict(headers or {})
         self._protocol = (protocol or "").strip()
+        if self._protocol and not any(k.lower() == "mcp-protocol-version" for k in self._headers):
+            # SEP-2243: advertise negotiated protocol version on streamable HTTP requests.
+            self._headers["MCP-Protocol-Version"] = self._protocol
         self._loop = asyncio.new_event_loop()
         self._thread: threading.Thread | None = None
         self._stop_evt: asyncio.Event | None = None
@@ -144,7 +147,15 @@ class StreamableSdkSession:
                             "inputSchema": getattr(t, "inputSchema", {}) or {},
                         }
                     )
-            return {"tools": tools_out}
+            out: dict[str, Any] = {"tools": tools_out}
+            meta = getattr(res, "meta", None)
+            if meta is None and hasattr(res, "model_dump"):
+                dumped = res.model_dump(mode="json", by_alias=True)
+                if isinstance(dumped, dict):
+                    meta = dumped.get("_meta")
+            if isinstance(meta, dict) and meta:
+                out["_meta"] = dict(meta)
+            return out
 
         fut = asyncio.run_coroutine_threadsafe(_run(), self._loop)
         return fut.result(timeout=timeout)

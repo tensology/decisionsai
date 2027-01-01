@@ -55,7 +55,7 @@ The Oracle is a small floating desktop avatar that stays above your windows. It 
 - Right-click the Oracle to toggle **Basejump Live**, switch listening modes, or open **Agents**, **Development**, **Settings**, **Mermaid History**, and **About DecisionsAI**.
 - Customize 12 commercially viable avatars and Oracle skins, voices, shortcuts, and audio devices in **Settings**, or create your own custom avatars using **OpenAI's Astra**, **Kie.ai**, and **Kling**.
 
-![The DecisionsAI Skins picker showing Oracle, Hayley, Zuck, Frankie, and the refreshed commercial avatar lineup](assets/readme/avatar.webp)
+![The DecisionsAI Skins picker showing Oracle, Mist, Hayley, Zuck, Frankie, and the 6-column commercial avatar lineup](assets/readme/avatar.webp)
 
 ## Basejump Live
 
@@ -87,7 +87,7 @@ Quick questions stay in **Agents**. Larger software and media projects belong in
 | **Cutroom & Lepton** | Built-in 60fps AI video studio with NLE timeline, waveforms, voiceovers, auto-transcription, Lepton routing, Blender 3D layers, and WYSIWYG export |
 | **Reports** | Review time entries, calendar blocks, file changes, and verification results |
 
-![The Development workspace showing live threads, humanized date badges, and the sticky Overview card](assets/readme/development.webp)
+![The Development workspace showing the 2x2 sidebar, live threads, humanized date badges, and the sticky Overview card](assets/readme/development.webp)
 
 ## The Mobile Remote Control
 
@@ -221,7 +221,7 @@ Read the current [Privacy Policy](https://decisions.tensology.com/privacy) and [
 
 ## About DecisionsAI
 
-![About DecisionsAI on macOS, showing version 2.10.2 and the Local is Lekker llama artwork](assets/readme/about.webp)
+![About DecisionsAI on macOS, showing version 2.12.1 and the Local is Lekker llama artwork](assets/readme/about.webp)
 
 ## Contributing
 

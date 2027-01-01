@@ -42,10 +42,13 @@ def get_openai_models(api_key: str):
             date_pattern = re.compile(r'-\d{4}-?\d{2}-?\d{2}$')
 
             chat_models = []
+            shutdown_dates: dict[str, str] = {}
             for model in all_models:
                 model_id = model.get('id', '')
                 if not model_id:
                     continue
+                if model.get('shutdown_date'):
+                    shutdown_dates[model_id] = str(model['shutdown_date'])
 
                 from distr.core.openai_s2s import is_openai_s2s_model
 
@@ -121,13 +124,21 @@ def get_openai_models(api_key: str):
                 display_name = _format_openai_model_name(model_id)
                 is_img_gen = ml.startswith(('gpt-image-', 'dall-e-'))
                 is_vision = ml.startswith(('gpt-6', 'gpt-5', 'gpt-4o', 'gpt-4.1', 'o4', 'o5', 'astra')) or 'vision' in ml
-                models.append({
+                entry = {
                     'id': model_id,
                     'name': display_name,
                     'supports_tools': not is_img_gen,
                     'input_modalities': ['text', 'image'] if (is_vision or is_img_gen) else ['text'],
                     'output_modalities': ['image'] if is_img_gen else ['text'],
-                })
+                }
+                if model_id in shutdown_dates:
+                    entry['shutdown_date'] = shutdown_dates[model_id]
+                    logger.warning(
+                        "OpenAI model %s reports upcoming shutdown_date=%s",
+                        model_id,
+                        shutdown_dates[model_id],
+                    )
+                models.append(entry)
 
             logger.info(f"Found {len(models)} OpenAI chat models (filtered from {len(all_models)} total)")
             return models

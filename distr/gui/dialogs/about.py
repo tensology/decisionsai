@@ -209,13 +209,13 @@ def _embed_browser_with_back(tab_layout: QtWidgets.QVBoxLayout, browser: QtWidge
 
     nav = QtWidgets.QWidget()
     nav.setStyleSheet(f"background-color: {_TAB_PANEL_BG};")
+    nav.setVisible(False)
     nav_layout = QtWidgets.QHBoxLayout(nav)
     nav_layout.setContentsMargins(12, 8, 12, 0)
     nav_layout.setSpacing(8)
 
     back_button = QtWidgets.QPushButton("Back")
     back_button.setFixedWidth(72)
-    back_button.setVisible(False)
     back_button.setStyleSheet("""
         QPushButton {
             background-color: #2a3a4c;
@@ -234,7 +234,7 @@ def _embed_browser_with_back(tab_layout: QtWidgets.QVBoxLayout, browser: QtWidge
         }
     """)
     back_button.clicked.connect(browser.backward)
-    browser.backwardAvailable.connect(back_button.setVisible)
+    browser.backwardAvailable.connect(nav.setVisible)
     browser.backwardAvailable.connect(back_button.setEnabled)
 
     nav_layout.addWidget(back_button)
@@ -302,6 +302,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setWindowTitle(_tr("About DecisionsAI"))
         self.setMinimumSize(1000, 650)
+        self.resize(1160, 650)
         self.setStyleSheet("""
             QMainWindow, QWidget {
                 background-color: #0f1a2c;
@@ -563,6 +564,7 @@ class AboutWindow(QtWidgets.QMainWindow):
             about_content.setHtml(_wrap_tab_html(
                 "".join(_html_paragraph(escape(paragraph)) for paragraph in paragraphs), direction
             ))
+            about_content.verticalScrollBar().setValue(0)
 
             localized = project_root / "distr" / "core" / "locales" / lang / "CHANGELOG.md"
             changelog_path = localized if localized.is_file() else project_root / "CHANGELOG.md"

@@ -27,6 +27,73 @@ logger = logging.getLogger(__name__)
 _REFRESH_FAILURE_BACKOFF = timedelta(minutes=15)
 GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
+# Google Workspace AI Tools Addendum (effective 2027-02-01):
+# AI agents must route Workspace/Gmail access via Google hosted MCP servers or
+# Workspace CLI rather than direct REST APIs, and cap Workspace-derived
+# embeddings/profiles to 30 days retention.
+WORKSPACE_AI_MANDATE_DATE = "2027-02-01"
+WORKSPACE_EMBEDDING_RETENTION_DAYS = 30
+WORKSPACE_AGENT_TRANSPORT_MODES = frozenset({"mcp", "cli", "rest"})
+
+
+def resolve_workspace_agent_transport(override: str | None = None) -> str:
+    """Resolve the active transport mode ('mcp', 'cli', or legacy 'rest')."""
+    raw = str(override or os.environ.get("DECISIONSAI_WORKSPACE_AGENT_TRANSPORT") or "").strip().lower()
+    if raw in WORKSPACE_AGENT_TRANSPORT_MODES:
+        return raw
+    if os.environ.get("GOOGLE_WORKSPACE_MCP_URL", "").strip():
+        return "mcp"
+    return "rest"
+
+
+def workspace_retention_cutoff(
+    now: Optional[datetime] = None,
+    *,
+    max_days: int = WORKSPACE_EMBEDDING_RETENTION_DAYS,
+) -> datetime:
+    """Return the earliest UTC timestamp allowed for Workspace-derived embeddings/profiles."""
+    ref = now if now is not None else datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    days = min(max(1, int(max_days)), WORKSPACE_EMBEDDING_RETENTION_DAYS)
+    return ref - timedelta(days=days)
+
+
+def is_within_workspace_retention(
+    created_at: datetime,
+    *,
+    now: Optional[datetime] = None,
+) -> bool:
+    """Return True if a Workspace-derived embedding/profile is within the 30-day cap."""
+    ts = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=timezone.utc)
+    return ts >= workspace_retention_cutoff(now=now)
+
+
+def warn_if_direct_workspace_rest(
+    endpoint: str,
+    *,
+    caller: str = "agent",
+    now: Optional[datetime] = None,
+) -> bool:
+    """Warn when an AI agent path calls direct Google Workspace REST APIs."""
+    if str(caller or "").strip().lower() != "agent":
+        return False
+    if resolve_workspace_agent_transport() != "rest":
+        return False
+    ref = now if now is not None else datetime.now(timezone.utc)
+    mandate_dt = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    status = "violates" if ref >= mandate_dt else "approaches"
+    logger.warning(
+        "Direct Google Workspace REST call (%s) %s the %s AI Tools Addendum; "
+        "set DECISIONSAI_WORKSPACE_AGENT_TRANSPORT=mcp or configure GOOGLE_WORKSPACE_MCP_URL.",
+        endpoint,
+        status,
+        WORKSPACE_AI_MANDATE_DATE,
+    )
+    return True
+
 
 class GmailReplyPreparationError(ValueError):
     """A Gmail reply could not be constructed before any send request."""

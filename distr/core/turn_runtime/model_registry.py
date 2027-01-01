@@ -82,6 +82,7 @@ def create_native_model_adapter(
                 model=model,
                 settings=settings,
                 client=client,
+                reasoning_effort=reasoning_effort,
             )
         )
     raise ValueError(f"Unsupported native model provider: {provider}")
