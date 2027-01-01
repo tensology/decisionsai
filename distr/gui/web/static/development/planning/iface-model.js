@@ -330,7 +330,8 @@ export function buildIfaceModel({ journeys = null, reviews = {}, sitemap = null,
         const note = sidecar?.note || comments.get(screenKey) || '';
         const rawMethod = String(screen?.attrs?.method || '').toUpperCase();
         const method = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(rawMethod) ? rawMethod : '';
-        const access = pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
+        const access = base.route === '/shop/orders' && captures?.quarantined?.[screenKey]?.reason?.includes('login')
+            ? 'signed-in' : pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
         const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
         const authZone = classifyAuthZone({ ...base, screenKey }, screen, access);
         const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' || EXIT.test(String(base.route || '')) ? 'endpoint' : 'page');

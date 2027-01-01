@@ -1309,6 +1309,8 @@ def interface_thumbnails(workspace_id: int, folder: str, root_path: str = "") ->
                     from distr.core.planning.open_pencil_sync import scene_revision_envelope
                     scene_obj = json.loads(scene_path.read_text(encoding="utf-8"))
                     env = scene_revision_envelope(scene_obj, screen_id=name, scene_path=scene_path.name)
+                    if scene_obj.get("document", {}).get("renderer") == "measured-v1":
+                        entry["renderer"] = "measured-v1"
                     entry["revision"] = env["revision"]
                     entry["digest"] = env["digest"]
                 except (OSError, ValueError, TypeError, json.JSONDecodeError):

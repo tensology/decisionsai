@@ -49,6 +49,7 @@ export function artboardFor(scene, device = 'desktop') {
 
 export function ensureArtboard(scene, device) {
     const next = clone(scene);
+    if (next.document?.renderer === 'measured-v1') return next;
     const frames = framesOf(next);
     if (!frames.length) return next;
     if (device === 'phone' && !frames.some(frame => frame.artboard === 'phone')) {
@@ -235,6 +236,22 @@ function resolveSize(value, tokens) {
     return Number.isFinite(n) ? n : null;
 }
 
+function textTargets(scene, node, device) {
+    if (scene.document?.renderer !== 'measured-v1' || node?.type !== 'TEXT') return [];
+    if (!node.id || node.id.startsWith('layer-')) return [node];
+    const current = scene.document.pages.find(page => page.frames.includes(artboardFor(scene, device)));
+    if (!current?.role) return [node];
+    return scene.document.pages.filter(page => page.role === current.role)
+        .flatMap(page => page.frames[0]?.children || [])
+        .filter(other => other.id === node.id && other.type === node.type && other.characters === node.characters);
+}
+
+function inspectorColour(node) {
+    const value = safeColour(String(node?.color || node?.fills?.[0]?.color || ''));
+    const rgb = value?.match(/^rgb\((\d+), *(\d+), *(\d+)\)$/);
+    return rgb ? '#' + rgb.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('') : value || '#ffffff';
+}
+
 export function applyNodeProps(scene, ids, props = {}, { device = 'desktop', tokens = {} } = {}) {
     const next = clone(scene);
     const { byId, parentOf } = indexFor(next, device);
@@ -246,11 +263,20 @@ export function applyNodeProps(scene, ids, props = {}, { device = 'desktop', tok
         }
         if (props.placeholder !== undefined) {
             node.placeholder = String(props.placeholder ?? '').trim();
+            if (node.binding === 'orders.search_query') {
+                for (const page of next.document.pages) {
+                    for (const sibling of page.frames[0].children) {
+                        if (sibling.binding === node.binding) sibling.placeholder = node.placeholder;
+                    }
+                }
+            }
         }
         if (props.fill !== undefined) {
             const color = resolveColour(props.fill, tokens);
             if (color) {
-                node.fills = [{ type: 'SOLID', color }];
+                const targets = textTargets(next, node, device);
+                if (targets.length) targets.forEach(target => { target.color = color; });
+                else node.fills = [{ type: 'SOLID', color }];
                 if (typeof props.fill === 'object' || String(props.fill).startsWith('token:')) {
                     node.themeBindings = { ...(node.themeBindings || {}), fill: props.fill };
                 }
@@ -508,9 +534,10 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
     if (!surface) return null;
     let history = createSceneHistory(scene);
     let currentRevision = Number(revision || 1);
+    let actualSize = false;
     let selected = new Set();
     let activeId = null;
-    let device = 'desktop';
+    let device = surface.clientWidth < 540 && scene.document?.renderer === 'measured-v1' ? 'phone' : 'desktop';
     let status = '';
     let busy = false;
 
@@ -540,10 +567,23 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             .ope-node-text{display:flex;align-items:center;width:100%;height:100%;white-space:pre-wrap;overflow:hidden}
             .ope-handle{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;border:1px solid #2f6fed;background:#fff;cursor:nwse-resize;z-index:5}
             .ope-inline-text{position:fixed;z-index:99999;border:2px solid #2f6fed;border-radius:6px;padding:4px 6px;background:#fff;color:#0f172a;font:600 13px/1.3 Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3)}
-            .ope-field{display:grid;gap:4px;margin-bottom:8px}.ope-field span{font-size:11px;color:#aeb6cf}
+            .ope-field[hidden]{display:none}.ope-field{display:grid;gap:4px;margin-bottom:8px}.ope-field span{font-size:11px;color:#aeb6cf}
             .ope-field input,.ope-field select{width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.16);border-radius:6px;background:#0d1120;color:#e8ebf5;padding:5px 7px;font:12px inherit}
             .ope-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}.ope-buttons{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
             .ope-hint{font-size:11px;color:#98a2c0;margin:0 0 10px}
+            .ope-topbar{flex-wrap:wrap}.ope-topbar .ope-buttons{margin:0}
+            @container (max-width:820px){
+                .ope-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,1fr) 190px}
+                .ope-layers{display:none}.ope-inspector{grid-row:2}.ope-stage{grid-row:1}
+                .ope-topbar strong{display:none}.ope-topbar{gap:5px}.ope-status{max-width:180px}
+            }
+            .ope-editor{container-type:inline-size}
+            .ope-tree-row span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+            @container (max-width:540px){
+                .ope-stage{padding:12px}.ope-topbar .ope-buttons{gap:3px}
+                .ope-body{grid-template-rows:minmax(270px,1fr) 218px}
+                .ope-topbar button{padding:6px}
+            }
         </style>
         <header class="ope-topbar">
             <strong>Page editor</strong>
@@ -555,6 +595,7 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
                 <button type="button" data-ope-undo disabled>Undo</button>
                 <button type="button" data-ope-redo disabled>Redo</button>
             </div>
+            <button type="button" data-ope-scale>Actual size</button>
             <span class="ope-spacer"></span>
             <span class="ope-status" role="status" data-ope-status></span>
             <button type="button" class="primary" data-ope-save>Save</button>
@@ -664,6 +705,9 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
         canvas.style.width = `${width}px`;
         canvas.style.height = `${height}px`;
         canvas.style.background = fillOf(active) === 'transparent' ? '#ffffff' : fillOf(active);
+        const stageW = Math.max(240, (canvas.parentElement?.clientWidth || 0) - (surface.clientWidth <= 540 ? 24 : 48));
+        const fitScale = !actualSize && width > stageW ? Math.max(0.18, Math.min(1, stageW / width)) : 1;
+        canvas.style.zoom = String(Number(fitScale.toFixed(3)));
         const index = sceneNodeIndex(active);
         const nodes = [];
         const visit = (node) => {
@@ -673,21 +717,57 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             }
         };
         visit(active);
+        const isDarkOrAccent = (hex) => {
+            const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+            if (!m) return false;
+            const v = parseInt(m[1], 16);
+            const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+            return (0.299 * r + 0.587 * g + 0.114 * b) < 165;
+        };
         const parts = nodes.map(node => {
             const abs = index.absOf.get(node.id) || { x: 0, y: 0, width: 0, height: 0 };
-            const isText = TEXT_TYPES.has(node.type) || Boolean(node.characters);
+            const isPureText = TEXT_TYPES.has(node.type);
+            const isInput = Boolean(node.placeholder) || node.componentKind === 'searchbox' || node.componentKind === 'textbox' || node.componentKind === 'input';
+            const isButton = node.componentKind === 'button';
+            const hasLabel = isPureText || isInput || Boolean(node.characters);
             const selectedCls = selected.has(node.id) ? ' is-selected' : '';
-            const bg = isText ? 'transparent' : fillOf(node);
-            const color = safeColour(String(node.fills?.[0]?.color || '')) || '#0f172a';
-            const border = node.strokes?.[0]?.color ? `border:${num(node.borderWidth, 1)}px solid ${esc(safeColour(node.strokes[0].color) || '#cbd5e1')};` : '';
+            const rawFill = fillOf(node);
+            const bg = isPureText ? 'transparent' : rawFill;
+            const color = isPureText
+                ? (safeColour(String(node.fills?.[0]?.color || '')) || '#0f172a')
+                : (isInput ? '#64748b' : (isDarkOrAccent(rawFill) ? '#ffffff' : '#0f172a'));
+            const explicitStroke = node.strokes?.[0]?.color ? `border:${num(node.borderWidth, 1)}px solid ${esc(safeColour(node.strokes[0].color) || '#cbd5e1')};` : '';
+            const defaultBorder = !explicitStroke && (isInput || isButton || node.id === 'orders-card') ? 'border:1px solid #cbd5e1;' : '';
+            const border = explicitStroke || defaultBorder;
+            const padPx = isInput ? '0 12px' : (isButton ? '0 10px' : `${num(node.padding)}px`);
+            const justify = isButton ? 'center' : 'flex-start';
             const style = `left:${abs.x}px;top:${abs.y}px;width:${abs.width}px;height:${abs.height}px;background:${esc(bg)};${border}border-radius:${num(node.cornerRadius)}px;font-size:${num(node.fontSize, 14)}px;font-weight:${esc(node.fontWeight || 400)};`;
-            const label = isText
-                ? `<span class="ope-node-text" style="color:${esc(color)};justify-content:flex-start;padding:${num(node.padding)}px">${esc(node.characters || node.name || '')}</span>`
+            const displayText = isInput ? (node.placeholder || node.characters || '') : (node.characters || node.name || '');
+            const label = hasLabel
+                ? `<span class="ope-node-text" style="color:${esc(color)};justify-content:${justify};padding:${padPx}">${esc(displayText)}</span>`
                 : '';
             const handle = selected.size === 1 && selected.has(node.id) ? '<i class="ope-handle" data-ope-resize="se" aria-hidden="true"></i>' : '';
             return `<div class="ope-node${selectedCls}" data-node-id="${esc(node.id)}" data-node-type="${esc(node.type || '')}" style="${style}">${label}${handle}</div>`;
         });
         canvas.innerHTML = parts.join('');
+        if (active.assets) nodes.forEach((node,i) => {
+            const el = canvas.children[i];
+            const asset = active.assets[node.asset];
+            const label = el.querySelector('.ope-node-text');
+            const edges = ['Top','Right','Bottom','Left'];
+            Object.assign(el.style, {opacity:node.opacity??1,background:node.fills?.[0]?.color || 'transparent',
+                border:'none',borderRadius:(node.radius || 0)+'px',overflow:node.type==='TEXT'?'visible':'hidden'});
+            if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(asset)) {
+                el.style.backgroundImage = 'url('+asset+')';
+                el.style.backgroundSize = node.repeat ? 'auto' : '100% 100%';
+            }
+            node.borders?.forEach((b,j)=>el.style['border'+edges[j]]=b);
+            if(label) Object.assign(label.style,{fontFamily:node.fontFamily || 'Arial',
+                fontWeight:node.fontWeight || 400,fontSize:(node.fontSize||14)+'px',
+                letterSpacing:(node.letterSpacing||0)+'px',textDecoration:node.decoration || 'none',
+                textTransform:node.transform || 'none',whiteSpace:node.type==='TEXT' && node.height>1.8*node.fontSize?'normal':'pre',overflow:'visible',
+                color:node.color||'#222',padding:node.placeholder?'0 0 0 '+(node.paddingLeft??13)+'px':'0'});
+        });
     }
 
     function renderInspector() {
@@ -697,15 +777,19 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
         selectionEl.textContent = ids.length > 1 ? `${ids.length} layers selected` : (node ? nodeName(node) : 'Select a layer');
         if (sharedImpactEl) {
             const impact = sharedEditImpact(history.scene, ids, { device });
-            sharedImpactEl.textContent = impact.message;
-            sharedImpactEl.hidden = !impact.shared;
+            const sharedSearch = node?.binding === 'orders.search_query';
+            const count = textTargets(history.scene, node, device).length;
+            sharedImpactEl.textContent = count > 1 ? `Text colour applies to ${count} matching views for this role.` : sharedSearch ? 'Placeholder applies to all customer states on desktop and phone.' : impact.message;
+            sharedImpactEl.hidden = !impact.shared && !sharedSearch && count < 2;
         }
         for (const input of propInputs) {
             const key = input.dataset.opeProp;
             input.disabled = !node && ids.length === 0;
+            input.closest('label').hidden = key === 'text' && node?.componentKind === 'searchbox'
+                || key === 'placeholder' && node?.componentKind !== 'searchbox' && node?.placeholder === undefined;
             if (key === 'text') input.value = node?.characters || node?.name || '';
             else if (key === 'placeholder') input.value = node?.placeholder || '';
-            else if (key === 'fill') input.value = safeColour(String(node?.fills?.[0]?.color || '')) || '#ffffff';
+            else if (key === 'fill') input.value = inspectorColour(node);
             else if (key === 'border') input.value = safeColour(String(node?.strokes?.[0]?.color || '')) || '#cbd5e1';
             else if (key === 'borderWidth') input.value = String(node?.borderWidth ?? '');
             else if (key === 'radius') input.value = String(node?.cornerRadius ?? '');
@@ -779,8 +863,8 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
     canvas.addEventListener('pointermove', (event) => {
         if (!drag) return;
         if (drag.mode === 'resize') {
-            const dx = event.clientX - drag.startX;
-            const dy = event.clientY - drag.startY;
+            const dx = (event.clientX - drag.startX) / Number(canvas.style.zoom || 1);
+            const dy = (event.clientY - drag.startY) / Number(canvas.style.zoom || 1);
             const handle = canvas.querySelector(`[data-node-id="${CSS.escape(drag.id)}"] [data-ope-resize]`);
             if (handle) handle.style.transform = `translate(${dx}px, ${dy}px)`;
             return;
@@ -792,14 +876,14 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
         const active = drag;
         drag = null;
         if (active.mode === 'resize') {
-            const dx = event.clientX - active.startX;
-            const dy = event.clientY - active.startY;
+            const dx = (event.clientX - active.startX) / Number(canvas.style.zoom || 1);
+            const dy = (event.clientY - active.startY) / Number(canvas.style.zoom || 1);
             if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { render(); return; }
             commit(resizeNode(history.scene, active.id, { width: active.width + dx, height: active.height + dy }, { device }));
             return;
         }
-        const dx = event.clientX - active.startX;
-        const dy = event.clientY - active.startY;
+        const dx = (event.clientX - active.startX) / Number(canvas.style.zoom || 1);
+        const dy = (event.clientY - active.startY) / Number(canvas.style.zoom || 1);
         if (!active.moved || (Math.abs(dx) < 2 && Math.abs(dy) < 2)) return;
         commit(moveNodes(history.scene, active.ids, dx, dy, { device }), 'Moved');
     });
@@ -870,6 +954,7 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             const key = input.dataset.opeProp;
             const value = input.value;
             if (key === 'text') patchSelection({ text: value });
+            else if (key === 'placeholder') patchSelection({ placeholder: value });
             else if (key === 'fill') patchSelection({ fill: value });
             else if (key === 'border') patchSelection({ border: value });
             else patchSelection({ [key]: value === '' ? undefined : Number(value) });
@@ -949,6 +1034,12 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             busy = false;
             renderInspector();
         }
+    };
+    const scaleButton = root.querySelector('[data-ope-scale]');
+    scaleButton.onclick = () => {
+        actualSize = !actualSize;
+        scaleButton.textContent = actualSize ? 'Fit' : 'Actual size';
+        renderCanvas();
     };
     root.querySelector('[data-ope-close]').onclick = () => onClose(history.scene);
 

@@ -1,3 +1,4 @@
+import { mountMeasuredCompare } from './measured-compare.js';
 import { createConversationContext, fetchBuildSceneRef } from './conversation-context.js?v=20270115-ratchet1';
 import { scanWarnings, rebuildStatusHtml, startRebuildProgress as startRebuildProgressView, paintRebuildPercent as paintRebuildPercentView, concretePageRoute, mountShotEye as mountShotEyeView, shotSlug, matchSavedShot } from './conversation-rebuild.js?v=20270115-ratchet1';
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
@@ -2511,7 +2512,7 @@ export function createPlanConversation(host, root) {
                         <button type="button" data-layer="compare" aria-pressed="${activeLayer === 'compare'}">Compare</button>
                         <button type="button" data-layer="design" aria-pressed="${activeLayer === 'design'}">Edit</button>
                         <button type="button" data-layer="frac" aria-pressed="${activeLayer === 'frac'}">FRAC${pageFracCount ? ` (${pageFracCount})` : ''}</button>
-                    </div>${liveToolsHtml}<button type="button" class="header-button plan-send-build-btn" data-page-send-build title="Create a Development ticket with this page's stencil, specs, and FRAC">Send to Build</button>`;
+                    </div>${liveToolsHtml}<button type="button" class="header-button plan-send-build-btn" data-page-send-build title="Send this saved Pencil revision to Development">Send to Build</button>`;
                     toolbar.append(leftGroup, rightGroup);
                     panel.insertBefore(toolbar, preview);
                     if (item.item_type === 'reviewed_stencil') {
@@ -2531,13 +2532,16 @@ export function createPlanConversation(host, root) {
                         if (pageMeta.note) { const note = document.createElement('p'); note.className = 'plan-node-strip-note'; note.textContent = pageMeta.note; strip.append(note); }
                         panel.insertBefore(strip, preview);
                     }
+                    const mayLeaveEditor = () => !preview.querySelector('.plan-pen-inline-host')?.pencil?.dirty
+                        || window.confirm('Discard unsaved Pencil changes?');
                     function returnToMap() {
+                        if (!mayLeaveEditor()) return;
                         delete session.openPage[item.id];
                         renderArtifacts(session);
                     }
                     toolbar.querySelector('[data-iface-back]')?.addEventListener('click', () => returnToMap());
                     toolbar.querySelectorAll('[data-layer]').forEach(button => {
-                        button.onclick = () => { session.pageLayers[item.id] = button.dataset.layer; renderArtifacts(session); };
+                        button.onclick = () => { if (!mayLeaveEditor()) return; session.pageLayers[item.id] = button.dataset.layer; renderArtifacts(session); };
                     });
                     toolbar.querySelector('[data-page-send-build]')?.addEventListener('click', async (ev) => {
                         const btn = ev.currentTarget;
@@ -2551,21 +2555,25 @@ export function createPlanConversation(host, root) {
                             const fracBlock = fracs.length
                                 ? `\n\n## Linked FRAC Requirements\n${fracs.map((f) => `- **${f.id}** ${f.title}`).join('\n')}`
                                 : '';
-                            const probed = screenKey ? session.probedStencils?.[screenKey] : null;
-                            const stencilText = (session.designerDrafts?.[item.id]?.source || probed?.stencil_source || '').trim();
-                            const changeLines = stencilText.split('\n').filter((ln) => /\b(change=(add|edit|remove)|spec=)/.test(ln));
-                            const changeBlock = changeLines.length
-                                ? `\n\n## Marked Stencil Changes & Agent Instructions\n\`\`\`wire\n${changeLines.slice(0, 40).join('\n')}\n\`\`\``
-                                : '';
-                            const stencilSnippet = stencilText
-                                ? `\n\n## Page Stencil\n\`\`\`wire\n${stencilText.slice(0, 4000)}\n\`\`\``
-                                : '';
+                            const editor = preview.querySelector('.plan-pen-inline-host')?.pencil;
+                            if (editor?.dirty || session.designerDrafts?.[item.id]) {
+                                host.toast?.('Save or discard edits before sending to Build.', 'error');
+                                return;
+                            }
                             const { sceneRef, block: sceneRefBlock } = await fetchBuildSceneRef(api, screenKey ? path(session, `/interface-shots/${encodeURIComponent(screenKey)}/scene-document`) : '', screenKey);
-                            const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${sceneRefBlock}${changeBlock}${fracBlock}${stencilSnippet}`;
-                            const res = await api(path(session, '/build-sitemap-tickets'), {
-                                method: 'POST',
-                                body: { pages: [{ route, label, changeState: changeLines.some((l) => l.includes('change=add')) ? 'new' : 'updating', description, ...(sceneRef || {}) }] },
-                            });
+                            const selectedRevision = editor?.revision || session.workspace.interface_thumbnails?.[screenKey]?.revision;
+                            if (sceneRef && selectedRevision && selectedRevision !== sceneRef.scene_revision) {
+                                host.toast?.('This design changed. Reopen the page before sending to Build.', 'error');
+                                return;
+                            }
+                            if (!sceneRef?.scene_revision || !sceneRef?.scene_digest) { host.toast?.('No saved Pencil design for this page. Save a Pencil design before sending to Build.', 'error'); return; }
+                            const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${sceneRefBlock}${fracBlock}`;
+                            const url = path(session, '/build-sitemap-tickets');
+                            const body = { require_design: true, pages: [{ route, label, changeState: page.attrs?.change === 'add' ? 'new' : 'updating', description, ...sceneRef }] };
+                            const review = await api(url, {method:'POST', body:{...body,preview_only:true}});
+                            if (!review.previews?.length) throw Error('Could not verify the build scope.');
+                            if (!window.confirm('Send this revision to Build?\n\n'+review.previews.join('\n'))) return;
+                            const res = await api(url, {method:'POST',body});
                             const createdTicket = res?.created?.[0] || res?.skipped?.[0] || null;
                             if (createdTicket?.id) {
                                 const msg = res?.created?.length
@@ -2842,6 +2850,12 @@ export function createPlanConversation(host, root) {
                     };
                     return;
                 }
+                if (page && layer === 'compare' && session.workspace.interface_thumbnails?.[screenKey]?.renderer === 'measured-v1') {
+                    ifaceTools?.remove();
+                    mountMeasuredCompare(preview, panel.querySelector('.plan-preview-toolbar .plan-design-viewport'),
+                        '/api'+path(session, '/interface-shots/'+encodeURIComponent(screenKey)), artboard);
+                    return;
+                }
                 if (page && layer === 'compare') {
                     if (ifaceTools) ifaceTools.remove();
                     const loadingStencil = Boolean(screenKey && (session.probedStencilLoading?.[screenKey] || (allowProbe && !probed)));
@@ -3044,8 +3058,14 @@ export function createPlanConversation(host, root) {
                         item, pageIndex: screens.indexOf(page), draft, assets: previewAssets, artboard,
                         stencilBase: session.workspace.stencil_base,
                         fracText: fracItem?.content || '',
-                        workspaceId: session.workspace?.id,
+                        workspaceId: session.workspace?.id, screenId: screenKey || '',
                         baseUrl: '/api',
+                        onSceneClose: () => panel.querySelector('[data-iface-back]')?.click(),
+                        onSceneSaved: (scene, revision, res) => {
+                            const thumbs = session.workspace.interface_thumbnails ||= {};
+                            thumbs[screenKey] = {source:'scene',status:'ready',renderer:scene.document.renderer,revision,digest:res.digest,key:res.digest,
+                                src:'/api'+path(session, '/pencil-thumb/'+encodeURIComponent(screenKey))+'?v='+res.digest};
+                        },
                         onAskAi: ({ node, subtree, pageLabel, route }) => {
                             const chatInput = root.querySelector('#plan-language-input');
                             if (!chatInput) return;

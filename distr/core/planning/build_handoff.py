@@ -308,3 +308,90 @@ def advance_handoff_stage(
     return next_rec
 
 
+
+
+def freeze_design_page(workspace_id, page, *, base=None):
+    """Resolve the authoritative workspace file before deduplication or ticket creation."""
+    from .open_pencil_sync import workspace_scene_document
+    from .measured_scene import render
+
+    sid = str(page.get("screen_id") or "").strip()
+    if not sid or type(page.get("scene_revision")) is not int or not page.get("scene_digest"):
+        raise ValueError("Save a Pencil design before sending to Build.")
+    saved = workspace_scene_document(workspace_id, sid)
+    doc = saved["scene"]["document"]
+    route = str(page.get("route") or "").strip()
+    if (saved["revision"] != page["scene_revision"] or saved["digest"] != page["scene_digest"]
+            or doc.get("screen_id", sid) != sid or doc.get("route", route) != route):
+        raise ValueError("Changed base or wrong page. Reload the saved design.")
+    result = {**page, "scene_path": saved["scene_path"]}
+    result.pop("frozen_intent", None)
+    from .visual_changes import describe, visual_changes
+    changes = visual_changes(base, saved["scene"]) if base else []
+    if base and not changes:
+        raise ValueError("This revision contains no visual changes.")
+    requirements = describe(changes) if changes else [f"Implement the full saved design for {route}."]
+    extra = {"changes": changes, "base_revision": (base or {}).get("revision")}
+    if route.rstrip("/") != "/shop/orders":
+        result["description"] = "\n".join(requirements) + "\n" + str(page.get("description", ""))
+        result["frozen_intent"] = sanitize_worker_context(extra)
+        return result
+    if sid != "orders" or doc.get("renderer") != "measured-v1" or doc.get("route") != route:
+        raise ValueError("Capture the Orders page before building.")
+    variants = {(p["state"], p["viewport"]): p for p in doc["pages"]}
+    placeholders, assets, actions = set(), set(), set()
+    for state in ("populated", "loading", "empty", "failure", "denied"):
+        for width in (1280, 390):
+            variant = variants.get((state, width))
+            guest = state == "denied"
+            if (not variant or variant.get("role") != ("guest" if guest else "customer")
+                    or variant.get("destination") != ("/login" if guest else route)):
+                raise ValueError("Missing Orders state or wrong role.")
+            frame = variant["frames"][0]
+            render(frame)
+            nodes = frame["children"]
+            if not guest:
+                fields = [n for n in nodes if n.get("binding") == "orders.search_query"]
+                if len(fields) != 1 or not fields[0].get("placeholder"):
+                    raise ValueError("Resolve the Orders search field.")
+                placeholders.add(fields[0]["placeholder"])
+            for node in nodes:
+                if node.get("asset"):
+                    assets.add(variant["id"] + "/" + node["asset"])
+                if node.get("action"):
+                    actions.add(node["action"])
+    if len(placeholders) != 1:
+        raise ValueError("Resolve conflicting Orders placeholders.")
+    intent = freeze_build_intent(
+        screen_id=sid, route=route, label=doc.get("name", sid), scene_revision=saved["revision"],
+        scene_digest=saved["digest"], scene_path=saved["scene_path"], layer_ids=saved["layer_ids"],
+        roles=["customer", "guest redirected to login"], responsive_layouts=sorted({v for _,v in variants}),
+        entry_links=[{"from":"My Account","to":route}], exit_links=[{"to":a} for a in sorted(actions) if a.startswith("/")],
+        components=sorted({c["layer"] for c in changes}), assets=sorted(assets),
+        events=[{"action":a} for a in sorted(actions)],
+        bindings=sorted({n["binding"] for p in variants.values() for n in p["frames"][0]["children"] if n.get("binding")}),
+        validation=["Unauthenticated visitors must sign in"], requirements=requirements, extra=extra,
+        allowed_files=["frontend/src/pages/shop/orders_list.jsx"],
+        acceptance_checks=["Match the selected design on desktop and phone", "Search, open, return, empty results and PDF download still work"],
+        must_stay_unchanged=["Unselected layers", "Global product search", "navigation", "other files"])
+    result["frozen_intent"] = intent
+    result["description"] = "\n".join([
+        f"Design: {saved['scene_path']} revision {saved['revision']} digest {saved['digest']}.",
+        "Implement only the selected visual changes. Preserve unrelated layers, navigation and global search.",
+        *intent["requirements"], *intent["acceptance_checks"],
+    ])
+    return result
+
+
+def design_base(workspace_id, screen_id, digest=None):
+    """Use the last linked design, retaining edits across intermediate saves."""
+    from .open_pencil_sync import (_workspace_project_root, _scenes_dir, _load_history,
+                                    _validate_screen_id, scene_digest)
+    root, _ = _workspace_project_root(workspace_id)
+    history = _load_history(_scenes_dir(root), _validate_screen_id(screen_id))["undo"]
+    if not digest:
+        return history[-1] if history else None
+    for scene in reversed(history):
+        if scene_digest(scene) == digest:
+            return scene
+    raise ValueError("Previous build revision unavailable. Reconcile design history before sending.")

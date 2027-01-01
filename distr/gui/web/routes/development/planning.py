@@ -557,11 +557,29 @@ def register_routes(router, templates):
         except ValueError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-evidence/{kind}")
+    async def scene_evidence(workspace_id: int, screen_id: str, kind: str, digest: str, state: str, viewport: int):
+        from distr.core.planning.open_pencil_sync import workspace_scene_document
+        if (kind not in {"original", "built"} or viewport not in {390, 1280}
+                or state not in {"populated", "empty", "loading", "failure", "denied"}):
+            return Response(status_code=404)
+        try:
+            saved = await asyncio.to_thread(workspace_scene_document, workspace_id, screen_id)
+        except (LookupError, ValueError):
+            return Response(status_code=404)
+        if digest != saved["digest"]:
+            return Response(status_code=409)
+        folder = Path.home()/".decisions"/"evidence"/"scene-comparison"/str(workspace_id)/screen_id/digest
+        path = folder/kind/f"{state}-{viewport}.png"
+        if not path.is_file():
+            return Response(status_code=404)
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-html")
-    async def plan_interface_shot_scene_html(workspace_id: int, screen_id: str):
+    async def plan_interface_shot_scene_html(workspace_id: int, screen_id: str, state: str = "", viewport: int = 0):
         from distr.core.planning.open_pencil_sync import workspace_scene_html
         try:
-            return JSONResponse(await asyncio.to_thread(workspace_scene_html, workspace_id, screen_id))
+            return JSONResponse(await asyncio.to_thread(workspace_scene_html, workspace_id, screen_id, state, viewport))
         except LookupError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=404)
         except ValueError as exc:
@@ -819,14 +837,41 @@ def register_routes(router, templates):
                     if not backlog:
                         raise ValueError("Board has no Backlog lane.")
 
+                    require_design = bool(payload.get("require_design")) if isinstance(payload, dict) else False
                     created, skipped = [], []
+                    designs = set()
+                    previews = []
+                    preview_only = payload.get("preview_only") is True
                     for page in pages:
+                        if not isinstance(page, dict):
+                            raise ValueError("Invalid page reference.")
                         change_state = str(page.get("changeState") or page.get("change_state") or "unchanged").lower()
                         if change_state not in {"new", "updating"}:
                             continue
                         route = str(page.get("route") or "").strip()
                         label = str(page.get("label") or route or "Page").strip()
                         ext_id = f"plan-page:{workspace_id}:{route or label}"
+                        if require_design or page.get("screen_id") or page.get("scene_digest") or route.rstrip("/") == "/shop/orders":
+                            from distr.core.planning.build_handoff import freeze_design_page, design_base
+                            sid = str(page.get("screen_id") or "")
+                            if not sid or not page.get("scene_digest"):
+                                raise ValueError("Save a design before sending to Build.")
+                            previous = (db.query(KanbanTicket)
+                                .filter(KanbanTicket.source_provider == "plan_sitemap",
+                                        KanbanTicket.source_external_id.startswith(ext_id + ":", autoescape=True),
+                                        KanbanTicket.merged_into_ticket_id.is_(None))
+                                .order_by(KanbanTicket.id.desc()).first())
+                            digest = previous.source_external_id.rsplit(":", 1)[1] if previous else None
+                            retry = digest == page["scene_digest"]
+                            base = None if retry else design_base(workspace_id, sid, digest)
+                            page = freeze_design_page(workspace_id, page, base=base)
+                            previews.append(previous.description if retry else page["description"])
+                            if preview_only:
+                                continue
+                            ext_id += ":" + page["scene_digest"]
+                            designs.add(route)
+                        if preview_only:
+                            raise ValueError("Select a saved design for preview.")
                         existing = (
                             db.query(KanbanTicket)
                             .filter(
@@ -855,8 +900,17 @@ def register_routes(router, templates):
                         db.add(ticket)
                         db.flush()
                         created.append({"id": ticket.id, "title": ticket.title, "route": route, "change_state": change_state})
+                    if preview_only:
+                        return {"previews": previews}
                     db.commit()
-                    return {"success": True, "created": created, "skipped": skipped, "backlog_lane_id": backlog.id}
+                    lane_id = backlog.id
+                from distr.core.kanban.ticket_work_thread import ensure_ticket_work_thread
+                for record in created + skipped:
+                    if record["route"] in designs:
+                        record["thread_id"] = ensure_ticket_work_thread(record["id"])
+                        if not record["thread_id"]:
+                            raise ValueError("Ticket saved but Development thread unavailable. Retry Send to Build.")
+                return {"success": True, "created": created, "skipped": skipped, "backlog_lane_id": lane_id}
 
             return JSONResponse(await asyncio.to_thread(_materialize))
         except LookupError as e:

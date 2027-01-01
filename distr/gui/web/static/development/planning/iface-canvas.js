@@ -207,6 +207,9 @@ export function createIfaceCanvas(opts) {
         if (isShotNode(n) && realShotSrc) {
             return `<img class="iface-shot iface-shot-frame iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(realShotSrc)}"${n.shot?.captured_at ? ` title="Shot frame ${esc(n.shot.captured_at)}"` : ''}>`;
         }
+        if (n.pencil?.source === 'scene' && n.pencil.src) {
+            return `<img class="iface-shot iface-stencil-thumb iface-scene-preview" alt="${esc(n.label)} Pencil design" src="${esc(n.pencil.src)}" draggable="false">`;
+        }
         if (n.outline?.status === 'verified') {
             if (n.outline.src && n.outline.scene)
                 return `<img class="iface-shot iface-stencil-thumb" alt="Editable outline" decoding="async" loading="lazy" draggable="false" data-scene="${esc(n.outline.scene)}" src="${esc(n.outline.src)}">`;
@@ -2278,6 +2281,7 @@ export function createIfaceCanvas(opts) {
     function setShot(key, shot) {
         const node = model.byKey.get(key);
         if (!node || node.lane === 'ajax' || node.lane === 'guidance' || node.kind === 'endpoint') return;
+        if (node.pencil?.source === 'scene' && !isShotNode(node)) return;
         node.shot = { ...(node.shot || {}), ...shot };
         const card = byKeyEl.get(key);
         if (!card) return;

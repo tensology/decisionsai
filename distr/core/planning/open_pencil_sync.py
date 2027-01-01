@@ -363,14 +363,14 @@ def compile_dom_to_pen_scene(
         used_ids.add(cand)
         return cand
 
-    def _build_node(item_idx: int) -> dict[str, Any]:
+    def _build_node(item_idx: int, parent_x: float = 0.0, parent_y: float = 0.0) -> dict[str, Any]:
         info = indexed[item_idx]
         el = info["el"]
         raw_el = raw_by_idx.get(info["idx"], {})
         rect = info["rect"]
         st = el.get("styles") if isinstance(el.get("styles"), dict) else {}
         child_indices = sorted(children_by_parent.get(item_idx, []), key=lambda i: indexed[i]["idx"])
-        child_nodes = [_build_node(ci) for ci in child_indices]
+        child_nodes = [_build_node(ci, rect["x"], rect["y"]) for ci in child_indices]
         tag = str(el.get("tag") or "div").lower()
         role = str(el.get("role") or "").lower()
         node_type = _classify_node_type(tag, role, has_children=bool(child_nodes))
@@ -386,8 +386,8 @@ def compile_dom_to_pen_scene(
             "id": node_id,
             "name": _node_display_name(tag, el.get("text") or raw_el.get("placeholder") or "", role, info["idx"] + 1),
             "type": node_type,
-            "x": rect["x"],
-            "y": rect["y"],
+            "x": round(rect["x"] - parent_x, 2),
+            "y": round(rect["y"] - parent_y, 2),
             "width": rect["w"],
             "height": rect["h"],
             "provenance": provenance,
@@ -1168,6 +1168,13 @@ def render_scene_to_html(
     """Re-render a .pen scene to static HTML using the project's shell, fonts, tokens, assets and responsive rules."""
     doc = scene.get("document") if isinstance(scene.get("document"), dict) else {}
     root = _select_root_frame(scene, state=state, viewport=viewport)
+    if doc.get("renderer") == "measured-v1":
+        from .measured_scene import render
+        if not root or (viewport and root["width"] != viewport) or (state and not any(
+            page["state"] == state and root in page["frames"] for page in doc["pages"]
+        )):
+            raise ValueError("No matching captured state and viewport")
+        return render(root)
     title = _html.escape(str(doc.get("name") or "Page"))
     rev = _scene_revision(scene)
     dig = scene_digest(scene)
@@ -1704,7 +1711,7 @@ def workspace_scene_redo(workspace_id: int, screen_id: str) -> dict[str, Any]:
     return redo_screen_scene(root, screen_id)
 
 
-def workspace_scene_html(workspace_id: int, screen_id: str) -> dict[str, Any]:
+def workspace_scene_html(workspace_id: int, screen_id: str, state=None, viewport=None) -> dict[str, Any]:
     """Re-render the saved screen scene to HTML using project tokens, shell, and responsive rules."""
     from distr.core.planning.iface_shots import _load
 
@@ -1718,7 +1725,10 @@ def workspace_scene_html(workspace_id: int, screen_id: str) -> dict[str, Any]:
     scene = _read_pen_json(scene_path)
     project_id = getattr(project, "id", None)
     asset_base_url = str(getattr(project, "url", "") or getattr(project, "dev_url", "") or "").strip()
-    theme_tokens, _ = _resolve_project_theme_tokens(project_root=root, project_id=project_id)
+    if scene.get("document", {}).get("renderer") == "measured-v1":
+        theme_tokens = {}
+    else:
+        theme_tokens, _ = _resolve_project_theme_tokens(project_root=root, project_id=project_id)
     envelope = scene_revision_envelope(scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
     return {
         "screen_id": sid,
@@ -1727,11 +1737,12 @@ def workspace_scene_html(workspace_id: int, screen_id: str) -> dict[str, Any]:
         "layer_ids": envelope["layer_ids"],
         "scene_path": envelope["scene_path"],
         "theme_tokens": theme_tokens,
+        "height": (_select_root_frame(scene, state=state, viewport=viewport) or {}).get("height"),
         "html": render_scene_to_html(
             scene,
             project_root=root,
             project_id=project_id,
-            asset_base_url=asset_base_url,
+            asset_base_url=asset_base_url, state=state, viewport=viewport,
         ),
     }
 
@@ -2159,6 +2170,9 @@ def outline_scene_from_pen(scene):
 
 def pen_scene_outline_svg(scene):
     """Render a Pencil 2.8 or exported .pen scene through the outline SVG renderer."""
+    if scene.get("document", {}).get("renderer") == "measured-v1":
+        from .measured_scene import render
+        return render(_root_frame_of(scene), svg=True)
     outline = outline_scene_from_pen(scene)
     root = outline["children"][0]
     return outline_svg(outline, float(root.get("height") or 900))

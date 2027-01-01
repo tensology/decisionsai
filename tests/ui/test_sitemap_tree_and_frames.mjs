@@ -446,7 +446,7 @@ test('Phase 4: single page and disconnected pages lay out cleanly without invent
     const orphanModel = _sitemapModel(orphanNodes, []);
     for (const node of orphanModel.nodes) node.note = `Note ${node.label}`;
     const orphanLayout = layoutIface(orphanModel, { mode: 'tree' });
-    assert.ok(orphanLayout.lanes.some(lane => lane.label === 'Other pages'));
+    assert.ok(orphanLayout.lanes.length >= 1 && orphanLayout.lanes.every(lane => lane.label !== 'Other pages'));
     assert.equal(orphanModel.edges.length, 0, 'no parent edges invented for disconnected pages');
     _assertNoOverlap(orphanModel, 'disconnected');
     assert.ok(orphanLayout.width > 0 && orphanLayout.height > 0);

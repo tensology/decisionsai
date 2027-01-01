@@ -116,6 +116,10 @@ scripts/*
 !scripts/capture_states.py
 !scripts/trace_journeys.py
 !scripts/merrypak_journeys.py
+!scripts/orders_layers.js
+!scripts/orders_pilot.py
+!scripts/orders_journey.py
+!scripts/verify_orders_design.py
 !scripts/pencil_outlines.py
 !scripts/pencil_reader.mjs
 !scripts/

@@ -1065,6 +1065,7 @@ export function createShotTimelineHost(ctx) {
                     const name = matchSavedShot(status, node);
                     if (!name) { skipped += 1; continue; }
                     const meta = shots[name];
+                    if (node.pencil?.source === 'scene' || meta?.quarantined || meta?.identity?.valid === false) continue;
                     const href = (meta && meta.thumb) || `${imageUrl(name)}?thumb=1`;
                     const isShot = /^\/shot\//i.test(node.route || '') || /^shot_/i.test(node.screenId || name || '');
                     if (canvas.el.isConnected) {

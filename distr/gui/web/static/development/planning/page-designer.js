@@ -3,6 +3,7 @@ import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLab
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 import { loadLibrary } from './library-panel.js?v=20270114-deterministic1';
 export { mountLivePageStudio } from './live-page-studio.js?v=20270114-openpencil1';
+import { createSceneEditorApi, mountOpenPencilEditor } from './open-pencil-editor.js?v=20270114-openpencil1';
 export { createSceneEditorApi, createSceneHistory, mountOpenPencilEditor, moveNodes, resizeNode, alignNodes, applyNodeProps, addNodeToFrame, deleteNodes, groupNodes, ensureArtboard, artboardFor, snapValue, snapRectToSiblings, selectNode, sceneNodeIndex, rootFrame, cloneScene, SNAP_GRID } from './open-pencil-editor.js?v=20270114-openpencil1';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -75,7 +76,7 @@ export async function standalonePageHTML(source, title, page, assets, stencilBas
     return result.html;
 }
 
-export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, fracText = '', workspaceId = null, baseUrl = '/api', onDraft, onSave, onDiscard, onAskAi }) {
+export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, fracText = '', workspaceId = null, screenId = '', baseUrl = '/api', onDraft, onSave, onDiscard, onAskAi, onSceneSaved = null, onSceneClose = null }) {
     const source = () => draft.source;
     let selection = draft.line;
     const selectedLines = new Set(selection ? [selection] : []);
@@ -84,6 +85,46 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     let scroll = 0;
     let cachedLibrary = null;
     let libraryLoading = false;
+    const cleanScreenId = String(screenId || '').trim();
+    if (workspaceId && cleanScreenId && typeof globalThis.fetch === 'function') {
+        const docUrl = `${baseUrl}/workflows/studio/plan-workspaces/${encodeURIComponent(workspaceId)}/interface-shots/${encodeURIComponent(cleanScreenId)}/scene-document`;
+        globalThis.fetch(docUrl, { credentials: 'same-origin' }).then(async (res) => {
+            if (!surface.isConnected) return;
+            if (!res.ok) {
+                const top = surface.querySelector('.plan-design-top');
+                if (top && !surface.querySelector('[data-no-saved-pen]')) {
+                    const notice = document.createElement('div');
+                    notice.className = 'plan-design-no-scene';
+                    notice.dataset.noSavedPen = '1';
+                    notice.setAttribute('role', 'status');
+                    notice.style.cssText = 'padding:8px 12px;background:rgba(245,158,11,0.14);border-bottom:1px solid rgba(245,158,11,0.35);color:#fde68a;font-size:12px';
+                    notice.textContent = `No saved Pencil design (${cleanScreenId}.pen) for this page yet. Showing wireframe draft; save a Pencil design before sending to Build.`;
+                    top.insertAdjacentElement('afterend', notice);
+                }
+                return;
+            }
+            const loaded = await res.json();
+            if (!surface.isConnected || !loaded?.scene || !surface.querySelector('.plan-designer')) return;
+            const sceneApi = createSceneEditorApi({ baseUrl, workspaceId, screenId: cleanScreenId });
+            const tokens = loaded.scene?.document?.design_tokens || {};
+            surface.innerHTML = '<div class="plan-pen-inline-host" style="height:100%;min-height:560px;display:flex;flex-direction:column"></div>';
+            const hostEl = surface.firstElementChild;
+            hostEl.pencil = mountOpenPencilEditor(hostEl, {
+                scene: loaded.scene,
+                revision: Number(loaded.revision || 1),
+                tokens,
+                api: sceneApi,
+                onSaved: (savedScene, savedRev, savedRes) => {
+                    surface.dispatchEvent(new CustomEvent('decisions:scene-revision-changed', {
+                        bubbles: true,
+                        detail: { workspaceId, screenId: cleanScreenId, revision: savedRev, digest: savedRes?.digest || '' },
+                    }));
+                    onSceneSaved?.(savedScene, savedRev, savedRes);
+                },
+                onClose: () => onSceneClose?.(),
+            });
+        }).catch(() => {});
+    }
     surface.innerHTML = `<section class="plan-designer" aria-label="Page designer">
         <div class="plan-design-top">
             <div class="plan-design-template" hidden>

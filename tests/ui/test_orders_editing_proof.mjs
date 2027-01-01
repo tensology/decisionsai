@@ -193,3 +193,31 @@ test('failed save and stale 409 revision rejection preserve unsaved edits and su
     assert.equal(reloaded.revision, 3);
     assert.equal(sceneNodeIndex(artboardFor(reloaded.scene)).byId.get('orders-search').placeholder, 'Filter orders');
 });
+
+test('measured Orders preserves native phone layout and shares only the order query placeholder', () => {
+    const pages = [1280,390].map(viewport=>({viewport,frames:[{id:'root',width:viewport,children:[
+        {id:'orders-search',binding:'orders.search_query',placeholder:'Before'},
+        {id:'global-search',placeholder:'Products'}
+    ]}]}));
+    const scene = {document:{renderer:'measured-v1',pages}};
+    const next = ensureArtboard(scene,'phone');
+    assert.equal(artboardFor(next,'phone').width,390);
+    assert.equal(next.document.pages[0].frames.length,1);
+    const edited = applyNodeProps(next,['orders-search'],{placeholder:'After'},{device:'phone'});
+    for (const page of edited.document.pages) {
+        assert.deepEqual(page.frames[0].children.map(n=>n.placeholder),['After','Products']);
+    }
+    assert.equal(pages[0].frames[0].children[0].placeholder,'Before');
+});
+
+test('measured text colour follows the same heading across devices within its role', () => {
+    const pages = ['customer','customer','guest'].map((role,i) => ({
+        role, viewport:i ? 390 : 1280,
+        frames:[{id:'frame', children:[{id:'heading', type:'TEXT', characters:'Orders', color:'#000000'}]}],
+    }));
+    const scene = {document:{renderer:'measured-v1', pages}};
+    const next = applyNodeProps(scene, ['heading'], {fill:'#005c91'}, {device:'phone'});
+    assert.deepEqual(next.document.pages.map(p => p.frames[0].children[0].color),
+        ['#005c91','#005c91','#000000']);
+    assert.equal(pages[0].frames[0].children[0].color, '#000000');
+});
