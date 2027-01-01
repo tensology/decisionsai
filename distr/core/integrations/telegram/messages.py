@@ -1560,12 +1560,6 @@ class TelegramMessagesMixin:
                         pass
                 else:
                     missing_files.append(downloaded.name)
-        try:
-            from distr.core.initiative.arrival import record_user_activity
-
-            record_user_activity()
-        except Exception:
-            pass
             if item_input_type == "voice":
                 input_type = "voice"
             if item_source_message_id:
@@ -1577,6 +1571,12 @@ class TelegramMessagesMixin:
                 }
                 if source_message not in source_messages:
                     source_messages.append(source_message)
+        try:
+            from distr.core.initiative.arrival import record_user_activity
+
+            record_user_activity()
+        except Exception:
+            pass
 
         combined = "\n".join(texts) if texts else ""
         has_media = bool(image_paths) or bool(downloaded_files)

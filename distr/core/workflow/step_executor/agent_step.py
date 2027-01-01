@@ -20,27 +20,15 @@ from ._runtime import se as _se
 logger = logging.getLogger("distr.core.workflow.step_executor")
 
 
-def format_expected_outputs_contract(expected_outputs: list[str]) -> str:
+def format_expected_outputs_contract(
+    expected_outputs: list[str],
+    *,
+    known_values: dict | None = None,
+) -> str:
     """Render an explicit, copy-pasteable handoff field contract for workers."""
-    cleaned = [str(item).strip() for item in (expected_outputs or []) if str(item).strip()]
-    if not cleaned:
-        return ""
-    required_names = ", ".join(cleaned)
-    output_contract = "\n".join(
-        f"- {item}: <concise value, artifact reference, or N/A with a ticket-specific reason>"
-        for item in cleaned
-    )
-    skeleton = "\n".join(f"{item}: " for item in cleaned)
-    return (
-        "[REQUIRED NAMED OUTPUTS - DO NOT OMIT]\n"
-        f"{required_names}\n\n"
-        "[EXPECTED OUTPUT CONTRACT]\n"
-        "Return every named field below in your final response. Keep raw logs at their artifact source; "
-        "pass only decisions, evidence, and references.\n"
-        f"{output_contract}\n\n"
-        "[COPY-PASTE HANDOFF SKELETON]\n"
-        f"{skeleton}"
-    )
+    from distr.core.workflow.run_prompts import build_handoff_output_template
+
+    return build_handoff_output_template(expected_outputs, known_values=known_values)
 
 
 class AgentStepMixin:

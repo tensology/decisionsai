@@ -45,7 +45,9 @@ def checkpoint(intake,monkeypatch):
     monkeypatch.setattr('distr.core.workflow.steering_memory.get_session',session)
     monkeypatch.setattr('distr.core.human_engagement.mark_workflow_engagement_answered',lambda *args:None)
     monkeypatch.setattr('distr.core.project_cli_backends.registry.terminate_backend_process',lambda *args,**kwargs:False)
-    chat_id=ensure_development_thread(title='Scoped checkpoint',project_id=ids[0])
+    monkeypatch.setattr('distr.core.workflow.development_threads.get_session',session)
+    monkeypatch.setattr('distr.core.chat.get_session',session)
+    chat_id=ensure_development_thread(title='Scoped checkpoint',project_id=ids[0],_session_provider=session)
     with session() as db:
         workflow=AutoWorkflow(name='Explicit Telegram workflow');db.add(workflow);db.flush()
         steps=[AutoWorkflowStep(workflow_id=workflow.id,name=f'Approval {i}',position=i,status='waiting') for i in range(2)]

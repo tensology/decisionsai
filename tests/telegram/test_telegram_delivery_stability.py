@@ -140,7 +140,7 @@ def test_telegram_delivery_worker_has_no_artificial_post_send_delay():
 
 def test_send_to_telegram_event_reaches_worker_when_socket_disconnected(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=False))
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
 
     app._evt_send_to_telegram({
         "text": "answer",
@@ -157,7 +157,7 @@ def test_send_to_telegram_event_reaches_worker_when_socket_disconnected(monkeypa
 
 def test_whatsapp_origin_response_does_not_reach_telegram_worker(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
 
     app._evt_send_to_telegram({
         "text": "Model request failed while trying to generate a response.",
@@ -172,7 +172,7 @@ def test_whatsapp_origin_response_does_not_reach_telegram_worker(monkeypatch):
 def test_whatsapp_origin_response_does_not_use_pending_remote_context(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(
         "distr.core.integrations.telegram.remote_tts_delivery.resolve_remote_delivery_context",
         lambda manager, data, consume_pending=False: {
@@ -199,7 +199,7 @@ def test_whatsapp_origin_response_does_not_use_pending_remote_context(monkeypatc
 
 def test_explicit_whatsapp_notification_can_force_telegram_delivery(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
 
     event = {
         "text": "Project-linked WhatsApp intake received.",
@@ -215,7 +215,7 @@ def test_explicit_whatsapp_notification_can_force_telegram_delivery(monkeypatch)
 
 def test_explicit_workflow_progress_reaches_telegram_without_voice_provider(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
 
     event = {
         "text": "Pizza House: Step 2 has started.",
@@ -233,7 +233,7 @@ def test_explicit_workflow_progress_reaches_telegram_without_voice_provider(monk
 def test_automation_send_to_telegram_bypasses_remote_delivery(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(
         "distr.core.integrations.telegram.remote_tts_delivery.resolve_remote_delivery_context",
         lambda manager, data, consume_pending=False: {
@@ -263,7 +263,7 @@ def test_automation_send_to_telegram_bypasses_remote_delivery(monkeypatch):
 def test_telegram_voice_reply_stays_in_chat_when_remote_open(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(
         "distr.core.integrations.telegram.remote_tts_delivery.resolve_remote_delivery_context",
         lambda manager, data, consume_pending=False: {
@@ -292,7 +292,7 @@ def test_telegram_voice_reply_stays_in_chat_when_remote_open(monkeypatch):
 def test_remote_voice_reply_uses_remote_instead_of_telegram(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(
         "distr.core.integrations.telegram.remote_tts_delivery.resolve_remote_delivery_context",
         lambda manager, data, consume_pending=False: {
@@ -335,7 +335,7 @@ def test_exact_remote_file_reply_is_delivered_with_or_without_voice(monkeypatch,
     manager._pending_remote_agent_response = current
     manager._send_websocket_message = lambda frame: frames.append(frame) or True
     app = WorkerApp(manager)
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(app, "_record_remote_reply_context", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(app, "_remote_open_pcm_stream", lambda _text: None)
     monkeypatch.setattr(
@@ -364,7 +364,7 @@ def test_exact_remote_file_reply_is_delivered_with_or_without_voice(monkeypatch,
 def test_remote_voice_reply_still_uses_remote_when_no_telegram_input_type(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
-    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("distr.app.events_telegram_mixin.threading.Thread", ImmediateThread)
     monkeypatch.setattr(
         "distr.core.integrations.telegram.remote_tts_delivery.resolve_remote_delivery_context",
         lambda manager, data, consume_pending=False: {
@@ -417,7 +417,7 @@ def test_automation_delivery_payload_requests_telegram(monkeypatch):
     assert queued[0][1]["input_type"] == "automation"
 
 def test_explicit_voice_note_keeps_prebuilt_audio_in_text_response_mode(monkeypatch, tmp_path):
-    import distr.app.events as events
+    import distr.app.events_telegram_mixin as events
 
     audio_path = tmp_path / "voice.wav"
     audio_path.write_bytes(b"RIFFfake")
@@ -442,7 +442,7 @@ def test_explicit_voice_note_keeps_prebuilt_audio_in_text_response_mode(monkeypa
 
 
 def test_saved_status_is_silent_and_never_generates_voice(monkeypatch):
-    import distr.app.events as events
+    import distr.app.events_telegram_mixin as events
     from distr.core.human_engagement import reset_engagement_ledger
     from distr.core.notification_routing import reset_notification_activity
 
@@ -467,7 +467,7 @@ def test_saved_status_is_silent_and_never_generates_voice(monkeypatch):
 
 
 def test_interactive_prompt_is_visible_text_with_buttons_not_voice(monkeypatch):
-    import distr.app.events as events
+    import distr.app.events_telegram_mixin as events
     from distr.core.human_engagement import reset_engagement_ledger
     from distr.core.notification_routing import reset_notification_activity
 
@@ -511,7 +511,7 @@ def test_interactive_prompt_is_visible_text_with_buttons_not_voice(monkeypatch):
 
 
 def test_screenshot_evidence_status_is_silent(monkeypatch):
-    import distr.app.events as events
+    import distr.app.events_telegram_mixin as events
     from distr.core.human_engagement import reset_engagement_ledger
     from distr.core.notification_routing import reset_notification_activity
 

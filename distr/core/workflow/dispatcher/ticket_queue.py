@@ -403,6 +403,7 @@ def start_workflow_ticket_group(
 
     group_refs: List[tuple[int, Dict[str, Any]]] = []
     errors: List[Dict[str, Any]] = []
+    ticket_results: List[Dict[str, Any]] = []
     with _d().get_session() as db:
         workflow = db.query(AutoWorkflow).filter(AutoWorkflow.id == int(workflow_id)).first()
         if not workflow:
@@ -429,6 +430,13 @@ def start_workflow_ticket_group(
                 if mode == "sequential":
                     return {"error": str(exc)}
                 errors.append({"ticket_id": item["ticket_id"], "error": str(exc)})
+                ticket_results.append({
+                    "ticket_id": item["ticket_id"],
+                    "status": "declined",
+                    "run_id": None,
+                    "chat_id": None,
+                    "reason": str(exc),
+                })
         if recorded_requests:
             db.commit()
 
@@ -453,6 +461,13 @@ def start_workflow_ticket_group(
             item = hydrate_ticket_run_ref(ref, int(workflow_id))
         except ValueError as exc:
             errors.append({"ticket_id": ref["ticket_id"], "error": str(exc)})
+            ticket_results.append({
+                "ticket_id": ref["ticket_id"],
+                "status": "declined",
+                "run_id": None,
+                "chat_id": None,
+                "reason": str(exc),
+            })
             continue
         metadata = dict(item["run_metadata"])
         metadata.update(common_metadata)
@@ -478,11 +493,27 @@ def start_workflow_ticket_group(
             _session_provider=_d().get_session,
         )
         if result.get("error"):
-            errors.append({"ticket_id": item["ticket_id"], "error": str(result["error"])})
+            reason_text = str(result["error"])
+            errors.append({"ticket_id": item["ticket_id"], "error": reason_text})
+            ticket_results.append({
+                "ticket_id": item["ticket_id"],
+                "status": "declined",
+                "run_id": None,
+                "chat_id": None,
+                "reason": reason_text,
+            })
         elif result.get("run_id") is None:
+            reason_text = str(result.get("message") or result.get("status") or "Run could not be started")
             errors.append({
                 "ticket_id": item["ticket_id"],
-                "error": str(result.get("message") or result.get("status") or "Run could not be started"),
+                "error": reason_text,
+            })
+            ticket_results.append({
+                "ticket_id": item["ticket_id"],
+                "status": "declined",
+                "run_id": None,
+                "chat_id": None,
+                "reason": reason_text,
             })
         else:
             started.append({
@@ -490,6 +521,21 @@ def start_workflow_ticket_group(
                 "run_id": result.get("run_id"),
                 "chat_id": result.get("chat_id"),
             })
+            ticket_results.append({
+                "ticket_id": item["ticket_id"],
+                "status": "started",
+                "run_id": result.get("run_id"),
+                "chat_id": result.get("chat_id"),
+                "reason": "launched",
+            })
+            for _, queued_ref in chain[1:]:
+                ticket_results.append({
+                    "ticket_id": queued_ref["ticket_id"],
+                    "status": "queued",
+                    "run_id": None,
+                    "chat_id": None,
+                    "reason": f"queued_behind_ticket_{item['ticket_id']}",
+                })
             queued_count += len(chain) - 1
 
     return {
@@ -499,6 +545,7 @@ def start_workflow_ticket_group(
         "ticket_count": len(normalized),
         "started": started,
         "errors": errors,
+        "ticket_results": ticket_results,
         "queued_count": queued_count,
     }
 

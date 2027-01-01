@@ -497,6 +497,24 @@ if __name__ == "__main__":
     else:
         kill_existing_decisions_processes()
         print("Starting Decisions...")
+    _singleton_lock = None
+    if "--skip-kill-existing" not in sys.argv:
+        try:
+            from distr.core.instance_lock import acquire_single_instance_lock
+
+            _singleton_lock = acquire_single_instance_lock(
+                "decisions-app",
+                os.path.expanduser("~/.decisions/run"),
+                activate_file="activate.request",
+                log=print,
+            )
+            if _singleton_lock is None:
+                print("DecisionsAI is already running; activation requested. Exiting cleanly.")
+                raise SystemExit(0)
+        except SystemExit:
+            raise
+        except Exception:
+            pass
     try:
         from distr.core.harness_stack import schedule_harness_stack_setup
 

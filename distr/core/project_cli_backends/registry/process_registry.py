@@ -25,6 +25,10 @@ DEFAULT_BACKEND_ID = "pi"
 _ONE_SHOT_PROCESS_LOCK = threading.RLock()
 _ONE_SHOT_PROCESSES: dict[tuple[int, str, int | None, str | None, int | None], asyncio.subprocess.Process] = {}
 _ONE_SHOT_STOPPING = False
+_WORKER_PGID_LOCK = threading.RLock()
+# Maps (run_id, session_id) -> {pgid: set[member_pids]} so stuck worker trees can
+# be reaped safely without risking PID/PGID reuse kills (VNX dispatch_process_registry pattern).
+_WORKER_PROCESS_GROUPS: dict[tuple[int | None, int | None], dict[int, set[int]]] = {}
 _BACKEND_STATUS_CACHE_LOCK = threading.RLock()
 _BACKEND_STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _BACKEND_STATUS_CACHE_TTL_SECONDS = 30.0
@@ -132,6 +136,149 @@ def _find_oneshot_key(
     return matches[0] if len(matches) == 1 else None
 
 
+def _snapshot_group_members(pgid: int) -> set[int]:
+    """Return member PIDs currently in *pgid* (empty set on failure)."""
+    import subprocess as _subprocess
+
+    if os.name != "posix" or pgid <= 1:
+        return set()
+    try:
+        res = _subprocess.run(
+            ["ps", "-g", str(pgid), "-o", "pid="],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return {int(line.strip()) for line in res.stdout.splitlines() if line.strip().isdigit()}
+    except Exception:
+        return set()
+
+
+def _recorded_member_carries_pgid(pgid: int, member_pids: set[int] | list[int]) -> bool:
+    """Positive evidence guard: True only if a recorded member PID still carries *pgid*."""
+    if os.name != "posix" or pgid <= 1:
+        return False
+    for pid in member_pids:
+        try:
+            if int(pid) > 1 and os.getpgid(int(pid)) == pgid:
+                return True
+        except (ProcessLookupError, OSError, ValueError):
+            continue
+    return False
+
+
+def record_worker_process_group(
+    run_id: int | None,
+    pgid: int,
+    member_pids: list[int] | set[int] | None = None,
+    *,
+    session_id: int | None = None,
+    backend_id: str | None = None,
+) -> None:
+    """Record a worker's process group and member PIDs for reuse-safe teardown."""
+    if os.name != "posix":
+        return
+    try:
+        pgid_int = int(pgid)
+    except (TypeError, ValueError):
+        return
+    if pgid_int <= 1:
+        return
+    members = {int(p) for p in (member_pids or []) if isinstance(p, int) and p > 1}
+    members |= _snapshot_group_members(pgid_int)
+    if not members:
+        return
+    key = (int(run_id) if run_id is not None else None, int(session_id) if session_id is not None else None)
+    with _WORKER_PGID_LOCK:
+        bucket = _WORKER_PROCESS_GROUPS.setdefault(key, {})
+        bucket.setdefault(pgid_int, set()).update(members)
+
+
+def clear_worker_process_group(
+    run_id: int | None,
+    *,
+    session_id: int | None = None,
+    pgid: int | None = None,
+) -> None:
+    """Remove recorded process group entries once a worker finishes cleanly."""
+    run_key = int(run_id) if run_id is not None else None
+    sess_key = int(session_id) if session_id is not None else None
+    with _WORKER_PGID_LOCK:
+        keys = [
+            k for k in list(_WORKER_PROCESS_GROUPS.keys())
+            if (run_key is None or k[0] == run_key) and (sess_key is None or k[1] == sess_key)
+        ]
+        for k in keys:
+            if pgid is None:
+                _WORKER_PROCESS_GROUPS.pop(k, None)
+            else:
+                groups = _WORKER_PROCESS_GROUPS.get(k)
+                if groups:
+                    groups.pop(int(pgid), None)
+                    if not groups:
+                        _WORKER_PROCESS_GROUPS.pop(k, None)
+
+
+def reap_worker_process_groups(
+    run_id: int | None,
+    *,
+    session_ids: list[int] | None = None,
+    grace_seconds: float = 0.3,
+) -> bool:
+    """Terminate recorded process groups for *run_id* / *session_ids* with PID/PGID reuse guard.
+
+    Signals a group only when at least one recorded member PID still carries the recorded PGID.
+    Returns True if at least one live group was signalled.
+    """
+    import signal
+    import time
+
+    if os.name != "posix":
+        return False
+    run_key = int(run_id) if run_id is not None else None
+    sess_set = {int(s) for s in (session_ids or []) if s is not None}
+    to_reap: list[tuple[tuple[int | None, int | None], int, set[int]]] = []
+    with _WORKER_PGID_LOCK:
+        for k, groups in list(_WORKER_PROCESS_GROUPS.items()):
+            matches_run = run_key is not None and k[0] == run_key
+            matches_sess = bool(sess_set) and k[1] in sess_set
+            if matches_run or matches_sess:
+                for pgid, members in list(groups.items()):
+                    to_reap.append((k, pgid, set(members)))
+                _WORKER_PROCESS_GROUPS.pop(k, None)
+
+    reaped_any = False
+    for _, pgid, members in to_reap:
+        if pgid == os.getpgid(os.getpid()):
+            # Never signal our own Decisions server process group.
+            continue
+        if not _recorded_member_carries_pgid(pgid, members):
+            logger.debug(
+                "reap_worker_process_groups: skipping pgid=%s (no recorded member carries pgid)",
+                pgid,
+            )
+            continue
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+            reaped_any = True
+        except ProcessLookupError:
+            continue
+        except OSError:
+            logger.debug("reap_worker_process_groups: SIGTERM failed for pgid=%s", pgid, exc_info=True)
+            continue
+        deadline = time.monotonic() + max(0.05, float(grace_seconds))
+        while time.monotonic() < deadline:
+            if not _recorded_member_carries_pgid(pgid, members):
+                break
+            time.sleep(0.02)
+        if _recorded_member_carries_pgid(pgid, members):
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, OSError):
+                pass
+    return reaped_any
+
+
 def _register_oneshot_process(
     project_id: int,
     backend_id: str,
@@ -146,6 +293,18 @@ def _register_oneshot_process(
             _reg()._ONE_SHOT_PROCESSES[
                 _oneshot_key(project_id, backend_id, board_id, execution_id, execution_kind)
             ] = process
+            pid = getattr(process, "pid", None)
+            if os.name == "posix" and isinstance(pid, int) and pid > 1:
+                try:
+                    pgid = os.getpgid(pid)
+                    if pgid == pid:
+                        run_ref = execution_id if (execution_kind or "").lower() == "workflow" else None
+                        sess_ref = execution_id if (execution_kind or "").lower() != "workflow" else None
+                        record_worker_process_group(
+                            run_ref, pgid, [pid], session_id=sess_ref, backend_id=backend_id
+                        )
+                except (ProcessLookupError, OSError):
+                    pass
             return
     _stop_owned_worker_tree(process)
     raise RuntimeError("Decisions is shutting down.")
@@ -203,6 +362,12 @@ def _clear_oneshot_process(
         if process is not None and current is not process:
             return
         _reg()._ONE_SHOT_PROCESSES.pop(key, None)
+    if execution_id is not None:
+        is_wf = (execution_kind or "").strip().lower() == "workflow"
+        clear_worker_process_group(
+            execution_id if is_wf else None,
+            session_id=None if is_wf else execution_id,
+        )
 
 
 async def abort_backend_process(

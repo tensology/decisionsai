@@ -217,9 +217,74 @@ def evaluate_missing_fields_single_ask(
     return {"single_ask": True, "skip_loop_penalty": True, "prompt": prompt}
 
 
+_REASONING_BLOCK_RE = re.compile(
+    r"<(?:think|thinking|reasoning|analysis)\b[^>]*>.*?</(?:think|thinking|reasoning|analysis)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.IGNORECASE | re.DOTALL)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+
+def _strip_reasoning_blocks(text: str) -> str:
+    return _REASONING_BLOCK_RE.sub("", str(text or "")).strip()
+
+
+def _try_parse_json_object(candidate: str) -> dict[str, Any] | None:
+    raw = str(candidate or "").strip()
+    if not raw or not raw.startswith("{"):
+        return None
+    for attempt in (
+        raw,
+        _TRAILING_COMMA_RE.sub(r"\1", raw),
+        _TRAILING_COMMA_RE.sub(r"\1", raw.replace("\u201c", '"').replace("\u201d", '"')),
+    ):
+        try:
+            obj = json.loads(attempt)
+            if isinstance(obj, dict):
+                return obj
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
+def parse_structured_handoff(result: str) -> dict[str, Any] | None:
+    """Extract and optionally syntax-repair a JSON handoff object, ignoring leading reasoning blocks."""
+    cleaned = _strip_reasoning_blocks(result)
+    if not cleaned:
+        return None
+    for match in _FENCED_JSON_RE.finditer(cleaned):
+        parsed = _try_parse_json_object(match.group(1))
+        if parsed is not None:
+            return parsed
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        return _try_parse_json_object(cleaned[start : end + 1])
+    return None
+
+
+def _structured_field_present(parsed: dict[str, Any], label: str) -> bool:
+    """Revalidate that a parsed JSON handoff field exists and carries a non-empty value."""
+    target_norm = " ".join(re.sub(r"[^a-z0-9]+", " ", label.lower()).split())
+    aliases = _EXPECTED_OUTPUT_ALIASES.get(label.lower(), ())
+    accepted = {target_norm, *aliases}
+    for key, val in parsed.items():
+        key_norm = " ".join(re.sub(r"[^a-z0-9]+", " ", str(key).lower()).split())
+        if key_norm not in accepted:
+            continue
+        if val is None:
+            return False
+        if isinstance(val, str):
+            return bool(val.strip())
+        # Non-null list (including [] for completion_gaps), dict, bool, or number is present.
+        return True
+    return False
+
+
 def _missing_expected_outputs(result: str, expected_outputs: list[Any]) -> list[str]:
     """Return named handoff fields absent from a worker's compact report."""
-    text = str(result or "")
+    text = _strip_reasoning_blocks(result)
+    parsed = parse_structured_handoff(text)
     terminal_completed = bool(re.search(r"(?im)^\s*status\s*:\s*completed\b", text))
     blocker_free = bool(
         re.search(
@@ -237,7 +302,19 @@ def _missing_expected_outputs(result: str, expected_outputs: list[Any]) -> list[
             continue
         if terminal_completed and blocker_free and low in _OPTIONAL_ADVISORY_OUTPUTS:
             continue
-        if not _has_expected_output(result, label):
+        if parsed is not None:
+            if _structured_field_present(parsed, label):
+                continue
+            # If the key was explicitly present in JSON with an empty/null value, do not let
+            # substring matching in raw JSON text falsely treat it as complete.
+            target_norm = " ".join(re.sub(r"[^a-z0-9]+", " ", low).split())
+            if any(
+                " ".join(re.sub(r"[^a-z0-9]+", " ", str(k).lower()).split()) == target_norm
+                for k in parsed.keys()
+            ):
+                missing.append(label)
+                continue
+        if not _has_expected_output(text, label):
             missing.append(label)
     return missing
 
@@ -1742,10 +1819,23 @@ class StepRouter:
         max_retries = max(0, int(getattr(step, "max_retries", 0) or 0))
         used = max(0, int(retry_counts.get(key) or 0))
         correction_hint = str(validation_snapshot.get("correction_hint") or "").strip()
-        if not correction_hint or used >= max_retries:
+        skip_loop_penalty = bool(validation_snapshot.get("skip_loop_penalty"))
+        if not correction_hint:
             return None
-        retry_counts[key] = used + 1
-        run_data["step_retry_counts"] = retry_counts
+        if skip_loop_penalty:
+            repair_counts = dict(run_data.get("missing_field_repair_counts") or {})
+            repair_used = max(0, int(repair_counts.get(key) or 0))
+            if repair_used >= 1:
+                return None
+            repair_counts[key] = repair_used + 1
+            run_data["missing_field_repair_counts"] = repair_counts
+            attempt_num = repair_used + 1
+        else:
+            if used >= max_retries:
+                return None
+            retry_counts[key] = used + 1
+            run_data["step_retry_counts"] = retry_counts
+            attempt_num = used + 1
         run_data["feedback"] = (
             "The previous result failed deterministic validation. Preserve every valid field from "
             "the prior result, correct only this finding, and return a complete replacement report; "
@@ -1756,8 +1846,9 @@ class StepRouter:
         )
         run_data["last_validation_correction"] = {
             "step_id": int(step.id),
-            "attempt": used + 1,
+            "attempt": attempt_num,
             "max_retries": max_retries,
+            "skip_loop_penalty": skip_loop_penalty,
             "correction_hint": correction_hint,
             "prior_result": str(result or "").strip()[:12000],
         }

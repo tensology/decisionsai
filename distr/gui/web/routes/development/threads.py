@@ -906,42 +906,44 @@ def register_routes(router, templates):
                     }
                 )
 
-            if workflow_id is not None:
-                from distr.core.workflow.dispatcher.continuations import resume_waiting_thread_reply
-                from distr.core.workflow.relaunch_guard import relaunch_decision
-                from distr.core.workflow.work_dispatch import dispatch_work_item
+            from distr.core.workflow.dispatcher.continuations import resume_waiting_thread_reply
 
-                resumed_waiting = await asyncio.to_thread(
-                    resume_waiting_thread_reply,
-                    int(chat_id),
-                    message,
-                    ticket_id=metadata.get("ticket_id"),
-                )
-                if resumed_waiting is not None:
-                    if not resumed_waiting.get("resumed"):
-                        return JSONResponse(
-                            {"detail": str(resumed_waiting.get("error") or "Could not resume waiting worker")},
-                            status_code=int(resumed_waiting.get("status_code") or 409),
-                        )
+            resumed_waiting = await asyncio.to_thread(
+                resume_waiting_thread_reply,
+                int(chat_id),
+                message,
+                ticket_id=metadata.get("ticket_id"),
+            )
+            if resumed_waiting is not None:
+                if not resumed_waiting.get("resumed"):
+                    return JSONResponse(
+                        {"detail": str(resumed_waiting.get("error") or "Could not resume waiting worker")},
+                        status_code=int(resumed_waiting.get("status_code") or 409),
+                    )
+                if turn_id is None:
                     turn_id = await asyncio.to_thread(
                         ChatService.add_user_message,
                         int(chat_id),
                         message,
                         metadata={"skill_ids": skill_ids} if skill_ids else None,
                     )
-                    from distr.gui.web.workflow_events import increment_workflow_updated
+                from distr.gui.web.workflow_events import increment_workflow_updated
 
-                    increment_workflow_updated()
-                    return JSONResponse(
-                        {
-                            "success": True,
-                            "resumed": True,
-                            "run_id": resumed_waiting["run_id"],
-                            "execution": resumed_waiting.get("execution"),
-                            "started": True,
-                            "turn_id": turn_id,
-                        }
-                    )
+                increment_workflow_updated()
+                return JSONResponse(
+                    {
+                        "success": True,
+                        "resumed": True,
+                        "run_id": resumed_waiting["run_id"],
+                        "execution": resumed_waiting.get("execution"),
+                        "started": True,
+                        "turn_id": turn_id,
+                    }
+                )
+
+            if workflow_id is not None:
+                from distr.core.workflow.relaunch_guard import relaunch_decision
+                from distr.core.workflow.work_dispatch import dispatch_work_item
 
                 relaunch = await asyncio.to_thread(relaunch_decision, int(chat_id), workflow_id, message)
                 if not relaunch.get("allow", True):

@@ -290,11 +290,15 @@ def resume_waiting_thread_reply(
     if not clean:
         return None
     target_run_id: int | None = None
+    expected_checkpoint: dict | None = None
+    duplicate_run_id: int | None = None
     with _d().get_session() as db:
+        from distr.core.workflow.interactions import _checkpoint_scope
+
         candidates = (
             db.query(AutoWorkflowRun)
             .filter(
-                AutoWorkflowRun.status == "waiting",
+                AutoWorkflowRun.status.in_(("waiting", "running")),
                 AutoWorkflowRun.completed_at.is_(None),
             )
             .order_by(AutoWorkflowRun.id.desc())
@@ -313,12 +317,34 @@ def resume_waiting_thread_reply(
                 run_data = json.loads(run.run_data or "{}") or {}
             except Exception:
                 run_data = {}
-            if str(run_data.get("waiting_kind") or "").strip() == "worker_needs_input":
+            if run.status == "waiting" and str(run_data.get("waiting_kind") or "").strip() == "worker_needs_input":
                 target_run_id = int(run.id)
+                try:
+                    expected_checkpoint = _checkpoint_scope(db.connection(), int(run.id), require_waiting=False)
+                except ValueError:
+                    expected_checkpoint = None
                 break
+            if (
+                run.status == "running"
+                and str(run_data.get("human_intervention_state") or "").strip() == "answer_received"
+                and str(run_data.get("worker_answer") or "").strip() == clean
+            ):
+                duplicate_run_id = int(run.id)
     if target_run_id is None:
+        if duplicate_run_id is not None:
+            return {
+                "resumed": False,
+                "duplicate": True,
+                "run_id": duplicate_run_id,
+                "status_code": 409,
+                "error": "This worker question has already been answered.",
+            }
         return None
-    resumed = _d()._resume_worker_needs_input(target_run_id, clean)
+    resumed = _d()._resume_worker_needs_input(
+        target_run_id,
+        clean,
+        expected_checkpoint=expected_checkpoint,
+    )
     if isinstance(resumed, dict) and resumed.get("error"):
         return {"resumed": False, "run_id": target_run_id, **resumed}
     return {
@@ -332,8 +358,12 @@ def _resume_worker_needs_input(run_id: int, feedback: str, *, expected_checkpoin
     """Re-run the blocked step with human input instead of routing past it."""
     clean = (feedback or "").strip()
     with _d().get_session() as db:
-        from distr.core.workflow.interactions import guard_workflow_checkpoint
-        guard_workflow_checkpoint(db,run_id,expected_checkpoint)
+        from distr.core.workflow.interactions import CheckpointScopeChanged, guard_workflow_checkpoint
+
+        try:
+            guard_workflow_checkpoint(db, run_id, expected_checkpoint)
+        except CheckpointScopeChanged as exc:
+            return {"error": str(exc), "duplicate": True, "status_code": 409}
         run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
         if not run or run.status != "waiting" or not run.current_step_id:
             return {"error": "No worker question is waiting", "status_code": 409}
@@ -344,6 +374,8 @@ def _resume_worker_needs_input(run_id: int, feedback: str, *, expected_checkpoin
             run_data = json.loads(run.run_data or "{}") or {}
         except Exception:
             run_data = {}
+        if str(run_data.get("waiting_kind") or "").strip() != "worker_needs_input":
+            return {"error": "This worker question has already been answered", "duplicate": True, "status_code": 409}
         step_id = int(step.id)
         workflow_id = run.workflow_id
         raw_ticket_id = getattr(run, "ticket_id", None)
@@ -357,6 +389,15 @@ def _resume_worker_needs_input(run_id: int, feedback: str, *, expected_checkpoin
         )
         board_id = run.board_id
         project_id = run_data.get("project_id")
+        question_text = str(run_data.get("worker_question") or run_data.get("waiting_prompt") or "").strip()
+        history = list(run_data.get("worker_input_history") or [])
+        history.append({
+            "step_id": step_id,
+            "question": question_text,
+            "answer": clean,
+            "answered_at": _d().utc_now_naive().isoformat(),
+        })
+        run_data["worker_input_history"] = history[-20:]
         run.status = "running"
         step.status = "queued"
         run_data["feedback"] = clean
@@ -482,6 +523,9 @@ def restart_resume_block_reason(db, run, data) -> str:
     if (recovery.get("interrupted_waiting_kind") not in (None, "", "restart_recovery")
             or data.get("human_intervention_state") == "needs_human_input"):
         return "The interrupted step was already waiting for a decision. Review the run history."
+    wt_error = validate_restart_worktree(run, data)
+    if wt_error:
+        return wt_error
     started = (
         db.query(ProjectExecutionEvent.id)
         .join(ProjectExecutionSession)
@@ -499,12 +543,9 @@ def restart_resume_block_reason(db, run, data) -> str:
     return ""
 
 
-def _has_intact_isolated_worktree(data: dict) -> bool:
-    """True when the run owns an isolated per-ticket worktree directory on disk."""
-    import os
-
+def _recorded_worktree_path(data: dict) -> str:
     if not isinstance(data, dict):
-        return False
+        return ""
     candidates = [
         data.get("worktree_path"),
         data.get("git_worktree_path"),
@@ -515,9 +556,42 @@ def _has_intact_isolated_worktree(data: dict) -> bool:
         candidates.append(wt_obj.get("path"))
     for raw in candidates:
         path = str(raw or "").strip()
-        if path and os.path.isdir(path):
-            return True
-    return False
+        if path:
+            return path
+    return ""
+
+
+def validate_restart_worktree(run: Any, data: dict) -> str:
+    """Validate that any recorded isolated worktree still exists and belongs to this ticket."""
+    import os
+
+    if not isinstance(data, dict):
+        return ""
+    wt_path = _recorded_worktree_path(data)
+    if wt_path and not os.path.isdir(wt_path):
+        return (
+            f"Saved worktree '{wt_path}' no longer exists on disk. "
+            "Stop this run or recreate the worktree before resuming."
+        )
+    wt_ticket = data.get("worktree_ticket_id")
+    if wt_ticket is not None and getattr(run, "ticket_id", None) is not None:
+        try:
+            if int(wt_ticket) != int(run.ticket_id):
+                return (
+                    f"Worktree mismatch: saved worktree belongs to ticket #{wt_ticket}, "
+                    f"not ticket #{run.ticket_id}."
+                )
+        except (TypeError, ValueError):
+            pass
+    return ""
+
+
+def _has_intact_isolated_worktree(data: dict) -> bool:
+    """True when the run owns an isolated per-ticket worktree directory on disk."""
+    import os
+
+    path = _recorded_worktree_path(data)
+    return bool(path and os.path.isdir(path))
 
 
 def validate_continue_waiting_precheck(db, run) -> str | None:
@@ -708,8 +782,14 @@ def continue_waiting_step(
                     ticket.workflow_status = "running"
             run_data.pop("waiting_kind", None)
             run_data.pop("waiting_prompt", None)
+            from distr.core.workflow.dispatcher.recovery import prepare_restart_session_strategy
+
+            prepare_restart_session_strategy(db, run, run_data)
+            next_gen = int(run_data.get("recovery_generation") or 0) + 1
+            run_data["recovery_generation"] = next_gen
+            run_data["active_attempt_fence"] = f"run:{int(run.id)}:step:{int(step_id)}:gen:{next_gen}"
             recovery = dict(run_data.get("restart_recovery") or {})
-            recovery.update({"available": False, "resumed": True})
+            recovery.update({"available": False, "resumed": True, "generation": next_gen})
             recovery.pop("auto_resume_pending", None)
             run_data["restart_recovery"] = recovery
             if clean:
@@ -1076,7 +1156,9 @@ def _stop_approved_workflow_if_scope_changed(db, run, metadata):
     return warning
 
 
-def workflow_accepts_worker_result(db, run, step_id: int, *, locked: bool = False) -> bool:
+def workflow_accepts_worker_result(
+    db, run, step_id: int, *, locked: bool = False, attempt_generation: int | None = None
+) -> bool:
     if not _d().accepts_step_result(run, step_id):
         return False
     try:
@@ -1085,6 +1167,10 @@ def workflow_accepts_worker_result(db, run, step_id: int, *, locked: bool = Fals
         return False
     if not isinstance(metadata, dict):
         return False
+    if attempt_generation is not None:
+        current_gen = int(metadata.get("recovery_generation") or 0)
+        if int(attempt_generation) != current_gen:
+            return False
     if metadata.get("approved_workflow_revision") or metadata.get("source_type") == "proactive_workflow_draft":
         return _d()._stop_approved_workflow_if_scope_changed(db, run, metadata) is None
     if metadata.get("source_type") == "workflow_queue":
@@ -1768,6 +1854,9 @@ def _verify_independent_qa_evidence(db, run, run_data: dict[str, Any]) -> dict[s
     }
 
 
+QA_RECEIPT_GATE_VERSION = "2027-01-01.h7.v2"
+
+
 def _record_workflow_qa_evidence_packet(
     db,
     ticket,
@@ -1831,6 +1920,8 @@ def _record_workflow_qa_evidence_packet(
         or f"Workflow run {run.id} passed independent review and tests."
     ).strip()[:1200]
     notes["workflow_qa_evidence"] = {
+        "gate_version": QA_RECEIPT_GATE_VERSION,
+        "checked_commit": revision,
         "run_id": int(run.id),
         "workflow_id": int(run.workflow_id) if run.workflow_id else None,
         "revision": revision,
@@ -1850,3 +1941,153 @@ def _record_workflow_qa_evidence_packet(
         review=summary or f"Workflow run {run.id} cleared independent review and tests.",
         owner_request=f"Ticket #{ticket.id}: {ticket.title or 'Workflow execution'}",
     )
+
+
+def audit_ticket_qa_receipts(
+    db,
+    ticket_ids: list[int],
+    *,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Dry-run-by-default audit of ticket QA receipts against `_verify_independent_qa_evidence`.
+
+    - Stamps are checked against `QA_RECEIPT_GATE_VERSION`; unstamped or older receipts are rechecked.
+    - Unreadable/corrupt `context_notes` or `run_data` are reported separately and never mutated.
+    - Only confirmed failures are marked `stale_failed` / `needs_rerun=True`.
+    """
+    from distr.core.db.kanban import KanbanTicket
+
+    rows: list[dict[str, Any]] = []
+    counts = {"passed": 0, "stale_failed": 0, "unreadable": 0, "missing": 0}
+
+    for raw_id in ticket_ids or []:
+        tid = int(raw_id)
+        ticket = db.get(KanbanTicket, tid)
+        if ticket is None:
+            counts["missing"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "status": "missing",
+                "unstamped": True,
+                "rechecked": False,
+                "needs_rerun": False,
+                "reason": "Ticket not found",
+            })
+            continue
+
+        raw_notes = ticket.context_notes
+        if raw_notes:
+            try:
+                notes = json.loads(raw_notes)
+                if not isinstance(notes, dict):
+                    raise ValueError("context_notes is not a JSON object")
+            except (TypeError, ValueError) as exc:
+                counts["unreadable"] += 1
+                rows.append({
+                    "ticket_id": tid,
+                    "title": ticket.title,
+                    "status": "unreadable",
+                    "unstamped": True,
+                    "rechecked": False,
+                    "needs_rerun": False,
+                    "reason": f"Unreadable context_notes JSON: {exc}",
+                })
+                continue
+        else:
+            notes = {}
+
+        qa_ev = notes.get("workflow_qa_evidence")
+        if qa_ev is not None and not isinstance(qa_ev, dict):
+            counts["unreadable"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "title": ticket.title,
+                "status": "unreadable",
+                "unstamped": True,
+                "rechecked": False,
+                "needs_rerun": False,
+                "reason": "workflow_qa_evidence is not a JSON object",
+            })
+            continue
+
+        gate_ver = str((qa_ev or {}).get("gate_version") or "").strip()
+        unstamped = gate_ver != QA_RECEIPT_GATE_VERSION
+        run_id = (qa_ev or {}).get("run_id")
+        run = db.get(AutoWorkflowRun, int(run_id)) if run_id else None
+        if run is None:
+            run = (
+                db.query(AutoWorkflowRun)
+                .filter(AutoWorkflowRun.ticket_id == tid)
+                .order_by(AutoWorkflowRun.id.desc())
+                .first()
+            )
+        if run is None:
+            counts["missing"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "title": ticket.title,
+                "status": "missing",
+                "gate_version": gate_ver or None,
+                "unstamped": unstamped,
+                "rechecked": False,
+                "needs_rerun": True,
+                "reason": "No workflow run found to verify QA receipt",
+            })
+            continue
+
+        try:
+            run_data = json.loads(run.run_data or "{}")
+            if not isinstance(run_data, dict):
+                raise ValueError("run_data is not a JSON object")
+        except (TypeError, ValueError) as exc:
+            counts["unreadable"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "title": ticket.title,
+                "run_id": int(run.id),
+                "status": "unreadable",
+                "gate_version": gate_ver or None,
+                "unstamped": unstamped,
+                "rechecked": False,
+                "needs_rerun": False,
+                "reason": f"Unreadable run_data JSON on run #{run.id}: {exc}",
+            })
+            continue
+
+        verified = _verify_independent_qa_evidence(db, run, run_data)
+        if verified is not None:
+            counts["passed"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "title": ticket.title,
+                "run_id": int(run.id),
+                "status": "passed",
+                "gate_version": gate_ver or None,
+                "checked_commit": (qa_ev or {}).get("checked_commit") or (qa_ev or {}).get("revision"),
+                "unstamped": unstamped,
+                "rechecked": True,
+                "needs_rerun": False,
+                "reason": "Verified against _verify_independent_qa_evidence",
+                "test_evidence_count": len(verified.get("test_evidence") or []),
+            })
+        else:
+            counts["stale_failed"] += 1
+            rows.append({
+                "ticket_id": tid,
+                "title": ticket.title,
+                "run_id": int(run.id),
+                "status": "stale_failed",
+                "gate_version": gate_ver or None,
+                "checked_commit": (qa_ev or {}).get("checked_commit") or (qa_ev or {}).get("revision"),
+                "unstamped": unstamped,
+                "rechecked": True,
+                "needs_rerun": True,
+                "reason": "Failed tightened _verify_independent_qa_evidence gate; needs rerun or re-review",
+            })
+
+    return {
+        "dry_run": bool(dry_run),
+        "gate_version": QA_RECEIPT_GATE_VERSION,
+        "tickets": rows,
+        "summary": counts,
+    }

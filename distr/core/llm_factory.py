@@ -228,6 +228,22 @@ def resolve_llm_candidates(settings: Dict[str, Any]) -> List[Tuple[str, str]]:
     if agent_provider:
         add(agent_provider, agent_model)
 
+    if settings.get("dev_workflow_guard") or str(settings.get("workflow_role") or "").strip().lower() == "development":
+        from distr.core.workflow.spend_routing_guard import enforce_dev_workflow_model
+
+        guarded: List[Tuple[str, str]] = []
+        guarded_seen: set[tuple[str, str]] = set()
+        raw_pool = list(candidates) or [
+            (settings.get("llm_provider") or "", settings.get("ollama_model") or settings.get("llm_model") or "")
+        ]
+        for prov, mod in raw_pool:
+            gp, gm = enforce_dev_workflow_model(prov, mod)
+            gk = (gp.lower(), gm.lower())
+            if gk not in guarded_seen:
+                guarded_seen.add(gk)
+                guarded.append((gp, gm))
+        return guarded
+
     add("ollama", "llama3.2")
     return candidates
 

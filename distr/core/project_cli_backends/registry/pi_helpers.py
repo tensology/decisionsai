@@ -389,6 +389,7 @@ async def _finalize_pi_workflow_session(
             stderr=asyncio.subprocess.STDOUT,
             cwd=task.folder,
             limit=PI_JSONL_STREAM_LIMIT,
+            start_new_session=True,
         )
         _reg()._register_oneshot_process(
             task.project_id,

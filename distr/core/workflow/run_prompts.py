@@ -258,3 +258,62 @@ def auto_resume_decision(run_data: dict, step_id: int, *, max_resumes: int = DEF
     if not enabled or max_resumes <= 0:
         return False, attempts
     return attempts < max_resumes, attempts
+
+
+# ---------------------------------------------------------------- handoff templates (H5)
+
+# Only deterministic system-known identifiers/metadata may be pre-filled in a
+# worker's handoff template. Evidence, check results, manifests, and verdicts
+# must ALWAYS be authored by the worker from real execution.
+_SYSTEM_KNOWN_HANDOFF_FIELDS = frozenset({
+    "ticket_id",
+    "board_id",
+    "project_id",
+    "workflow_id",
+    "run_id",
+    "changed_files",
+    "release_commit",
+    "lane_ids",
+    "ticket_ids",
+    "queued_ticket_ids",
+    "first_ticket_id",
+})
+
+
+def build_handoff_output_template(
+    expected_outputs: list[str] | tuple[str, ...],
+    *,
+    known_values: dict | None = None,
+) -> str:
+    """Generate the worker's required-outputs template from loop_preset_definitions expected_outputs.
+
+    Pre-fills only allowlisted system-known fields; never invents test results,
+    completion manifests, browser evidence, or ship verdicts.
+    """
+    cleaned = [str(item).strip() for item in (expected_outputs or []) if str(item).strip()]
+    if not cleaned:
+        return ""
+    known = known_values if isinstance(known_values, dict) else {}
+    required_names = ", ".join(cleaned)
+    output_contract = "\n".join(
+        f"- {item}: <concise value, artifact reference, or N/A with a ticket-specific reason>"
+        for item in cleaned
+    )
+    skeleton_lines = []
+    for item in cleaned:
+        low = item.lower()
+        prefill = ""
+        if low in _SYSTEM_KNOWN_HANDOFF_FIELDS and item in known and known[item] not in (None, ""):
+            prefill = str(known[item]).strip()
+        skeleton_lines.append(f"{item}: {prefill}" if prefill else f"{item}: ")
+    skeleton = "\n".join(skeleton_lines)
+    return (
+        "[REQUIRED NAMED OUTPUTS - DO NOT OMIT]\n"
+        f"{required_names}\n\n"
+        "[EXPECTED OUTPUT CONTRACT]\n"
+        "Return every named field below in your final response. Keep raw logs at their artifact source; "
+        "pass only decisions, evidence, and references.\n"
+        f"{output_contract}\n\n"
+        "[COPY-PASTE HANDOFF SKELETON]\n"
+        f"{skeleton}"
+    )

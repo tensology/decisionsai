@@ -1,6 +1,7 @@
 """Orphan run cleanup, execution session reconciliation, and restart recovery."""
 import json
 import os
+import re
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -9,6 +10,87 @@ from distr.core.db.workflow import (
     AutoWorkflowStepResult,
 )
 from distr.core.workflow.dispatcher._runtime import disp_mod as _d
+
+_INVALID_CONVERSATION_HISTORY_RE = re.compile(r"invalid\s+conversation\s+history", re.IGNORECASE)
+_EMPTY_CONTENT_RE = re.compile(
+    r"must\s+not\s+be\s+empty|must\s+be\s+non-?empty|must\s+have\s+non-?empty|"
+    r"non-?empty\s+content|cannot\s+be\s+empty|should\s+not\s+be\s+empty",
+    re.IGNORECASE,
+)
+_HISTORY_LOCATOR_RE = re.compile(
+    r"role[^a-z0-9]{0,2}assistant|assistant\s+message|message\s+at\s+position|"
+    r"messages\.\d+|messages\[\d+\]",
+    re.IGNORECASE,
+)
+_AUTH_METHOD_UNRESOLVED_PHRASE = "could not resolve authentication method"
+_SESSION_POINTER_KEYS = ("cli_session_id", "provider_session_id", "resume_session_id", "backend_session_id")
+
+
+def is_unresumable_conversation_error(err_text: str | None) -> bool:
+    """Narrow predicate: True only when replaying the saved conversation would deterministically fail.
+
+    Requires specific transcript-corruption evidence (or stale resumed SDK auth resolution) so
+    transient errors (503, timeouts, process kill on restart) never discard a healthy session.
+    """
+    raw = str(err_text or "").strip()
+    if not raw:
+        return False
+    if _INVALID_CONVERSATION_HISTORY_RE.search(raw):
+        return True
+    if _AUTH_METHOD_UNRESOLVED_PHRASE in raw.lower():
+        return True
+    return bool(_EMPTY_CONTENT_RE.search(raw) and _HISTORY_LOCATOR_RE.search(raw))
+
+
+def prepare_restart_session_strategy(
+    db: Any,
+    run: Any,
+    run_data: dict[str, Any],
+    *,
+    last_error: str = "",
+) -> bool:
+    """Reset only a poisoned conversation session pointer while keeping worktree & checkpoint intact.
+
+    Returns True when the saved conversation pointer was cleared for a fresh step attempt.
+    """
+    candidates: list[str] = []
+    if last_error:
+        candidates.append(str(last_error))
+    for key in ("last_error", "terminal_warning", "error"):
+        val = run_data.get(key)
+        if isinstance(val, str) and val.strip():
+            candidates.append(val)
+    try:
+        from distr.core.db.kanban import ProjectExecutionSession
+
+        latest_sess = (
+            db.query(ProjectExecutionSession)
+            .filter(ProjectExecutionSession.run_id == int(run.id))
+            .order_by(ProjectExecutionSession.id.desc())
+            .first()
+        )
+        if latest_sess is not None:
+            for attr in ("error", "error_message"):
+                val = getattr(latest_sess, attr, None)
+                if isinstance(val, str) and val.strip():
+                    candidates.append(val)
+    except Exception:
+        pass
+
+    poisoned = any(is_unresumable_conversation_error(msg) for msg in candidates)
+    recovery = dict(run_data.get("restart_recovery") or {})
+    if not poisoned:
+        recovery["reset_conversation_session"] = False
+        run_data["restart_recovery"] = recovery
+        return False
+
+    for key in _SESSION_POINTER_KEYS:
+        if key in run_data:
+            run_data[key] = None
+    recovery["reset_conversation_session"] = True
+    recovery["reset_reason"] = "unresumable_conversation_history"
+    run_data["restart_recovery"] = recovery
+    return True
 
 def _cleanup_run(run_id: int) -> None:
     """Clean up a workflow run's WorkflowAgent and event loop."""
@@ -336,6 +418,11 @@ def _cleanup_orphaned_runs_on_startup() -> None:
                     _oca.completed_at = completed_at
         except Exception:
             pass
+        # H8: sweep any leftover running automation_runs (e.g., run 3010) after H2 reconciliation
+        try:
+            sweep_unrecoverable_automation_runs(db, limit=25, now_dt=completed_at)
+        except Exception:
+            pass
         db.commit()
         all_execution_ids = sorted(set(execution_ids + recovered_execution_ids + reconciled_ids))
         if orphan_ids or recoverable_ids or all_execution_ids:
@@ -353,6 +440,40 @@ def _cleanup_orphaned_runs_on_startup() -> None:
         publish_incomplete(report)
     for report in standalone_reports:
         publish_direct_stop(report)
+
+
+def sweep_unrecoverable_automation_runs(
+    db: Any,
+    *,
+    limit: int = 25,
+    now_dt: Any = None,
+) -> dict[str, Any]:
+    """Bounded, idempotent sweep for orphaned `running` automation_runs after restart (VNX pattern)."""
+    from distr.core.db.automation import AutomationRun
+
+    completed_at = now_dt or _d().utc_now_naive()
+    stuck_rows = (
+        db.query(AutomationRun)
+        .filter(AutomationRun.status == "running")
+        .order_by(AutomationRun.id.asc())
+        .limit(max(1, int(limit)))
+        .all()
+    )
+    swept_ids: list[int] = []
+    for row in stuck_rows:
+        try:
+            payload = json.loads(row.run_data or "{}")
+            if not isinstance(payload, dict):
+                payload = {}
+        except (TypeError, ValueError):
+            payload = {}
+        payload["interrupted_by_restart"] = True
+        payload["sweep_reason"] = "Orphaned automation run swept after app restart."
+        row.status = "failed"
+        row.completed_at = completed_at
+        row.run_data = json.dumps(payload)
+        swept_ids.append(int(row.id))
+    return {"swept_ids": swept_ids, "count": len(swept_ids)}
 
 
 def _saved_queued_ide_report(db, run, data):

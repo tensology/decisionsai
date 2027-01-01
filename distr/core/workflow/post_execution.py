@@ -493,6 +493,15 @@ class PostExecutionMixin:
 
                 elif decision.get("action") == "end_run":
                     status = decision.get("status", "completed")
+                    if status == "failed":
+                        from distr.core.workflow.stall_recovery import maybe_recover_failed_step_on_end_run
+                        if maybe_recover_failed_step_on_end_run(
+                            run_id=int(run_id), step_id=int(step_id),
+                            error_text=verified_result_text or result_text or "",
+                            decision_warning=str(decision.get("warning") or ""),
+                            clear_routed_step=lambda sid: self._routed_steps.discard(sid),
+                        ):
+                            return
                     complete_run(run_id, status)
 
                 elif decision.get("action") == "waiting":

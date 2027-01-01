@@ -77,6 +77,35 @@ def clear_restart_pending() -> None:
         pass
 
 
+def wait_for_readiness_with_backoff(
+    probe_fn,
+    *,
+    max_attempts: int = 5,
+    initial_delay_s: float = 0.5,
+    max_delay_s: float = 15.0,
+    sleep_fn=None,
+) -> bool:
+    """Poll *probe_fn* with bounded exponential backoff (Multica daemon-recovery pattern).
+
+    Used strictly for startup readiness checks (interface / STT ready); never triggers
+    automatic restarts of Decisions.
+    """
+    sleeper = sleep_fn or time.sleep
+    attempts = max(1, int(max_attempts))
+    delay = max(0.01, float(initial_delay_s))
+    cap = max(delay, float(max_delay_s))
+    for attempt in range(attempts):
+        try:
+            if bool(probe_fn()):
+                return True
+        except Exception:
+            pass
+        if attempt + 1 < attempts:
+            sleeper(delay)
+            delay = min(cap, delay * 2.0)
+    return False
+
+
 def restart_script_path() -> Path:
     path = Path.home() / ".decisions" / "logs" / "restart_decisions.sh"
     path.parent.mkdir(parents=True, exist_ok=True)

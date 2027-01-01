@@ -18,6 +18,50 @@ ACTIVITY_TIMEOUT_SECONDS = 600
 # Events that keep arriving while a worker is blocked inside one tool call.
 _NON_OUTPUT_EVENT_TYPES = ("heartbeat", "progress_warning")
 IDLE_OUTPUT_TIMEOUT_SECONDS = 300
+REPEATED_TOOL_CALL_THRESHOLD = 5
+_TOOL_CALL_EVENT_TYPES = ("tool_call", "tool_use", "command", "bash", "exec")
+_VOLATILE_PAYLOAD_KEYS = frozenset({"ts", "timestamp", "id", "call_id", "duration_ms", "elapsed_ms"})
+
+
+def detect_repeated_tool_call_loop(events, *, threshold: int = REPEATED_TOOL_CALL_THRESHOLD):
+    """Cheap deterministic check for N consecutive identical tool calls (Gemini CLI pattern).
+
+    No model calls. Compares tool name + arguments so cross-file or varied calls never match.
+    """
+    if not events or len(events) < threshold:
+        return None
+    recent = list(events)[:threshold]
+    sigs = []
+    first_msg = ""
+    for ev in recent:
+        ev_type = str(getattr(ev, "event_type", "") or "").strip().lower()
+        msg = " ".join(str(getattr(ev, "message", "") or "").strip().split())
+        if not first_msg and msg:
+            first_msg = msg
+        payload_sig = ""
+        raw_payload = getattr(ev, "payload", None)
+        if raw_payload:
+            try:
+                parsed = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+                if isinstance(parsed, dict):
+                    cleaned = {
+                        k: v for k, v in parsed.items()
+                        if str(k).lower() not in _VOLATILE_PAYLOAD_KEYS
+                    }
+                    payload_sig = json.dumps(cleaned, sort_keys=True, separators=(",", ":"))
+            except (ValueError, TypeError):
+                payload_sig = str(raw_payload).strip()
+        sig = f"{ev_type}|{msg}|{payload_sig}"
+        if sig == f"{ev_type}||":
+            return None
+        sigs.append(sig)
+    if len(set(sigs)) == 1:
+        return {
+            "repeated_count": len(sigs),
+            "signature": sigs[0][:240],
+            "last_call": (first_msg or sigs[0])[:200],
+        }
+    return None
 
 
 def idle_output_timeout_seconds() -> int:
@@ -113,6 +157,22 @@ def run_health(db, run, data, *, now=None, execution=None):
         stalled = True
         basis = "no_output"
         age = output_age
+    repeated_loop = None
+    if run.status == "running" and active_worker and execution is not None and not waiting_on_human and not stalled:
+        recent_tool_events = (
+            db.query(ProjectExecutionEvent)
+            .filter(
+                ProjectExecutionEvent.session_id == execution.id,
+                ProjectExecutionEvent.event_type.in_(_TOOL_CALL_EVENT_TYPES),
+            )
+            .order_by(ProjectExecutionEvent.created_at.desc(), ProjectExecutionEvent.id.desc())
+            .limit(REPEATED_TOOL_CALL_THRESHOLD)
+            .all()
+        )
+        repeated_loop = detect_repeated_tool_call_loop(recent_tool_events)
+        if repeated_loop is not None:
+            stalled = True
+            basis = "repeated_tool_call"
     label = run_label(data, ticket_id=run.ticket_id)
     minutes = max(0, int((now - run.started_at).total_seconds() // 60)) if run.started_at else 0
     kind = str(data.get("waiting_kind") or "")
@@ -130,6 +190,7 @@ def run_health(db, run, data, *, now=None, execution=None):
     elif stalled:
         doing = (f"Stalled: worker heartbeat missing for {age} seconds" if basis == "heartbeat"
                  else f"Stalled: worker produced no output for {age} seconds" if basis == "no_output"
+                 else f"Stalled: worker repeated identical tool call {REPEATED_TOOL_CALL_THRESHOLD} times" if basis == "repeated_tool_call"
                  else f"Stalled: no worker activity for {age} seconds")
     else:
         doing = "doing " + str((activity.message if activity else "") or "starting the worker").strip()[:180]
@@ -143,10 +204,36 @@ def run_health(db, run, data, *, now=None, execution=None):
     else:
         summary = f"{label}: {doing}, {minutes} minutes in, {files}."
     prompt = f"{label}: worker heartbeat stopped. No retry has been started. Safe default if you do nothing: keep monitoring without launching another worker. Inspect or stop the run before retrying."
+    stall_type = None
+    if stalled:
+        stall_type = (
+            "repeated_tool_call_loop" if basis == "repeated_tool_call"
+            else "heartbeat_timeout" if basis == "heartbeat"
+            else "no_output_timeout" if basis == "no_output"
+            else "activity_timeout"
+        )
+    last_activity = None
+    if repeated_loop is not None and repeated_loop.get("last_call"):
+        last_activity = str(repeated_loop["last_call"])[:200]
+    elif activity is not None:
+        ev_type = str(getattr(activity, "event_type", "") or "").strip()
+        ev_msg = str(getattr(activity, "message", "") or "").strip()
+        combined = f"{ev_type}: {ev_msg}" if (ev_type and ev_msg) else (ev_msg or ev_type)
+        if combined:
+            last_activity = combined[:200]
+    backend_id = (
+        getattr(execution, "route_backend", None)
+        or (data.get("execution_route") or {}).get("backend")
+        or None
+    )
     return {"status_summary": summary, "stalled": stalled,
             "worker_health": {"state": "stalled" if stalled else "active" if active_worker else "idle",
                               "heartbeat_age_seconds": age, "check_interval_seconds": HEARTBEAT_CHECK_SECONDS,
-                              "basis": basis, "timeout_seconds": timeout},
+                              "basis": basis, "timeout_seconds": timeout,
+                              "stall_type": stall_type,
+                              "last_activity": last_activity,
+                              "last_output_age_seconds": output_age,
+                              "backend_id": backend_id},
             **({"waiting_prompt": prompt} if stalled else {})}
 
 

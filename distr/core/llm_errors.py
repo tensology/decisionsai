@@ -36,6 +36,75 @@ def extract_provider_error_message(exc: BaseException | str) -> str:
     return raw
 
 
+def classify_provider_quota_error(exc: BaseException | str) -> dict[str, object]:
+    """Classify provider billing/quota/auth errors (ported from nod/src/shared/model-quota.ts, Apache-2.0).
+
+    Separates depleted credits (HTTP 402 -> pause Development dispatch, do not burn H1 retries)
+    from temporary rate limits (HTTP 429 -> backoff) and sign-in errors (HTTP 401).
+    """
+    raw = str(exc or "").strip()
+    low = raw.lower()
+    status = getattr(exc, "status_code", None)
+
+    is_402 = (
+        status == 402
+        or bool(re.search(r"\b(?:http|status(?:\s+code)?)\s*[:=]?\s*402\b", low))
+        or any(
+            marker in low
+            for marker in (
+                "payment required",
+                "insufficient credits",
+                "requires more credits",
+                "out of credits",
+                "credits are depleted",
+                "openrouter 402",
+            )
+        )
+    )
+    if is_402:
+        return {
+            "kind": "credits_depleted",
+            "pause_queue": True,
+            "retryable": False,
+            "message": "Provider credits depleted (HTTP 402). Development queue paused; top up credits before resuming.",
+        }
+
+    if status == 401 or any(
+        marker in low for marker in ("http 401", "unauthorized", "invalid_api_key", "invalid api key", "authentication_error")
+    ):
+        return {
+            "kind": "sign_in",
+            "pause_queue": False,
+            "retryable": False,
+            "message": "Provider authentication failed (HTTP 401). Check the API key in Settings -> LLMs.",
+        }
+
+    if "daily" in low and ("quota" in low or "limit" in low):
+        return {
+            "kind": "daily_quota",
+            "pause_queue": True,
+            "retryable": False,
+            "message": "Provider daily quota reached. Pause dispatch until the quota resets.",
+        }
+
+    if status == 429 or any(
+        marker in low for marker in ("http 429", "too many requests", "rate limit", "rate_limit", "resource_exhausted")
+    ):
+        return {
+            "kind": "rate_limit",
+            "pause_queue": False,
+            "retryable": True,
+            "message": "Provider rate limit hit (HTTP 429). Back off temporarily before retrying.",
+        }
+
+    return {
+        "kind": "other",
+        "pause_queue": False,
+        "retryable": True,
+        "message": extract_provider_error_message(raw),
+    }
+
+
 def classify_model_error(exc: BaseException | str) -> str:
     text = str(exc or "").lower()
     status = getattr(exc, "status_code", None)

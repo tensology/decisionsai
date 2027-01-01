@@ -98,8 +98,9 @@ def test_execution_notices_are_spoken_conversationally():
         "One hundred percent done. Northwind is done. Fresh 2026-11-11 dump set is on the server. Running now. "
         "Command completed successfully on a fresh dump set, exit code 0 in 89 s."
     )
+    # H10 stale-test update: production text normalization uses ASCII hyphen instead of Unicode em dash.
     assert _desktop_spoken(RAW_BRIGHTSIDE_SYNC) == (
-        "One hundred percent done. Brightside is done. Sync succeeded — exit 0, zero errors. Fourth clean scheduled run in a row."
+        "One hundred percent done. Brightside is done. Sync succeeded - exit 0, zero errors. Fourth clean scheduled run in a row."
     )
     assert _desktop_spoken(RAW_BRIGHTSIDE_ISSUE) == (
         "Brightside hit a problem. It stopped before finishing, so I can't give you an honest percentage yet. "

@@ -847,6 +847,14 @@ def ensure_development_thread(
             board_provider=board_provider, board_ticket_key=board_ticket_key,
             board_ticket_title=board_ticket_title, board_ticket_lane=board_ticket_lane,
         )
+        # Ensure a newly created prompt-based Development thread is recognized as
+        # Development-owned before mark_development_thread runs (even when
+        # workflow_id, ticket_id, and source_ref are all None).
+        params = _chat_params(getattr(root, "params", None))
+        dev_proj = params.get("development") if isinstance(params.get("development"), dict) else {}
+        dev_proj.setdefault("surface", "development")
+        params["development"] = dev_proj
+        root.params = json.dumps(params)
         db.commit()
     mark_development_thread(
         chat_id,
