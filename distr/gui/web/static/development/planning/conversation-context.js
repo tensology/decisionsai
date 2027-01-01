@@ -273,3 +273,20 @@ export async function fetchBuildSceneRef(api, url, screenKey) {
         return { sceneRef: null, block: '' };
     }
 }
+
+export async function confirmDesignBuild(api, host, url, page, route, label, description, sceneRef) {
+    const body = { require_design: true, pages: [{ route, label, changeState: page.attrs?.change === 'add' ? 'new' : 'updating', description, ...sceneRef }] };
+    const review = await api(url, {method:'POST', body:{...body,preview_only:true}});
+    if (!review.previews?.length) throw Error('Could not verify the build scope.');
+    if (!window.confirm('Send this revision to Build?\n\n'+review.previews.join('\n'))) return;
+    const res = await api(url, {method:'POST',body});
+    const createdTicket = res?.created?.[0] || res?.skipped?.[0] || null;
+    if (createdTicket?.id) {
+        const msg = res?.created?.length
+            ? `Created Build ticket #${createdTicket.id}: ${createdTicket.title}`
+            : `Build ticket #${createdTicket.id} already exists on board.`;
+        host.toast?.(msg, 'success');
+    } else {
+        host.toast?.('Sent page handoff to Build backlog.', 'success');
+    }
+}

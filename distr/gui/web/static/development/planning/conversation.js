@@ -1,5 +1,5 @@
 import { mountMeasuredCompare } from './measured-compare.js';
-import { createConversationContext, fetchBuildSceneRef } from './conversation-context.js?v=20270115-ratchet1';
+import { createConversationContext, fetchBuildSceneRef, confirmDesignBuild } from './conversation-context.js?v=20270115-build2';
 import { scanWarnings, rebuildStatusHtml, startRebuildProgress as startRebuildProgressView, paintRebuildPercent as paintRebuildPercentView, concretePageRoute, mountShotEye as mountShotEyeView, shotSlug, matchSavedShot } from './conversation-rebuild.js?v=20270115-ratchet1';
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20270114-deterministic1';
@@ -2569,20 +2569,7 @@ export function createPlanConversation(host, root) {
                             if (!sceneRef?.scene_revision || !sceneRef?.scene_digest) { host.toast?.('No saved Pencil design for this page. Save a Pencil design before sending to Build.', 'error'); return; }
                             const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${sceneRefBlock}${fracBlock}`;
                             const url = path(session, '/build-sitemap-tickets');
-                            const body = { require_design: true, pages: [{ route, label, changeState: page.attrs?.change === 'add' ? 'new' : 'updating', description, ...sceneRef }] };
-                            const review = await api(url, {method:'POST', body:{...body,preview_only:true}});
-                            if (!review.previews?.length) throw Error('Could not verify the build scope.');
-                            if (!window.confirm('Send this revision to Build?\n\n'+review.previews.join('\n'))) return;
-                            const res = await api(url, {method:'POST',body});
-                            const createdTicket = res?.created?.[0] || res?.skipped?.[0] || null;
-                            if (createdTicket?.id) {
-                                const msg = res?.created?.length
-                                    ? `Created Build ticket #${createdTicket.id}: ${createdTicket.title}`
-                                    : `Build ticket #${createdTicket.id} already exists on board.`;
-                                host.toast?.(msg, 'success');
-                            } else {
-                                host.toast?.('Sent page handoff to Build backlog.', 'success');
-                            }
+                            await confirmDesignBuild(api, host, url, page, route, label, description, sceneRef);
                         } catch (error) {
                             host.toast?.(error?.message || 'Could not create Build ticket.', 'error');
                         } finally {
