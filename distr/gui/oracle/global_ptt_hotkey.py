@@ -154,11 +154,25 @@ class GlobalPttHotkeyListener:
                 "on_press": self._on_press,
                 "on_release": self._on_release,
             }
-            if sys.platform == "darwin" and a11y_ok and not listen_ok:
-                # Listen-only taps are silently dropped by macOS when Input Monitoring
-                # is missing. Passing a pass-through darwin_intercept switches pynput
-                # to kCGEventTapOptionDefault, which works under Accessibility alone.
-                listener_kwargs["darwin_intercept"] = lambda _event_type, event: event
+            if sys.platform == "darwin" and a11y_ok:
+                # Active pass-through intercept: works under Accessibility even when
+                # Input Monitoring is missing, keeps modifier state synced from live
+                # CGEventGetFlags, and re-enables the tap if macOS disables it on timeout.
+                def _darwin_intercept(event_type, event):
+                    try:
+                        import Quartz
+                        if event_type in (0xFFFFFFFE, 0xFFFFFFFF):
+                            tap = getattr(self._listener, "_tap", None)
+                            if tap is not None:
+                                Quartz.CGEventTapEnable(tap, True)
+                            return event
+                        if event_type in (Quartz.kCGEventKeyDown, Quartz.kCGEventFlagsChanged):
+                            self._sync_modifiers_from_darwin_flags(int(Quartz.CGEventGetFlags(event)))
+                    except Exception:
+                        pass
+                    return event
+
+                listener_kwargs["darwin_intercept"] = _darwin_intercept
 
             self._listener = keyboard.Listener(**listener_kwargs)
             self._listener.start()
@@ -244,6 +258,20 @@ class GlobalPttHotkeyListener:
             except Exception:
                 logger.debug("[PTT HOTKEY] Ticket dictation release callback failed during reset", exc_info=True)
 
+    def _sync_modifiers_from_darwin_flags(self, flags: int) -> None:
+        """Sync active modifier set from macOS CGEventFlags bitmask."""
+        synced: Set[str] = set()
+        if flags & 0x20000:   # kCGEventFlagMaskShift
+            synced.add("shift")
+        if flags & 0x40000:   # kCGEventFlagMaskControl
+            synced.add("control")
+        if flags & 0x80000:   # kCGEventFlagMaskAlternate (Option)
+            synced.add("option")
+        if flags & 0x100000:  # kCGEventFlagMaskCommand
+            synced.add("command")
+        with self._lock:
+            self._pressed_modifiers = synced
+
     def _load_action_combos(self) -> dict:
         """Read action chords outside the listener lock (may hit settings/DB)."""
         if not self._get_action_combos:
@@ -290,7 +318,9 @@ class GlobalPttHotkeyListener:
         emit_record_toggle = False
         emit_action_names: list[str] = []
         emit_dictation_pressed = False
+        emit_dictation_released = False
         emit_ticket_dictation_pressed = False
+        emit_ticket_dictation_released = False
 
         # ponytail: load combos before taking the lock — snippet rows hit SQLite,
         # and doing that under _lock deadlocks with shortcut refresh on the UI thread.
@@ -344,8 +374,19 @@ class GlobalPttHotkeyListener:
                             emit_ticket_dictation_pressed = True
 
             if not mod:
-                # Non-modifier key press handled only for option+bracket shortcuts.
-                pass
+                # If a real key chord fired on top of a shared modifier-only prefix
+                # (e.g. Ctrl+Cmd+Up while Ctrl+Cmd is dictation, or Opt+Cmd+1 while
+                # Opt+Cmd is PTT), cancel the accidental modifier-only activation.
+                if emit_size_down or emit_size_up or emit_record_toggle or emit_action_names:
+                    if self._dictation_active:
+                        self._dictation_active = False
+                        emit_dictation_released = True
+                    if self._ticket_dictation_active:
+                        self._ticket_dictation_active = False
+                        emit_ticket_dictation_released = True
+                    if self._combo_active:
+                        self._combo_active = False
+                        emit_combo_released = True
             else:
                 self._pressed_modifiers.add(mod)
                 enabled = bool(self._get_enabled())
@@ -435,8 +476,12 @@ class GlobalPttHotkeyListener:
             self._on_combo_released()
         if emit_dictation_pressed and self._on_dictation_pressed:
             self._on_dictation_pressed()
+        if emit_dictation_released and self._on_dictation_released:
+            self._on_dictation_released()
         if emit_ticket_dictation_pressed and self._on_ticket_dictation_pressed:
             self._on_ticket_dictation_pressed()
+        if emit_ticket_dictation_released and self._on_ticket_dictation_released:
+            self._on_ticket_dictation_released()
 
     def _on_release(self, key) -> None:
         normalized_key = self._normalize_key(key)
@@ -607,16 +652,36 @@ class GlobalPttHotkeyListener:
         if key_char == "\\":
             return "backslash"
 
-        # Some environments encode key codes in repr.
+        # macOS hardware virtual keycode fallback (pynput returns KeyCode(vk=..., char=None)
+        # for modified chords when CGEventKeyboardGetUnicodeString produces empty output).
         key_str = str(key).lower()
         vk = getattr(key, "vk", None)
-        if vk in {33, 219} or ("vk=33" in key_str) or ("vk=219" in key_str):
+        _vk_map = {
+            0: "a", 11: "b", 8: "c", 2: "d", 14: "e", 3: "f", 5: "g", 4: "h",
+            34: "i", 38: "j", 40: "k", 37: "l", 46: "m", 45: "n", 31: "o", 35: "p",
+            12: "q", 15: "r", 1: "s", 17: "t", 32: "u", 9: "v", 13: "w", 7: "x",
+            16: "y", 6: "z",
+            29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7",
+            28: "8", 25: "9",
+            123: "left_arrow", 124: "right_arrow", 125: "down_arrow", 126: "up_arrow",
+            122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6",
+            98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
+            33: "left_bracket", 219: "left_bracket",
+            30: "right_bracket", 221: "right_bracket",
+            27: "minus", 189: "minus",
+            24: "equal", 187: "equal",
+            50: "grave", 43: "comma", 47: "period", 44: "slash",
+            41: "semicolon", 39: "quote", 42: "backslash",
+        }
+        if isinstance(vk, int) and vk in _vk_map:
+            return _vk_map[vk]
+        if ("vk=33" in key_str) or ("vk=219" in key_str):
             return "left_bracket"
-        if vk in {30, 221} or ("vk=30" in key_str) or ("vk=221" in key_str):
+        if ("vk=30" in key_str) or ("vk=221" in key_str):
             return "right_bracket"
-        if vk in {27, 189} or ("vk=27" in key_str) or ("vk=189" in key_str):
+        if ("vk=27" in key_str) or ("vk=189" in key_str):
             return "minus"
-        if vk in {24, 187} or ("vk=24" in key_str) or ("vk=187" in key_str):
+        if ("vk=24" in key_str) or ("vk=187" in key_str):
             return "equal"
 
         if "cmd" in key_name:

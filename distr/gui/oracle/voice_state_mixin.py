@@ -566,6 +566,7 @@ class OracleVoiceStateMixin:
             logger.warning("[HOTKEY] Failed to reload shortcut settings: %s", exc)
 
         self._invalidate_hotkey_action_combos_cache()
+        self._hotkey_settings_cache = None
 
         if self._global_ptt_listener is None:
             self._setup_global_ptt_hotkey()
@@ -577,12 +578,22 @@ class OracleVoiceStateMixin:
         if hasattr(self, "update_menu"):
             self.update_menu()
 
-    def _is_global_ptt_hotkey_enabled(self) -> bool:
+    def _get_cached_hotkey_settings(self) -> dict:
+        """Read shortcut settings once and cache in memory so CGEventTap never stalls on SQLite."""
+        cached = getattr(self, "_hotkey_settings_cache", None)
+        if isinstance(cached, dict):
+            return cached
         try:
-            current_settings = load_settings_from_db()
-            return bool(current_settings.get("global_ptt_hotkey_enabled", True))
+            loaded = load_settings_from_db()
+            if isinstance(loaded, dict):
+                self._hotkey_settings_cache = loaded
+                return loaded
         except Exception:
-            return bool(self.settings.get("global_ptt_hotkey_enabled", True))
+            pass
+        return self.settings if isinstance(getattr(self, "settings", None), dict) else {}
+
+    def _is_global_ptt_hotkey_enabled(self) -> bool:
+        return bool(self._get_cached_hotkey_settings().get("global_ptt_hotkey_enabled", True))
 
     def _get_global_ptt_hotkey_combo(self):
         """Return the PTT modifier set parsed from ``global_ptt_hotkey_combo``.
@@ -591,11 +602,7 @@ class OracleVoiceStateMixin:
         split on ``_`` and each token that is a valid modifier name is kept.
         """
         valid_mods = {"option", "command", "control", "shift"}
-        try:
-            current_settings = load_settings_from_db()
-        except Exception:
-            current_settings = self.settings
-
+        current_settings = self._get_cached_hotkey_settings()
         combo_str = str(current_settings.get("global_ptt_hotkey_combo", HOTKEY_DEFAULTS["global_ptt_hotkey_combo"]) or "").strip().lower()
         parts = {p for p in combo_str.split("_") if p in valid_mods}
         return parts if parts else {"option", "command"}
@@ -618,11 +625,7 @@ class OracleVoiceStateMixin:
     def _get_oracle_size_down_hotkey_combo(self):
         valid_modifiers = CHORD_MODIFIERS
         valid_keys = VALID_HOTKEY_KEYS
-        try:
-            current_settings = load_settings_from_db()
-        except Exception:
-            current_settings = self.settings
-
+        current_settings = self._get_cached_hotkey_settings()
         modifier = str(current_settings.get("oracle_size_hotkey_decrease_modifier", HOTKEY_DEFAULTS["oracle_size_hotkey_decrease_modifier"])).strip().lower()
         key = str(current_settings.get("oracle_size_hotkey_decrease_key", "") or "").strip().lower()
         if modifier not in valid_modifiers:
@@ -634,11 +637,7 @@ class OracleVoiceStateMixin:
     def _get_oracle_size_up_hotkey_combo(self):
         valid_modifiers = CHORD_MODIFIERS
         valid_keys = VALID_HOTKEY_KEYS
-        try:
-            current_settings = load_settings_from_db()
-        except Exception:
-            current_settings = self.settings
-
+        current_settings = self._get_cached_hotkey_settings()
         modifier = str(current_settings.get("oracle_size_hotkey_increase_modifier", HOTKEY_DEFAULTS["oracle_size_hotkey_increase_modifier"])).strip().lower()
         key = str(current_settings.get("oracle_size_hotkey_increase_key", "") or "").strip().lower()
         if modifier not in valid_modifiers:
@@ -694,20 +693,12 @@ class OracleVoiceStateMixin:
         self._adjust_oracle_size_from_hotkey(1)
 
     def _is_recording_hotkey_enabled(self) -> bool:
-        try:
-            current_settings = load_settings_from_db()
-            return bool(current_settings.get("recording_hotkey_enabled", True))
-        except Exception:
-            return bool(self.settings.get("recording_hotkey_enabled", True))
+        return bool(self._get_cached_hotkey_settings().get("recording_hotkey_enabled", True))
 
     def _get_recording_hotkey_combo(self):
         valid_modifiers = CHORD_MODIFIERS
         valid_keys = VALID_HOTKEY_KEYS
-        try:
-            current_settings = load_settings_from_db()
-        except Exception:
-            current_settings = self.settings
-
+        current_settings = self._get_cached_hotkey_settings()
         modifier = str(current_settings.get("recording_hotkey_modifier", HOTKEY_DEFAULTS["recording_hotkey_modifier"])).strip().lower()
         key = str(current_settings.get("recording_hotkey_key", "") or "").strip().lower()
         if modifier not in valid_modifiers:
@@ -717,10 +708,7 @@ class OracleVoiceStateMixin:
         return (modifier, key)
 
     def _get_dictation_hotkey_combo(self):
-        try:
-            current_settings = load_settings_from_db()
-        except Exception:
-            current_settings = self.settings
+        current_settings = self._get_cached_hotkey_settings()
         if not current_settings.get("dictation_hotkey_enabled", False):
             return None
         modifier = str(current_settings.get("dictation_hotkey_modifier", HOTKEY_DEFAULTS["dictation_hotkey_modifier"])).strip().lower()
