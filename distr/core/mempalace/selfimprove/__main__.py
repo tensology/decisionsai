@@ -9,7 +9,7 @@ from distr.core.mempalace.selfimprove import approvals, capture, nightly, review
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m distr.core.mempalace.selfimprove")
-    p.add_argument("cmd", choices=["capture", "nightly", "review", "pending", "approve", "reject"])
+    p.add_argument("cmd", choices=["capture", "nightly", "review", "rsi", "pending", "approve", "reject"])
     p.add_argument("id", nargs="?", help="approve/reject: proposal id")
     p.add_argument("--allow-dirty", action="store_true", help="approve even if the target has uncommitted edits")
     p.add_argument("--note", default="")
@@ -31,11 +31,33 @@ def main(argv=None) -> int:
         out = approvals.reject(a.id, note=a.note)
     elif a.cmd == "capture":
         out = capture.run(dry_run=a.dry_run)
+    elif a.cmd == "rsi":
+        from distr.core.rsi.scheduler import run_scheduled_rsi_pass
+
+        out = run_scheduled_rsi_pass(
+            scheduled=a.scheduled,
+            force=a.force,
+            dry_run=a.dry_run,
+            skip_tests=False,
+        )
+        if a.scheduled and out.get("skipped"):
+            return 0
     elif a.cmd == "review":
         out = review.run(dry_run=a.dry_run, force=a.force, use_llm=False if a.no_llm else None,
                          scheduled=a.scheduled)
         if a.scheduled and out.get("skipped"):
             return 0
+        if a.scheduled:
+            try:
+                from distr.core.rsi.scheduler import run_scheduled_rsi_pass
+
+                out["rsi"] = run_scheduled_rsi_pass(
+                    scheduled=True,
+                    force=a.force,
+                    dry_run=a.dry_run,
+                )
+            except Exception as exc:
+                out["rsi_error"] = f"{type(exc).__name__}: {exc}"
     else:
         out = nightly.run(dry_run=a.dry_run, force=a.force, use_llm=True if a.llm else None, top_n=a.top)
     print(json.dumps(out, indent=2, ensure_ascii=False, default=str))

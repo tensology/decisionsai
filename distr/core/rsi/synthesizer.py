@@ -26,7 +26,7 @@ from distr.core.rsi.scorecard import DEFAULT_SUITES, REPO_ROOT, compare_scorecar
 from distr.core.rsi.watchdog import DEFAULT_NEGATIVE_MEMORY_PATH
 
 PRIMARY_RSI_MODEL = "deepseek/deepseek-v4.1-flash-1214"
-ESCALATION_RSI_MODEL = "gemini-neon"
+ESCALATION_RSI_MODEL = "google/gemini-2.5-pro"
 ALLOWED_RSI_MODELS = frozenset({
     "deepseek/deepseek-v4.1-flash-1214",
     "gemini-neon",
@@ -207,7 +207,15 @@ def synthesize_rsi_proposal(
             negative_notes=neg_notes,
             previous_error=previous_error,
         )
-        used_model, raw_reply = caller(prompt, model)
+        try:
+            used_model, raw_reply = caller(prompt, model)
+        except Exception as exc:
+            llm_calls += 1
+            models_used.append(model)
+            if attempt > 0:
+                repair_rounds += 1
+            previous_error = f"llm_error: {type(exc).__name__}: {exc}"
+            continue
         llm_calls += 1
         models_used.append(used_model)
         if attempt > 0:

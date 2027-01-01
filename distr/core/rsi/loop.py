@@ -41,6 +41,16 @@ _TOOL_TO_FILES: dict[str, list[str]] = {
     "tensology_workspace": [
         "distr/core/agent/tools/integrations/tensology_workspace_tool.py",
     ],
+    "tool_routing": [
+        "distr/core/agent/services/llm/tool_routing.py",
+    ],
+    "openai_compat": [
+        "distr/core/agent/services/llm/openai_compat.py",
+    ],
+    "agent": [
+        "distr/core/agent/anaphora.py",
+        "distr/core/agent/services/llm/tool_routing.py",
+    ],
 }
 
 
