@@ -27,6 +27,44 @@ ACTION_CLAIM_CORRECTION_PROMPT = (
     "Call the appropriate tool now to fulfill the user's request, or reply honestly explaining what you cannot do."
 )
 
+LIVE_LOOKUP_CORRECTION_PROMPT = (
+    "System check: The user asked for live or current information such as opening hours, "
+    "whether a place is open, prices, weather, events, or news. You did not call a lookup tool. "
+    "Call web_search now. If web_search is not in the tools list, call call_domain_tool with "
+    "tool_name web_search. Do not say you cannot check live information, and do not guess from "
+    "general knowledge, unless a lookup already failed or no lookup tool is configured. "
+    "If a lookup fails, say exactly what failed."
+)
+
+LIVE_LOOKUP_FALLBACK = (
+    "I didn't actually look that up, so I don't have a live answer yet. "
+    "Please ask again and I'll check current information first."
+)
+
+_LOOKUP_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
+
+_PREMATURE_LIVE_REFUSAL_RE = re.compile(
+    r"(?i)\b(?:"
+    r"i\s+(?:can'?t|cannot|couldn'?t|could\s+not|am\s+unable\s+to)\s+"
+    r"(?:check|look(?:\s+that|\s+this|\s+it)?\s+up|verify|confirm|see|tell)"
+    r"|can'?t\s+check\s+live"
+    r"|cannot\s+check\s+live"
+    r"|from\s+here"
+    r"|grain\s+of\s+salt"
+    r"|don'?t\s+have\s+(?:live|current|real[- ]time)"
+    r"|do\s+not\s+have\s+(?:live|current|real[- ]time)"
+    r"|unable\s+to\s+(?:check|look\s+up|verify)\s+(?:live|current|opening|hours)"
+    r")"
+)
+
+_HEDGED_LIVE_GUESS_RE = re.compile(
+    r"(?i)\b(?:"
+    r"typically|usually|generally|as\s+far\s+as\s+i\s+know|"
+    r"i\s+(?:think|believe|suspect)|should\s+be\s+open|might\s+be\s+(?:open|closed)|"
+    r"probably\s+(?:open|closed)"
+    r")"
+)
+
 _ACTIONABLE_REQUEST_RE = re.compile(
     r"(?i)\b(?:"
     # Mail / messaging / calendar
@@ -112,3 +150,59 @@ def detect_unverified_action_claim(
     if _COMPLETION_CLAIM_RE.search(reply):
         return "unverified_action_claim"
     return ""
+
+
+def _tool_names(available_tools: Iterable[object] | None) -> set[str]:
+    names: set[str] = set()
+    for item in available_tools or ():
+        if isinstance(item, dict):
+            function = item.get("function") if isinstance(item.get("function"), dict) else item
+            name = str((function or {}).get("name") or item.get("name") or "").strip()
+        else:
+            name = str(getattr(item, "name", "") or "").strip()
+        if name:
+            names.add(name)
+    return names
+
+
+def lookup_tool_available(available_tools: Iterable[object] | None) -> bool:
+    """Return True when a web lookup tool is offered for this turn."""
+    if available_tools is None:
+        return True
+    names = _tool_names(available_tools)
+    if not names:
+        return False
+    return bool(names & _LOOKUP_TOOL_NAMES)
+
+
+def detect_premature_live_lookup_refusal(
+    user_message: str,
+    assistant_reply: str,
+    *,
+    available_tools: Iterable[object] | None = None,
+) -> str:
+    """Return a reason when a live question was answered without attempting lookup."""
+    from distr.core.agent.tool_intents import is_live_lookup_request
+
+    try:
+        from distr.core.agent.services.llm.tool_execution_policy import (
+            _latest_user_instruction,
+        )
+
+        text = _latest_user_instruction(user_message)
+    except Exception:
+        text = str(user_message or "").strip()
+    if not is_live_lookup_request(text):
+        return ""
+    if not lookup_tool_available(available_tools):
+        return ""
+    reply = str(assistant_reply or "").strip()
+    if not reply:
+        return ""
+    # A short clarifying question is not a live-info refusal.
+    if reply.endswith("?") and len(reply) <= 180 and not _PREMATURE_LIVE_REFUSAL_RE.search(reply):
+        return ""
+    if _PREMATURE_LIVE_REFUSAL_RE.search(reply) or _HEDGED_LIVE_GUESS_RE.search(reply):
+        return "premature_live_lookup_refusal"
+    # Live questions should not be answered from general knowledge with zero tools.
+    return "premature_live_lookup_refusal"

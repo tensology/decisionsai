@@ -597,6 +597,54 @@ _NON_IMPERATIVE_OR_META_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
+# Live / time-sensitive questions need a lookup tool even when the user never
+# says "search the web". Keep desktop-state questions ("is the file open?") out.
+_LIVE_LOOKUP_SKIP_RE = re.compile(
+    r"(?ix)"
+    r"\b(?:are|am)\s+you\s+(?:open|available|free|there)\b"
+    r"|\bopen\s+to\b"
+    r"|\b(?:file|folder|app|application|window|tab|browser|chat|ticket|issue|"
+    r"pull\s+request|document|project|terminal|settings|door)\b"
+    r".{0,24}\b(?:open|closed|available)\b"
+    r"|\b(?:open|closed)\b.{0,24}\b(?:file|folder|app|application|window|tab|"
+    r"browser|chat|ticket|document|project)\b"
+)
+
+_LIVE_LOOKUP_RE = re.compile(
+    r"(?ix)\b(?:"
+    r"opening\s+(?:hours|times)|trading\s+hours|"
+    r"(?:what|which)\s+time\s+(?:does|do|is|are)\b.{0,80}\b(?:open|close|closed)|"
+    r"(?:is|are)\b.{0,90}\b(?:open|closed)\b|"
+    r"(?:open|closed)\s+(?:today|now|tonight|right\s+now)|"
+    r"is\s+it\s+open|"
+    r"weather\b|forecast\b|"
+    r"(?:is\s+it|will\s+it)\s+(?:rain|raining|snowing)|"
+    r"(?:current|today'?s|latest|live)\s+(?:price|prices|news|score|scores|hours)|"
+    r"how\s+much\s+(?:is|are|does|do)\b.{0,50}\b(?:now|today|currently)|"
+    r"(?:latest\s+)?news\b|headlines\b|what(?:'s|\s+is)\s+(?:in\s+)?the\s+news|"
+    r"(?:events?|gigs?|concerts?)\b.{0,50}\b(?:today|tonight|this\s+weekend|this\s+week)|"
+    r"what(?:'s|\s+is)\s+on\b.{0,30}\b(?:today|tonight|this\s+weekend)|"
+    r"(?:shop|store|warehouse|restaurant|cafe|pharmacy|builders)\b.{0,60}\bavailable\b|"
+    r"available\b.{0,40}\b(?:today|now|tonight)|"
+    r"is\s+it\s+available"
+    r")"
+)
+
+
+def is_live_lookup_request(text: str) -> bool:
+    """Return True when the user asked for live or time-sensitive outside information."""
+    raw = " ".join(str(text or "").split())
+    if not raw:
+        return False
+    # Hypotheticals such as "If I ask you to look up weather, do you check first?"
+    # are capability talk, not a live lookup.
+    if is_non_imperative_or_meta_utterance(raw, include_hypotheticals=True):
+        return False
+    if _LIVE_LOOKUP_SKIP_RE.search(raw):
+        return False
+    return bool(_LIVE_LOOKUP_RE.search(raw))
+
+
 def is_non_imperative_or_meta_utterance(text: str, *, include_hypotheticals: bool = True) -> bool:
     """Return True when the user is reflecting, speaking hypothetically/negatively,
     or asking about a prior turn rather than issuing a direct imperative tool command.
@@ -651,6 +699,8 @@ def forced_tool_names_for_text(text: str) -> list[str]:
         if any(re.search(pattern, raw, re.IGNORECASE) for pattern in patterns):
             if tool_name not in forced:
                 forced.append(tool_name)
+    if is_live_lookup_request(raw) and "web_search" not in forced:
+        forced.append("web_search")
     if "message_agent" not in forced and _addresses_known_agent(raw):
         forced.append("message_agent")
     return pair_saved_action_tools(forced)
