@@ -724,6 +724,7 @@ class OpenAICompatibleLLMService(
             # ── Agentic tool loop: keep calling LLM while it returns tool_calls ──
             round_num = 0
             unfinished_steps_guard_retried = False
+            premature_promise_retries = 0
             from distr.core.agent.loop_guard import ReadLoopGuard
             max_tool_rounds = limits.tool_rounds if tool_calls else 0
             read_guard = ReadLoopGuard.for_chat()
@@ -910,6 +911,44 @@ class OpenAICompatibleLLMService(
                     if my_generation != self._response_generation or self._cancelled:
                         await watch.record_stop("interrupted", current_chat_id)
                         return
+                elif (
+                    actuator_interrupt is None
+                    and not follow_up_tool_calls
+                    and round_num < max_tool_rounds
+                    and premature_promise_retries < 2
+                    and follow_up_content.strip()
+                ):
+                    from distr.core.agent.services.llm.tool_routing import is_premature_promise_reply
+
+                    if is_premature_promise_reply(follow_up_content):
+                        premature_promise_retries += 1
+                        logger.warning(
+                            "%s: Model stopped with premature promise (%r); forcing continuation (%d/2)",
+                            self.SERVICE_NAME,
+                            follow_up_content[:80],
+                            premature_promise_retries,
+                        )
+                        self._messages.append({"role": "assistant", "content": follow_up_content})
+                        self._messages.append({
+                            "role": "user",
+                            "content": (
+                                "Do not stop to narrate the next step. Execute the remaining tool calls now "
+                                "and only reply once all batches or steps have actually completed."
+                            ),
+                        })
+                        follow_up_content, follow_up_tool_calls = await watch.wait(
+                            self._process_follow_up(tools_list=tools_list),
+                            chat_id=current_chat_id,
+                        )
+                        if my_generation != self._response_generation or self._cancelled:
+                            await watch.record_stop("interrupted", current_chat_id)
+                            return
+                    elif guard_stream and self.event_queue:
+                        from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
+
+                        display = clean_model_text_for_chat(follow_up_content, strip_whitespace=False)
+                        if display:
+                            self.event_queue.put(('chat_stream_token', {'token': display}), block=False)
                 elif (
                     guard_stream
                     and not follow_up_tool_calls

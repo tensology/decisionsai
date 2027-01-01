@@ -88,9 +88,15 @@ def test_replay_head_vs_working_tree_proves_real_reduction_through_scorecard() -
         },
     ]
 
-    with isolated_experiment_worktree(REPO_ROOT) as head_wt:
+    with isolated_experiment_worktree(REPO_ROOT) as unpatched_wt:
+        # Simulate pre-Benchmark-#1 code inside the isolated worktree (never touches main)
+        gw_tool = unpatched_wt / "distr" / "core" / "agent" / "tools" / "integrations" / "google_workspace_tool.py"
+        txt = gw_tool.read_text(encoding="utf-8")
+        txt = txt.replace('"search_emails": "check_inbox",', "")
+        txt = txt.replace("if len(messages) > 1:", "if False and len(messages) > 1:")
+        gw_tool.write_text(txt, encoding="utf-8")
         sc_before = compute_scorecard(
-            repo_root=head_wt,
+            repo_root=unpatched_wt,
             benchmarks=benchmarks,
             skip_tests=True,
             replay_benchmarks=True,

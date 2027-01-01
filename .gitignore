@@ -139,6 +139,7 @@ scripts/*
 !scripts/rsi_gate.py
 !scripts/rsi_watchdog.py
 !scripts/rsi_loop.py
+!scripts/rsi_approve.py
 !scripts/bench_speed.py
 !scripts/run_workflow_ticket_loop_e2e.sh
 !scripts/workflow_ticket_loop_e2e.py

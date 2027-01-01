@@ -418,6 +418,9 @@ def mine_friction_clusters(
         clusters.extend(mine_tool_friction_from_log(log_path))
     if db_path is not None:
         clusters.extend(mine_workflow_friction_from_db(db_path))
+        from distr.core.rsi.chat_miner import mine_chat_friction_from_db
+
+        clusters.extend(mine_chat_friction_from_db(db_path))
     clusters.sort(key=lambda c: (-c["impact_score"], c["id"]))
     return clusters
 

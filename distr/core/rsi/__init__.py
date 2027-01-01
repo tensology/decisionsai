@@ -10,6 +10,13 @@ from distr.core.rsi.miner import (
     mine_tool_friction_from_log,
     mine_workflow_friction_from_db,
 )
+from distr.core.rsi.approval import (
+    discard_packet,
+    enroll_approved_packet,
+    list_pending_packets,
+    show_packet,
+)
+from distr.core.rsi.chat_miner import mine_chat_friction_from_db
 from distr.core.rsi.gate import (
     DEFAULT_MIN_REDUCTION_PCT,
     DEFAULT_VERDICTS_DIR,
@@ -35,10 +42,19 @@ from distr.core.rsi.proposer import (
     isolated_experiment_worktree,
     run_rsi_proposal,
 )
+from distr.core.rsi.red_green import verify_red_green_in_worktree
 from distr.core.rsi.replay import (
     register_replay_scenario,
     replay_benchmark_in_repo,
     replay_benchmarks_in_repo,
+)
+from distr.core.rsi.scheduler import (
+    DEFAULT_LOCK_FILE,
+    DEFAULT_WATCH_FILE,
+    enroll_merged_commit,
+    is_within_nightly_window,
+    load_active_watch_records,
+    run_scheduled_rsi_pass,
 )
 from distr.core.rsi.scorecard import (
     DEFAULT_SCORECARDS_DIR,
@@ -81,6 +97,7 @@ __all__ = [
     "DEFAULT_DB_PATH",
     "mine_tool_friction_from_log",
     "mine_workflow_friction_from_db",
+    "mine_chat_friction_from_db",
     "mine_friction_clusters",
     "export_mined_benchmarks",
     "check_code_ratchet",
@@ -102,6 +119,7 @@ __all__ = [
     "register_replay_scenario",
     "replay_benchmark_in_repo",
     "replay_benchmarks_in_repo",
+    "verify_red_green_in_worktree",
     "ALLOWED_RSI_MODELS",
     "PRIMARY_RSI_MODEL",
     "validate_rsi_model",
@@ -118,4 +136,14 @@ __all__ = [
     "record_strategy_outcome",
     "score_strategies",
     "rank_and_prune_strategies",
+    "DEFAULT_WATCH_FILE",
+    "DEFAULT_LOCK_FILE",
+    "is_within_nightly_window",
+    "enroll_merged_commit",
+    "load_active_watch_records",
+    "run_scheduled_rsi_pass",
+    "list_pending_packets",
+    "show_packet",
+    "discard_packet",
+    "enroll_approved_packet",
 ]

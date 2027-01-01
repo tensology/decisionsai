@@ -369,7 +369,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         "- 'delete_calendar_event': Delete ONE event using its event_id (params: event_id, optional delete_series=true). For a recurring series, pass delete_series=true (or the master Recurring Event ID) to delete the entire series, or omit it with an instance ID to delete a single occurrence.\n"
         "- 'delete_calendar_events_batch': Delete a known list of event IDs in ONE tool call (pass event_ids=[...] at top level or in params.event_ids; optional delete_series=true; max 500 per call).\n"
         "- 'delete_calendar_events_matching': PREFERRED for bulk-deleting many matching events (e.g. a multi-week protocol) WITHOUT listing or copying hundreds of event IDs. Requires at least one specific filter: summary_prefix (e.g. 'Protocol'), summary_contains, or query/q; optional time_min, time_max, single_events=true, delete_series=false, dry_run=true (preview count, date range, and samples before deleting), max_events (default 500, max 1000). Paginates automatically.\n"
-        "- 'create_calendar_events_batch': Create MANY events in ONE tool call. "
+        "- 'create_calendar_events_batch': Create MANY events in ONE tool call. Pass inline 'events' OR 'events_file' (path to a JSON array or list of batch arrays written by execute_code — preferred for >50 events, supports up to 2000 events with automatic chunking). "
         "You MUST include a non-empty JSON array named events (top-level next to action is best). "
         "Shape: {\"action\":\"create_calendar_events_batch\",\"events\":[{\"summary\":\"...\",\"start_time\":\"2026-05-05T08:00:00\",\"end_time\":\"2026-05-05T08:45:00\",\"description\":\"optional\",\"recurrence\":[\"RRULE:FREQ=DAILY\"],\"reminders\":10}, ...]}. "
         "Alternatively params.events with the same array. Max 500 per call; split by week if larger. "
@@ -630,7 +630,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             'single_events', 'delete_series', 'scope', 'q',
             'summary_contains', 'summary_prefix', 'dry_run', 'max_events', 'compact',
             'time_max', 'title', 'markdown_content', 'convert_to_google_doc',
-            'events', 'calendar_events', 'calendarEvents',
+            'events', 'events_file', 'calendar_events', 'calendarEvents',
             'attachment_id', 'filename', 'destination_dir',
         }
         for key in KNOWN_PARAM_KEYS:
@@ -1835,16 +1835,33 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
 
             elif action == 'create_calendar_events_batch':
                 from datetime import datetime
+                from pathlib import Path
 
                 raw_events = _normalize_calendar_events_raw(params)
+                from_file = False
+                events_file = str(params.get("events_file") or params.get("file_path") or "").strip()
+                if (not raw_events or not isinstance(raw_events, list)) and events_file:
+                    ef_path = Path(events_file).expanduser()
+                    if not ef_path.is_file():
+                        return f"Error: events_file not found: {events_file}"
+                    try:
+                        loaded = json.loads(ef_path.read_text(encoding="utf-8"))
+                    except Exception as exc:
+                        return f"Error: could not parse JSON from events_file {events_file}: {exc}"
+                    if isinstance(loaded, dict) and isinstance(loaded.get("events"), list):
+                        loaded = loaded["events"]
+                    if isinstance(loaded, list) and loaded and all(isinstance(x, list) for x in loaded):
+                        loaded = [ev for chunk in loaded for ev in chunk]
+                    raw_events = loaded
+                    from_file = True
+
                 if not raw_events or not isinstance(raw_events, list):
                     return (
                         "Error: No event list received. Pass a non-empty JSON array as top-level \"events\" "
-                        "(sibling of \"action\", preferred for large protocols) or as params.events. "
-                        "Each object needs summary, start_time, end_time (ISO strings); optional description, location. "
-                        "More than 500 slots: split into multiple create_calendar_events_batch calls (e.g. per week)."
+                        "(sibling of \"action\"), params.events, or params.events_file (path to a JSON file "
+                        "written by execute_code). Each object needs summary, start_time, end_time (ISO strings)."
                     )
-                max_batch = 500
+                max_batch = 2000 if from_file else 500
                 if len(raw_events) > max_batch:
                     return f"Error: at most {max_batch} events per batch; got {len(raw_events)}. Split into multiple calls."
 
@@ -1906,7 +1923,11 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 if parse_errors and not parsed:
                     return "Error: no valid events to create.\n" + "\n".join(parse_errors)
 
-                rows = self.connector.create_calendar_events_batch(parsed)
+                rows: list[dict] = []
+                for start_idx in range(0, len(parsed), 500):
+                    chunk_rows = self.connector.create_calendar_events_batch(parsed[start_idx : start_idx + 500])
+                    if chunk_rows:
+                        rows.extend(chunk_rows)
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 if rows and not any(r.get("event_id") for r in rows) and connector_error:
                     return f"Error: {connector_error}"
@@ -1941,15 +1962,21 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 ]
                 if parse_errors:
                     lines.append("Skipped invalid input rows:")
-                    lines.extend(parse_errors)
+                    lines.extend(parse_errors[:10])
+                ok_shown = 0
+                ok_limit = 10 if len(rows) > 25 else len(rows)
                 for r in rows:
                     sid = r.get("summary") or ""
                     if r.get("event_id"):
-                        lines.append(f"  [{r['index']}] OK id={r['event_id']} — {sid[:80]}")
+                        if ok_shown < ok_limit:
+                            lines.append(f"  [{r['index']}] OK id={r['event_id']} — {sid[:80]}")
+                            ok_shown += 1
                     else:
                         lines.append(
                             f"  [{r['index']}] FAILED — {sid[:80]} — {r.get('error', 'unknown')}"
                         )
+                if ok > ok_shown:
+                    lines.append(f"  ... and {ok - ok_shown} more created event(s).")
                 return "\n".join(lines)
 
             elif action == 'get_calendar_event':

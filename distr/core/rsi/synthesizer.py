@@ -107,8 +107,8 @@ def build_synthesis_prompt(
     return "\n\n".join(parts)
 
 
-def parse_synthesis_edits(raw_text: str) -> list[dict[str, str]]:
-    """Extract structured edits list from raw LLM output."""
+def parse_synthesis_payload(raw_text: str) -> tuple[list[dict[str, str]], str | None, str | None]:
+    """Extract (edits, optional test_file, optional test_content) from raw LLM output."""
     text = (raw_text or "").strip()
     m = _FENCE_RE.search(text)
     candidate = m.group(1) if m else text
@@ -126,7 +126,15 @@ def parse_synthesis_edits(raw_text: str) -> list[dict[str, str]]:
         if not rel or not target:
             raise ValueError("Edit requires non-empty 'path' and 'target'")
         cleaned.append({"path": rel, "target": target, "replacement": replacement})
-    return cleaned
+    test_file = str(data.get("test_file") or "").strip() or None
+    test_content = str(data.get("test_content") or "") or None
+    return cleaned, test_file, test_content
+
+
+def parse_synthesis_edits(raw_text: str) -> list[dict[str, str]]:
+    """Extract structured edits list from raw LLM output."""
+    edits, _, _ = parse_synthesis_payload(raw_text)
+    return edits
 
 
 def _apply_edits(wt_dir: Path, edits: list[dict[str, str]]) -> list[str]:
@@ -206,12 +214,14 @@ def synthesize_rsi_proposal(
             repair_rounds += 1
 
         try:
-            edits = parse_synthesis_edits(raw_reply)
+            edits, test_file, test_content = parse_synthesis_payload(raw_reply)
         except Exception as exc:
             previous_error = f"parse_error: {exc}"
             continue
 
         blocked_pre = [e["path"] for e in edits if is_protected_path(e["path"])]
+        if test_file and is_protected_path(test_file):
+            blocked_pre.append(test_file)
         if blocked_pre:
             return {
                 "schema": "decisionsai-rsi-proposal-v1",
@@ -230,26 +240,64 @@ def synthesize_rsi_proposal(
                 "comparison": None,
             }
 
+        red_green_proof: dict[str, Any] | None = None
         with isolated_experiment_worktree(root) as wt:
             try:
-                blocked = _apply_edits(wt, edits)
-                if blocked:
-                    return {
-                        "schema": "decisionsai-rsi-proposal-v1",
-                        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "benchmark_id": bench_id,
-                        "strategy_id": strategy_id,
-                        "status": "rejected_protected_path",
-                        "blocked_paths": blocked,
-                        "changed_files": [],
-                        "diff": "",
-                        "llm_calls": llm_calls,
-                        "repair_rounds": repair_rounds,
-                        "models_used": models_used,
-                        "baseline_scorecard": base_sc,
-                        "candidate_scorecard": None,
-                        "comparison": None,
-                    }
+                if test_file and test_content:
+                    from distr.core.rsi.red_green import verify_red_green_in_worktree
+
+                    apply_blocked: list[str] = []
+
+                    def _apply_for_rg(w: Path) -> None:
+                        b = _apply_edits(w, edits)
+                        if b:
+                            apply_blocked.extend(b)
+
+                    red_green_proof = verify_red_green_in_worktree(
+                        wt,
+                        test_rel_path=test_file,
+                        test_content=test_content,
+                        apply_fix_fn=_apply_for_rg,
+                    )
+                    if apply_blocked:
+                        return {
+                            "schema": "decisionsai-rsi-proposal-v1",
+                            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            "benchmark_id": bench_id,
+                            "strategy_id": strategy_id,
+                            "status": "rejected_protected_path",
+                            "blocked_paths": apply_blocked,
+                            "changed_files": [],
+                            "diff": "",
+                            "llm_calls": llm_calls,
+                            "repair_rounds": repair_rounds,
+                            "models_used": models_used,
+                            "baseline_scorecard": base_sc,
+                            "candidate_scorecard": None,
+                            "comparison": None,
+                        }
+                    if not red_green_proof.get("verified"):
+                        previous_error = f"red_green_failed: {red_green_proof.get('reason')}"
+                        continue
+                else:
+                    blocked = _apply_edits(wt, edits)
+                    if blocked:
+                        return {
+                            "schema": "decisionsai-rsi-proposal-v1",
+                            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            "benchmark_id": bench_id,
+                            "strategy_id": strategy_id,
+                            "status": "rejected_protected_path",
+                            "blocked_paths": blocked,
+                            "changed_files": [],
+                            "diff": "",
+                            "llm_calls": llm_calls,
+                            "repair_rounds": repair_rounds,
+                            "models_used": models_used,
+                            "baseline_scorecard": base_sc,
+                            "candidate_scorecard": None,
+                            "comparison": None,
+                        }
             except Exception as exc:
                 previous_error = f"apply_error: {exc}"
                 continue
@@ -280,7 +328,10 @@ def synthesize_rsi_proposal(
                 "baseline_scorecard": base_sc,
                 "candidate_scorecard": cand_sc,
                 "comparison": comparison,
+                "red_green_proof": red_green_proof,
             }
+            if red_green_proof and red_green_proof.get("verified"):
+                packet["eliminated_failure_class"] = str(benchmark.get("failure_class") or "verified_red_green")
             if not dry_run:
                 target = Path(out_dir)
                 target.mkdir(parents=True, exist_ok=True)

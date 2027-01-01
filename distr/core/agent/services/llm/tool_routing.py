@@ -161,6 +161,22 @@ _PURE_FAREWELL_RE = re.compile(
 )
 
 
+_PREMATURE_PROMISE_RE = re.compile(
+    r"\b(?:let\s+me|i(?:'ll|\s+will)\s+(?:now\s+)?|going\s+to|"
+    r"(?:now|next)\s+i(?:'ll|\s+will))\s+"
+    r"(?:push|create|add|send|run|execute|schedule|upload|insert|process|post|update|finish|complete|loop|apply)\b",
+    re.IGNORECASE,
+)
+
+
+def is_premature_promise_reply(text: str) -> bool:
+    """Return True when a short post-tool reply promises to do the remaining work instead of calling tools."""
+    clean = str(text or "").strip()
+    if not clean or len(clean) > 280 or "?" in clean:
+        return False
+    return bool(_PREMATURE_PROMISE_RE.search(clean))
+
+
 def is_clarification_reply(text: str, previous_messages: List[Dict] | None) -> bool:
     """Return True when the user is answering an open assistant clarification question."""
     clean = str(text or "").strip()
