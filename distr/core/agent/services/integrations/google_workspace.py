@@ -718,13 +718,22 @@ class GoogleWorkspaceConnector:
         if not result:
             return []
         
-        messages = []
-        for msg_id in result.get('messages', []):
-            msg_detail = self.get_email(msg_id['id'])
-            if msg_detail:
-                messages.append(msg_detail)
-        
-        return messages
+        raw_msgs = result.get('messages', []) or []
+        if len(raw_msgs) <= 1:
+            messages = []
+            for msg_id in raw_msgs:
+                msg_detail = self.get_email(msg_id['id'])
+                if msg_detail:
+                    messages.append(msg_detail)
+            return messages
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        msg_ids = [m['id'] for m in raw_msgs if isinstance(m, dict) and m.get('id')]
+        max_workers = min(8, len(msg_ids))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            fetched = list(pool.map(self.get_email, msg_ids))
+        return [m for m in fetched if m]
     
     def get_email(self, message_id: str) -> Optional[Dict[str, Any]]:
         """Get email details by ID"""
@@ -1064,13 +1073,22 @@ class GoogleWorkspaceConnector:
         if not result:
             return []
         
-        messages = []
-        for msg_id in result.get('messages', []):
-            msg_detail = self.get_email(msg_id['id'])
-            if msg_detail:
-                messages.append(msg_detail)
-        
-        return messages
+        raw_msgs = result.get('messages', []) or []
+        if len(raw_msgs) <= 1:
+            messages = []
+            for msg_id in raw_msgs:
+                msg_detail = self.get_email(msg_id['id'])
+                if msg_detail:
+                    messages.append(msg_detail)
+            return messages
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        msg_ids = [m['id'] for m in raw_msgs if isinstance(m, dict) and m.get('id')]
+        max_workers = min(8, len(msg_ids))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            fetched = list(pool.map(self.get_email, msg_ids))
+        return [m for m in fetched if m]
     
     def prepare_email_reply(self, message_id: str, body: str, body_type: str = 'plain', *,
                             to: Optional[str] = None, subject: Optional[str] = None,

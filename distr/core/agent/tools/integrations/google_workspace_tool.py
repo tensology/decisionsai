@@ -675,7 +675,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 '{"action":"create_calendar_event","params":{"summary":"Visit Louis",'
                 '"start_time":"2026-06-20T13:00:00","end_time":"2026-06-20T14:00:00"}}'
             )
-        action = resolved_action
+        action = {
+            "search_emails": "check_inbox",
+            "list_calendar_events": "get_calendar_events",
+        }.get(resolved_action, resolved_action)
 
         try:
             if action == 'connection_status':
@@ -748,6 +751,15 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 result += "\n"
                 result += self._format_attachments_section(email.get('attachments') or [])
                 result += f"\nBody:\n{email.get('body', '')}\n"
+                if len(messages) > 1:
+                    result += f"\nOther matching emails ({len(messages) - 1} more):\n"
+                    for extra in messages[1:]:
+                        tid = extra.get("threadId") or ""
+                        result += (
+                            f"- Message ID: {extra.get('id', '')} | Thread ID: {tid} | "
+                            f"Date: {extra.get('date', '')} | From: {extra.get('from', 'Unknown')} | "
+                            f"Subject: {extra.get('subject', 'No Subject')}\n"
+                        )
                 return result
             
             elif action in ('read_email', 'get_email'):
