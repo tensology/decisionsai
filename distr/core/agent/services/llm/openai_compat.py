@@ -42,6 +42,21 @@ from .base_service import BaseLLMService
 logger = logging.getLogger(__name__)
 
 
+def _provider_tool_names(tools_list) -> list[str]:
+    """Return offered tool names for logs. Never includes arguments or secrets."""
+    names: list[str] = []
+    for item in tools_list or ():
+        name = ""
+        if isinstance(item, dict):
+            function = item.get("function") if isinstance(item.get("function"), dict) else item
+            name = str((function or {}).get("name") or "").strip()
+        else:
+            name = str(getattr(item, "name", "") or "").strip()
+        if name:
+            names.append(name)
+    return names
+
+
 def _pending_ack_work(tool_calls: list | None) -> str:
     """A short name for the work that is queued (not yet started), for queued delegation status lines."""
     names = {
@@ -177,25 +192,45 @@ class OpenAICompatibleLLMService(
         """Build schemas from the currently exposed tools for an agent round."""
         from distr.core.agent.services.llm.kv_prompt_compiler import (
             build_domain_tool_hints_block,
+            include_live_lookup_provider_tools,
             is_kv_frozen_tools_enabled,
             select_frozen_and_hinted_tools,
         )
 
+        tools_dict = getattr(self, "_tools_dict", None) or {}
         if is_kv_frozen_tools_enabled(self):
             frozen_core, hinted_domain, all_effective = select_frozen_and_hinted_tools(
                 self, user_message
             )
+            provider_tools = include_live_lookup_provider_tools(
+                frozen_core, tools_dict, user_message
+            )
+            provider_names = {str(getattr(tool, "name", "") or "") for tool in provider_tools}
+            hinted_domain = [
+                tool for tool in hinted_domain
+                if str(getattr(tool, "name", "") or "") not in provider_names
+            ]
+            if all_effective is not None:
+                effective_names = {str(getattr(tool, "name", "") or "") for tool in all_effective}
+                for tool in provider_tools:
+                    name = str(getattr(tool, "name", "") or "")
+                    if name and name not in effective_names:
+                        all_effective.append(tool)
+                        effective_names.add(name)
             self._pending_domain_tool_hints = build_domain_tool_hints_block(hinted_domain)
             self._effective_tools_for_guards = (
                 convert_tools_to_openai_format(all_effective) if all_effective else None
             )
             self._last_frozen_tool_counts = (len(frozen_core), len(hinted_domain))
-            return convert_tools_to_openai_format(frozen_core) if frozen_core else None
+            return convert_tools_to_openai_format(provider_tools) if provider_tools else None
 
         self._pending_domain_tool_hints = ""
         self._effective_tools_for_guards = None
         filtered_tools = self._get_filtered_tools(user_message)
         filtered_tools = self._cap_provider_tools(filtered_tools, user_message)
+        filtered_tools = include_live_lookup_provider_tools(
+            filtered_tools, tools_dict, user_message
+        )
         schemas = convert_tools_to_openai_format(filtered_tools) if filtered_tools else None
         self._last_frozen_tool_counts = (len(schemas or ()), 0)
         return schemas
@@ -537,9 +572,10 @@ class OpenAICompatibleLLMService(
                     hinted_domain_tool_count=h_cnt,
                     previous_prefix_sha256=prev_hash,
                 )
-                logger.info("%s: [2] prepare_messages+tools: %.3fs (%d msgs, %d tools)",
+                logger.info("%s: [2] prepare_messages+tools: %.3fs (%d msgs, %d tools: %s)",
                             self.SERVICE_NAME, _time.time() - _t1, len(validated_messages),
-                            len(tools_list) if tools_list else 0)
+                            len(tools_list) if tools_list else 0,
+                            ", ".join(_provider_tool_names(tools_list)) or "-")
                 _t2 = _time.time()
                 waterfall.mark_llm_request_sent()
                 stream = self._iter_stream_with_retry(validated_messages, tools_list)
@@ -631,6 +667,55 @@ class OpenAICompatibleLLMService(
                         full_content = retry_content
                     else:
                         full_content = UNVERIFIED_ACTION_FALLBACK
+                        if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
+                            await self._push_pipeline_frame(TextFrame(text=full_content))
+                        if self.event_queue:
+                            self.event_queue.put(("chat_stream_token", {"token": full_content}), block=False)
+
+            # ── Guard 3: Live question answered or refused without a lookup tool ──
+            if not tool_calls and full_content.strip() and tools_list and not is_bulk_approval(last_user_msg):
+                from distr.core.agent.services.llm.action_claim_guard import (
+                    LIVE_LOOKUP_CORRECTION_PROMPT,
+                    LIVE_LOOKUP_FALLBACK,
+                    detect_premature_live_lookup_refusal,
+                )
+
+                guard_available_tools = getattr(self, "_effective_tools_for_guards", None) or tools_list
+                live_reason = detect_premature_live_lookup_refusal(
+                    last_user_msg, full_content, available_tools=guard_available_tools
+                )
+                if live_reason:
+                    logger.warning(
+                        "%s: Live lookup skipped (%s) — retrying with lookup enforcement",
+                        self.SERVICE_NAME,
+                        live_reason,
+                    )
+                    correction_messages = [
+                        *validated_messages,
+                        {"role": "assistant", "content": full_content},
+                        {"role": "user", "content": LIVE_LOOKUP_CORRECTION_PROMPT},
+                    ]
+                    retry_content = ""
+                    retry_tool_calls = []
+                    try:
+                        retry_stream = self._iter_stream_with_retry(correction_messages, tools_list, max_retries=2)
+                        retry_content, retry_tool_calls = await watch.wait(
+                            self._consume_stream(retry_stream, my_generation), chat_id=current_chat_id
+                        )
+                        if my_generation != self._response_generation or self._cancelled:
+                            await watch.record_stop("interrupted", current_chat_id)
+                            return
+                    except Exception as guard_exc:
+                        logger.warning("%s: Live-lookup retry failed: %s", self.SERVICE_NAME, guard_exc)
+
+                    if retry_tool_calls:
+                        full_content, tool_calls = retry_content, retry_tool_calls
+                    elif retry_content.strip() and not detect_premature_live_lookup_refusal(
+                        last_user_msg, retry_content, available_tools=guard_available_tools
+                    ):
+                        full_content = retry_content
+                    else:
+                        full_content = LIVE_LOOKUP_FALLBACK
                         if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
                             await self._push_pipeline_frame(TextFrame(text=full_content))
                         if self.event_queue:

@@ -34,6 +34,10 @@ FROZEN_CORE_TOOL_NAMES: frozenset[str] = frozenset(ALWAYS_ON_NAMES) | frozenset(
     }
 )
 
+# Live questions need a first-class lookup tool. Frozen KV mode otherwise
+# exposes only the core dispatcher set, and smaller models often skip hints.
+LIVE_LOOKUP_PROVIDER_TOOL_NAMES: tuple[str, ...] = ("web_search",)
+
 _TURN_CONTEXT_OPEN = "<turn_context>"
 _TURN_CONTEXT_CLOSE = "</turn_context>"
 
@@ -155,6 +159,35 @@ def select_frozen_and_hinted_tools(
 
     all_effective = list(frozen_core) + list(hinted_domain)
     return frozen_core, hinted_domain, all_effective
+
+
+def include_live_lookup_provider_tools(
+    provider_tools: Sequence[Any] | None,
+    tools_dict: dict[str, Any] | None,
+    user_message: str,
+) -> list[Any]:
+    """Expose ``web_search`` directly when the turn asks for live information.
+
+    Frozen-core turns otherwise keep lookup tools behind ``call_domain_tool``.
+    Promoting the lookup tool for these questions lets the model call it
+    without changing the default 13-tool prefix on ordinary turns.
+    """
+    tools = list(provider_tools or [])
+    try:
+        from distr.core.agent.tool_intents import is_live_lookup_request
+    except Exception:
+        return tools
+    if not is_live_lookup_request(user_message):
+        return tools
+    names = {str(getattr(tool, "name", "") or "") for tool in tools}
+    mapping = tools_dict or {}
+    for name in LIVE_LOOKUP_PROVIDER_TOOL_NAMES:
+        tool = mapping.get(name)
+        if tool is None or name in names:
+            continue
+        tools.append(tool)
+        names.add(name)
+    return tools
 
 
 def compute_kv_prefix_hash(

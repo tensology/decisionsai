@@ -726,25 +726,43 @@ class AnthropicLLMService(BaseLLMService):
         """Get tools in Anthropic format, using frozen KV core prefix when enabled."""
         from distr.core.agent.services.llm.kv_prompt_compiler import (
             build_domain_tool_hints_block,
+            include_live_lookup_provider_tools,
             is_kv_frozen_tools_enabled,
             select_frozen_and_hinted_tools,
         )
 
+        tools_dict = getattr(self, "_tools_dict", None) or {}
         if is_kv_frozen_tools_enabled(self):
             frozen_core, hinted_domain, all_effective = select_frozen_and_hinted_tools(
                 self, last_user_msg
             )
+            provider_tools = include_live_lookup_provider_tools(
+                frozen_core, tools_dict, last_user_msg
+            )
+            provider_names = {str(getattr(tool, "name", "") or "") for tool in provider_tools}
+            hinted_domain = [
+                tool for tool in hinted_domain
+                if str(getattr(tool, "name", "") or "") not in provider_names
+            ]
+            if all_effective is not None:
+                effective_names = {str(getattr(tool, "name", "") or "") for tool in all_effective}
+                for tool in provider_tools:
+                    name = str(getattr(tool, "name", "") or "")
+                    if name and name not in effective_names:
+                        all_effective.append(tool)
+                        effective_names.add(name)
             self._pending_domain_tool_hints = build_domain_tool_hints_block(hinted_domain)
             self._effective_tools_for_guards = (
                 convert_tools_to_anthropic_format(all_effective) if all_effective else None
             )
             self._last_frozen_tool_counts = (len(frozen_core), len(hinted_domain))
-            anthropic_tools = convert_tools_to_anthropic_format(frozen_core)
+            anthropic_tools = convert_tools_to_anthropic_format(provider_tools)
             return anthropic_tools if anthropic_tools else None
 
         self._pending_domain_tool_hints = ""
         self._effective_tools_for_guards = None
         filtered = self._get_filtered_tools(last_user_msg)
+        filtered = include_live_lookup_provider_tools(filtered, tools_dict, last_user_msg)
         if not filtered:
             return None
         anthropic_tools = convert_tools_to_anthropic_format(filtered)

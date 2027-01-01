@@ -519,6 +519,12 @@ Polite phrasing is still a command:
 TOOL USAGE RULES
 ═══════════════════════════════════════════════════════════════
 
+LIVE OR CURRENT INFORMATION:
+- Opening hours, whether a shop or place is open, current prices, weather, events, and news need a live lookup.
+- Call web_search before answering those questions. If web_search is not in the tools list, call call_domain_tool with tool_name web_search.
+- Do not say you cannot check live hours or other current information from here, and do not guess from general knowledge, unless a lookup already failed or no lookup tool is configured.
+- If a lookup fails, say exactly what failed.
+
 CALL TOOLS IMMEDIATELY — NO NARRATION:
 - If a tool is needed, call it immediately in your first response
 - Do not describe what you are going to do first
