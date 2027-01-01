@@ -118,6 +118,8 @@ def _normalize_calendar_event_ids_raw(params: Dict[str, Any]) -> Any:
 
 
 _CALENDAR_ACTION_ALIASES: Dict[str, str] = {
+    "get_calendars": "list_calendars",
+    "calendars": "list_calendars",
     "list_calendar_events": "get_calendar_events",
     "list_events": "get_calendar_events",
     "search_calendar_events": "get_calendar_events",
@@ -1959,6 +1961,20 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                     return f"Error: {connector_error or f'Calendar event not found (ID: {event_id})'}"
                 return self._format_calendar_event(event, include_status=True)
+
+            elif action == 'list_calendars':
+                calendars = self.connector.list_calendars()
+                if not calendars and self.connector.last_error:
+                    return f"Error: {self.connector.last_error}"
+                if not calendars:
+                    return "No Google Calendars found."
+                lines = [f"Found {len(calendars)} Google Calendar(s):"]
+                for cal in calendars:
+                    primary_tag = " [primary]" if cal.get("primary") else ""
+                    lines.append(
+                        f"- {cal.get('summary', 'Untitled')}{primary_tag} | ID: {cal.get('id', '')} | Role: {cal.get('accessRole', '')}"
+                    )
+                return "\n".join(lines)
 
             elif action == 'get_calendar_events':
                 from datetime import datetime

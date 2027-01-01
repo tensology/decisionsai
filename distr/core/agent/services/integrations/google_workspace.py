@@ -1870,6 +1870,16 @@ class GoogleWorkspaceConnector:
             )
         return results
 
+    def list_calendars(self) -> List[Dict[str, Any]]:
+        """List the user's Google Calendars via calendarList."""
+        if not self._ensure_valid_token():
+            return []
+        url = "https://www.googleapis.com/calendar/v3/users/me/calendarList"
+        result = self._make_request("GET", url, params={"maxResults": 100})
+        if not result or not isinstance(result, dict):
+            return []
+        return [item for item in (result.get("items") or []) if isinstance(item, dict)]
+
     def get_calendar_events(
         self,
         time_min: Optional[datetime] = None,

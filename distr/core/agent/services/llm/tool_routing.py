@@ -151,7 +151,33 @@ def should_inject_clipboard(text: str) -> bool:
     return any(kw in text_normalized for kw in clipboard_keywords)
 
 
-def detect_request_type(text: str) -> str:
+_CLARIFICATION_PROMPT_RE = re.compile(
+    r"(?:\?\s*$|\b(?:what\s+date|which\s+one|yyyy-mm-dd|start\s+date|confirm|should\s+i|do\s+you\s+want)\b)",
+    re.IGNORECASE,
+)
+_PURE_FAREWELL_RE = re.compile(
+    r"^(?:thanks|thank\s+you|bye|goodbye|cheers|cool|awesome|great|ok\s+thanks|okay\s+thanks)[.!]*$",
+    re.IGNORECASE,
+)
+
+
+def is_clarification_reply(text: str, previous_messages: List[Dict] | None) -> bool:
+    """Return True when the user is answering an open assistant clarification question."""
+    clean = str(text or "").strip()
+    if not clean or not previous_messages or _PURE_FAREWELL_RE.match(clean):
+        return False
+    for msg in reversed(previous_messages):
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") == "assistant":
+            content = str(msg.get("content") or "").strip()
+            return bool(content and _CLARIFICATION_PROMPT_RE.search(content))
+        if msg.get("role") == "user":
+            break
+    return False
+
+
+def detect_request_type(text: str, previous_messages: List[Dict] | None = None) -> str:
     """Detect request type: 'instruction', 'question_with_tools', or 'conversational'.
     
     DESIGN PRINCIPLE: Default to giving the LLM tools. Only strip tools when
@@ -159,6 +185,9 @@ def detect_request_type(text: str) -> str:
     """
     if not text:
         return 'conversational'
+
+    if is_clarification_reply(text, previous_messages):
+        return 'instruction'
     
     text_normalized = normalize_text(text)
     text_lower = text.lower().strip()

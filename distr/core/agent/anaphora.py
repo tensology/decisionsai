@@ -19,6 +19,14 @@ _ANAPHORIC_READ_RE = re.compile(
 _CLIPBOARD_WORDS_RE = re.compile(
     r"\b(?:clipboard|copied|copy|paste|pasted|selected|selection|highlighted|on\s+(?:my\s+)?screen)\b", re.IGNORECASE
 )
+_CLIPBOARD_LOCATION_REPLY_RE = re.compile(
+    r"\b(?:it|that|this)(?:'s|\s+is)?\s+in\s+(?:my|the)\s+(?:clip\s*board|club\s+board)\b", re.IGNORECASE
+)
+_ACTIVE_TASK_RE = re.compile(
+    r"\b(?:calendar|schedule|protocol|loop|repeat|email|mail|send|create|update|ticket|event|events|batch|book|setup|set\s+up|add\s+to|put\s+in)\b",
+    re.IGNORECASE,
+)
+_ACTIVE_CLIPBOARD_TASK_REFERENT = "the active tool task referencing the clipboard"
 _REFERENT_RE = re.compile(
     r"\b(?:what\s+(?:i|he|she|they|you|we)\s+(?:said|wrote|told|asked|sent)|i\s+(?:said|wrote|told|asked|sent)|"
     r"thread|conversation|chat\s+with|chat|message|messages|reply|email|mail|ticket|report|note|document|"
@@ -58,13 +66,23 @@ def find_referent(recent_user_texts: Iterable[str], agent_names: Iterable[str] |
 def should_defer_clipboard_read(text: str, recent_user_texts: Iterable[str], agent_names: Iterable[str] | None = None) -> str:
     """Return the referent when an anaphoric read must go to the model, else ""."""
     clean = str(text or "")
+    recent = [t for t in recent_user_texts if str(t or "").strip()][-4:]
+    if _CLIPBOARD_LOCATION_REPLY_RE.search(clean):
+        if any(_ACTIVE_TASK_RE.search(t) for t in recent):
+            return _ACTIVE_CLIPBOARD_TASK_REFERENT
+        return ""
     if not _ANAPHORIC_READ_RE.search(clean) or _CLIPBOARD_WORDS_RE.search(clean):
         return ""
-    recent = [t for t in recent_user_texts if str(t or "").strip()][-3:]
-    return find_referent(recent, agent_names)
+    return find_referent(recent[-3:], agent_names)
 
 
 def referent_hint(referent: str) -> str:
+    if referent == _ACTIVE_CLIPBOARD_TASK_REFERENT:
+        return (
+            "[CONTEXT] The user is pointing you to the clipboard as input for the ongoing task. "
+            "Read/use the clipboard content and execute the requested tool actions directly with your full toolset; "
+            "do NOT re-ask parameters already given in recent turns."
+        )
     return (
         f"[CONTEXT] \"it\" here most likely means {referent}, not the clipboard. Read that with the "
         "conversation/thread tools (read_conversation, open_thread or development_control get_thread) and "
