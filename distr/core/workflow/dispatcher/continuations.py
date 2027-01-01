@@ -443,11 +443,51 @@ def restart_resume_block_reason(db, run, data) -> str:
         )
         .first()
     )
-    if started:
+    if started and not _has_intact_isolated_worktree(data):
         return "The interrupted workflow worker already started. Inspect its effects before starting the step again."
     if step.action_type not in {"send_to_project_cli", "agent_instruction", "instruction", "agent", "llm"}:
         return "The saved action may have side effects. Review its effects before running it again."
     return ""
+
+
+def _has_intact_isolated_worktree(data: dict) -> bool:
+    """True when the run owns an isolated per-ticket worktree directory on disk."""
+    import os
+
+    if not isinstance(data, dict):
+        return False
+    candidates = [
+        data.get("worktree_path"),
+        data.get("git_worktree_path"),
+        data.get("ticket_worktree_path"),
+    ]
+    wt_obj = data.get("worktree")
+    if isinstance(wt_obj, dict):
+        candidates.append(wt_obj.get("path"))
+    for raw in candidates:
+        path = str(raw or "").strip()
+        if path and os.path.isdir(path):
+            return True
+    return False
+
+
+def validate_continue_waiting_precheck(db, run) -> str | None:
+    """Synchronously check whether a waiting run can actually resume before queuing /continue."""
+    try:
+        run_data = json.loads(run.run_data or "{}") or {}
+    except Exception:
+        run_data = {}
+    if not isinstance(run_data, dict):
+        run_data = {}
+    if run_data.get("waiting_kind") != "restart_recovery":
+        return None
+    owner_reason = _d().restart_owner_block_reason(db, run, run_data)
+    if owner_reason:
+        return owner_reason
+    resume_reason = _d().restart_resume_block_reason(db, run, run_data)
+    if resume_reason:
+        return resume_reason
+    return None
 
 
 def continue_waiting_step(

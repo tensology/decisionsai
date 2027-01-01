@@ -157,6 +157,8 @@ def check_worker_heartbeats():
     from distr.gui.web.workflow_events import increment_workflow_updated
 
     changed = False
+    post_commit_dispatches: list[tuple[int, int]] = []
+    post_commit_events: list[tuple[int | None, str, str, dict]] = []
     with get_session() as db:
         for run in db.query(AutoWorkflowRun).filter(AutoWorkflowRun.status == "running").all():
             try:
@@ -172,6 +174,11 @@ def check_worker_heartbeats():
             if health.get("state") == "stalled":
                 from distr.core.db.kanban import ProjectExecutionSession
                 from distr.core.workflow.run_control import utc_now_naive as _now
+                from distr.core.workflow.stall_recovery import (
+                    auto_stall_recovery_enabled,
+                    handle_stalled_run,
+                )
+
                 now_dt = _now()
                 stale_sessions = (
                     db.query(ProjectExecutionSession)
@@ -182,28 +189,63 @@ def check_worker_heartbeats():
                     )
                     .all()
                 )
-                for sess in stale_sessions:
-                    sess.status = "failed"
-                    sess.completed_at = now_dt
-                    sess.error_message = "Worker heartbeat stalled; process gone."
-                data["worker_health"] = health
-                data["waiting_kind"] = "worker_stalled"
-                data["waiting_prompt"] = health_report.get("waiting_prompt") or "Worker heartbeat stalled."
-                run.status = "waiting"
-                run.run_data = json.dumps(data)
-                changed = True
-                try:
-                    from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
-                    notify_ticket_workflow_progress(
-                        run_id=int(run.id),
-                        body=data["waiting_prompt"],
-                        state_fingerprint=f"worker_stalled:{run.id}",
-                        step_id=run.current_step_id,
-                        priority="high",
-                        requires_response=True,
+                if auto_stall_recovery_enabled():
+                    outcome = handle_stalled_run(
+                        db,
+                        run,
+                        data,
+                        health_report=health_report,
+                        stale_sessions=stale_sessions,
+                        now_dt=now_dt,
                     )
-                except Exception:
-                    pass
+                    action = outcome.get("action")
+                    if action not in ("already_handled", "skipped_human_gate"):
+                        changed = True
+                        if outcome.get("dispatch"):
+                            post_commit_dispatches.append(outcome["dispatch"])
+                        if outcome.get("audit_entry"):
+                            post_commit_events.append((
+                                outcome.get("session_id"),
+                                str(action),
+                                str(outcome["audit_entry"].get("reason") or ""),
+                                outcome["audit_entry"],
+                            ))
+                        if outcome.get("notify_prompt"):
+                            try:
+                                from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
+                                notify_ticket_workflow_progress(
+                                    run_id=int(run.id),
+                                    body=outcome["notify_prompt"],
+                                    state_fingerprint=f"worker_stalled:{run.id}:escalated",
+                                    step_id=run.current_step_id,
+                                    priority="high",
+                                    requires_response=True,
+                                )
+                            except Exception:
+                                pass
+                else:
+                    for sess in stale_sessions:
+                        sess.status = "failed"
+                        sess.completed_at = now_dt
+                        sess.error_message = "Worker heartbeat stalled; process gone."
+                    data["worker_health"] = health
+                    data["waiting_kind"] = "worker_stalled"
+                    data["waiting_prompt"] = health_report.get("waiting_prompt") or "Worker heartbeat stalled."
+                    run.status = "waiting"
+                    run.run_data = json.dumps(data)
+                    changed = True
+                    try:
+                        from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
+                        notify_ticket_workflow_progress(
+                            run_id=int(run.id),
+                            body=data["waiting_prompt"],
+                            state_fingerprint=f"worker_stalled:{run.id}",
+                            step_id=run.current_step_id,
+                            priority="high",
+                            requires_response=True,
+                        )
+                    except Exception:
+                        pass
             elif previous.get("state") != health["state"]:
                 logging.getLogger(__name__).info("Run %s worker heartbeat health: %s (age=%s seconds)",
                                                 run.id, health["state"], health["heartbeat_age_seconds"])
@@ -212,5 +254,21 @@ def check_worker_heartbeats():
                 changed = True
         if changed:
             db.commit()
+    if post_commit_events:
+        from distr.core.workflow.stall_recovery import _record_intervention_event
+        for sid, action, reason, audit_entry in post_commit_events:
+            _record_intervention_event(session_id=sid, action=action, message=reason, audit_entry=audit_entry)
+    if post_commit_dispatches:
+        from distr.core.workflow.stall_recovery import dispatch_recovered_step
+        for step_id, run_id in post_commit_dispatches:
+            try:
+                dispatch_recovered_step(step_id, run_id)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "H1 autonomous recovery dispatch failed for run=%s step=%s",
+                    run_id,
+                    step_id,
+                    exc_info=True,
+                )
     if changed:
         increment_workflow_updated()

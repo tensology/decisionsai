@@ -708,6 +708,14 @@ def register_routes(router, templates):
                         _workflow_error_payload(f"Run is not waiting (status: {run.status})", "continue"),
                         status_code=409,
                     )
+                from distr.core.workflow.dispatcher.continuations import validate_continue_waiting_precheck
+
+                precheck_err = validate_continue_waiting_precheck(db, run)
+                if precheck_err:
+                    return JSONResponse(
+                        _workflow_error_payload(precheck_err, "continue"),
+                        status_code=409,
+                    )
             background_tasks.add_task(continue_waiting_step, run_id, optional_input)
             result = {"success": True, "action": "resume_queued", "status": "starting", "run_id": run_id}
             result.update(_workflow_feedback_message("continued", result))

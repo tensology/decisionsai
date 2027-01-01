@@ -397,12 +397,13 @@ def _probe_python_input_monitoring(*, prompt: bool = False) -> tuple[bool, str]:
 
         a11y_ok, _ = _probe_python_accessibility(prompt=False)
         if ok and a11y_ok:
-            return True, "Active event tap ready (double-Escape hard stop and key suppression)."
+            return True, "Active event tap ready (global hotkeys and double-Escape hard stop)."
         if ok:
             return True, "Listen-only event tap ready (enable Accessibility to suppress Escape delivery)."
-        if a11y_ok:
-            return True, "Active event tap permitted via Accessibility."
-        return False, "Not granted: enable Input Monitoring for physical double-Escape hard stop."
+        return False, (
+            "Not granted: enable Input Monitoring for DecisionsAI in System Settings "
+            "so global hotkeys and double-Escape work."
+        )
     except Exception as exc:
         return False, f"Could not check Input Monitoring: {exc}"
 

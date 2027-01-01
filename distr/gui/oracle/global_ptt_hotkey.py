@@ -122,10 +122,13 @@ class GlobalPttHotkeyListener:
     def start(self) -> None:
         """Start the global key listener."""
         self.stop()
+        listen_ok = True
+        a11y_ok = True
         if sys.platform == "darwin":
             try:
                 import ApplicationServices
-                if not ApplicationServices.AXIsProcessTrusted():
+                a11y_ok = bool(ApplicationServices.AXIsProcessTrusted())
+                if not a11y_ok:
                     logger.warning(
                         "[PTT HOTKEY] macOS Accessibility permission is NOT granted for this app bundle; "
                         "global dictation and PTT hotkeys will not fire until DecisionsAI is re-enabled in "
@@ -133,15 +136,33 @@ class GlobalPttHotkeyListener:
                     )
             except Exception:
                 pass
+            try:
+                import Quartz
+                if hasattr(Quartz, "CGPreflightListenEventAccess"):
+                    listen_ok = bool(Quartz.CGPreflightListenEventAccess())
+                    if not listen_ok:
+                        logger.warning(
+                            "[PTT HOTKEY] macOS Input Monitoring (CGPreflightListenEventAccess) is NOT granted; "
+                            "falling back to active pass-through event tap via Accessibility."
+                        )
+            except Exception:
+                pass
         try:
             from pynput import keyboard
 
-            self._listener = keyboard.Listener(
-                on_press=self._on_press,
-                on_release=self._on_release,
-            )
+            listener_kwargs = {
+                "on_press": self._on_press,
+                "on_release": self._on_release,
+            }
+            if sys.platform == "darwin" and a11y_ok and not listen_ok:
+                # Listen-only taps are silently dropped by macOS when Input Monitoring
+                # is missing. Passing a pass-through darwin_intercept switches pynput
+                # to kCGEventTapOptionDefault, which works under Accessibility alone.
+                listener_kwargs["darwin_intercept"] = lambda _event_type, event: event
+
+            self._listener = keyboard.Listener(**listener_kwargs)
             self._listener.start()
-            logger.info("[PTT HOTKEY] Global listener started")
+            logger.info("[PTT HOTKEY] Global listener started (listen_ok=%s, a11y_ok=%s)", listen_ok, a11y_ok)
         except Exception as exc:
             logger.warning("[PTT HOTKEY] Failed to start global listener: %s", exc, exc_info=True)
             self._listener = None
