@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 from typing import Callable, Optional, Set, Tuple
 
 
@@ -116,6 +117,8 @@ class GlobalPttHotkeyListener:
         self._ticket_dictation_active = False
         self._active_modifier_only_shortcuts: Set[Tuple[str, str]] = set()
         self._pending_release_actions: dict[str, Tuple[Set[str], str]] = {}
+        self._last_action_emit: dict[str, Tuple[str, float]] = {}
+        self._carbon_manager = None
         self._listener = None
         self._lock = threading.Lock()
 
@@ -180,6 +183,62 @@ class GlobalPttHotkeyListener:
         except Exception as exc:
             logger.warning("[PTT HOTKEY] Failed to start global listener: %s", exc, exc_info=True)
             self._listener = None
+        self._start_or_refresh_carbon_hotkeys()
+
+    def _collect_carbon_bindings(self) -> list[tuple[str, Set[str], str]]:
+        from distr.gui.oracle.macos_carbon_hotkeys import collect_carbon_bindings
+        return collect_carbon_bindings(self)
+
+    def _start_or_refresh_carbon_hotkeys(self) -> None:
+        if sys.platform != "darwin":
+            return
+        try:
+            from distr.gui.oracle.macos_carbon_hotkeys import MacOSCarbonHotkeyManager
+            if self._carbon_manager is None:
+                self._carbon_manager = MacOSCarbonHotkeyManager(self._handle_carbon_hotkey)
+            if self._carbon_manager.available:
+                self._carbon_manager.register_hotkeys(self._collect_carbon_bindings())
+        except Exception as exc:
+            logger.debug("[PTT HOTKEY] Carbon hotkey setup skipped: %s", exc)
+
+    def _should_emit_deduped(self, action_id: str, source: str, window_s: float = 0.15) -> bool:
+        """Suppress cross-source Carbon/pynput duplicates within *window_s* without blocking rapid taps."""
+        now = time.monotonic()
+        with self._lock:
+            prev = self._last_action_emit.get(action_id)
+            if prev is not None and prev[0] != source and (now - prev[1]) < window_s:
+                return False
+            self._last_action_emit[action_id] = (source, now)
+            return True
+
+    def _handle_carbon_hotkey(self, action_id: str) -> None:
+        if not self._should_emit_deduped(action_id, "carbon"):
+            return
+        emit_dict_rel = emit_ticket_rel = emit_ptt_rel = False
+        with self._lock:
+            if self._dictation_active:
+                self._dictation_active = False
+                emit_dict_rel = True
+            if self._ticket_dictation_active:
+                self._ticket_dictation_active = False
+                emit_ticket_rel = True
+            if self._combo_active:
+                self._combo_active = False
+                emit_ptt_rel = True
+        if emit_dict_rel and self._on_dictation_released:
+            self._on_dictation_released()
+        if emit_ticket_rel and self._on_ticket_dictation_released:
+            self._on_ticket_dictation_released()
+        if emit_ptt_rel:
+            self._on_combo_released()
+        if action_id == "__size_down__" and self._on_size_down:
+            self._on_size_down()
+        elif action_id == "__size_up__" and self._on_size_up:
+            self._on_size_up()
+        elif action_id == "__record_toggle__" and self._on_record_toggle:
+            self._on_record_toggle()
+        elif self._on_hotkey_action:
+            self._on_hotkey_action(action_id)
 
     def stop(self) -> None:
         """Stop the global key listener."""
@@ -211,6 +270,14 @@ class GlobalPttHotkeyListener:
             except Exception:
                 logger.debug("[PTT HOTKEY] Ticket dictation release callback failed during stop", exc_info=True)
 
+        if self._carbon_manager is not None:
+            try:
+                self._carbon_manager.stop()
+            except Exception:
+                pass
+            finally:
+                self._carbon_manager = None
+
         if self._listener is not None:
             try:
                 self._listener.stop()
@@ -227,6 +294,7 @@ class GlobalPttHotkeyListener:
         the system input-source APIs when it happens from an app callback.
         """
         self.reset_state()
+        self._start_or_refresh_carbon_hotkeys()
 
     def reset_state(self) -> None:
         """Clear pressed-key bookkeeping while keeping the OS listener alive."""
@@ -261,14 +329,9 @@ class GlobalPttHotkeyListener:
     def _sync_modifiers_from_darwin_flags(self, flags: int) -> None:
         """Sync active modifier set from macOS CGEventFlags bitmask."""
         synced: Set[str] = set()
-        if flags & 0x20000:   # kCGEventFlagMaskShift
-            synced.add("shift")
-        if flags & 0x40000:   # kCGEventFlagMaskControl
-            synced.add("control")
-        if flags & 0x80000:   # kCGEventFlagMaskAlternate (Option)
-            synced.add("option")
-        if flags & 0x100000:  # kCGEventFlagMaskCommand
-            synced.add("command")
+        for mask, name in ((0x20000, "shift"), (0x40000, "control"), (0x80000, "option"), (0x100000, "command")):
+            if flags & mask:
+                synced.add(name)
         with self._lock:
             self._pressed_modifiers = synced
 
@@ -462,14 +525,15 @@ class GlobalPttHotkeyListener:
                         sorted(combo),
                     )
 
-        if emit_size_down:
+        if emit_size_down and self._should_emit_deduped("__size_down__", "pynput"):
             self._on_size_down()
-        if emit_size_up:
+        if emit_size_up and self._should_emit_deduped("__size_up__", "pynput"):
             self._on_size_up()
-        if emit_record_toggle:
+        if emit_record_toggle and self._should_emit_deduped("__record_toggle__", "pynput"):
             self._on_record_toggle()
         for action_name in emit_action_names:
-            self._on_hotkey_action(action_name)
+            if self._should_emit_deduped(action_name, "pynput"):
+                self._on_hotkey_action(action_name)
         if emit_combo_pressed:
             self._on_combo_pressed()
         if emit_combo_released:
@@ -654,35 +718,18 @@ class GlobalPttHotkeyListener:
 
         # macOS hardware virtual keycode fallback (pynput returns KeyCode(vk=..., char=None)
         # for modified chords when CGEventKeyboardGetUnicodeString produces empty output).
+        from distr.gui.oracle.macos_carbon_hotkeys import DARWIN_VK_TO_KEY
+
         key_str = str(key).lower()
         vk = getattr(key, "vk", None)
-        _vk_map = {
-            0: "a", 11: "b", 8: "c", 2: "d", 14: "e", 3: "f", 5: "g", 4: "h",
-            34: "i", 38: "j", 40: "k", 37: "l", 46: "m", 45: "n", 31: "o", 35: "p",
-            12: "q", 15: "r", 1: "s", 17: "t", 32: "u", 9: "v", 13: "w", 7: "x",
-            16: "y", 6: "z",
-            29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7",
-            28: "8", 25: "9",
-            123: "left_arrow", 124: "right_arrow", 125: "down_arrow", 126: "up_arrow",
-            122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6",
-            98: "f7", 100: "f8", 101: "f9", 109: "f10", 103: "f11", 111: "f12",
-            33: "left_bracket", 219: "left_bracket",
-            30: "right_bracket", 221: "right_bracket",
-            27: "minus", 189: "minus",
-            24: "equal", 187: "equal",
-            50: "grave", 43: "comma", 47: "period", 44: "slash",
-            41: "semicolon", 39: "quote", 42: "backslash",
-        }
-        if isinstance(vk, int) and vk in _vk_map:
-            return _vk_map[vk]
-        if ("vk=33" in key_str) or ("vk=219" in key_str):
-            return "left_bracket"
-        if ("vk=30" in key_str) or ("vk=221" in key_str):
-            return "right_bracket"
-        if ("vk=27" in key_str) or ("vk=189" in key_str):
-            return "minus"
-        if ("vk=24" in key_str) or ("vk=187" in key_str):
-            return "equal"
+        if isinstance(vk, int) and vk in DARWIN_VK_TO_KEY:
+            return DARWIN_VK_TO_KEY[vk]
+        for token, mapped in (("vk=33", "left_bracket"), ("vk=219", "left_bracket"),
+                              ("vk=30", "right_bracket"), ("vk=221", "right_bracket"),
+                              ("vk=27", "minus"), ("vk=189", "minus"),
+                              ("vk=24", "equal"), ("vk=187", "equal")):
+            if token in key_str:
+                return mapped
 
         if "cmd" in key_name:
             return "command"

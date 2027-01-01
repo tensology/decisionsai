@@ -111,3 +111,30 @@ def test_chord_key_on_shared_modifier_prefix_releases_accidental_dictation_or_pt
     assert "size_up" in events
     assert "dictation_released" in events
     assert listener._dictation_active is False
+
+
+def test_macos_carbon_hotkey_manager_registers_and_deduplicates_with_pynput():
+    """Native Carbon RegisterEventHotKey works without Input Monitoring and dedupes against pynput."""
+    import sys
+
+    from distr.gui.oracle.macos_carbon_hotkeys import MacOSCarbonHotkeyManager
+
+    events: list[str] = []
+    listener = _make_listener(events)
+
+    # Carbon trigger fires size_up, cancels accidental dictation, and dedupes immediate pynput duplicate
+    listener._on_press(Key.ctrl)
+    listener._on_press(Key.cmd)
+    listener._handle_carbon_hotkey("__size_up__")
+    listener._on_press(KeyCode.from_vk(126))  # duplicate pynput event within 150ms
+    assert events.count("size_up") == 1
+    assert "dictation_released" in events
+
+    if sys.platform == "darwin":
+        mgr = MacOSCarbonHotkeyManager(lambda _aid: None)
+        assert mgr.available is True
+        count = mgr.register_hotkeys(listener._collect_carbon_bindings())
+        try:
+            assert count >= 6, f"Expected >=6 native Carbon hotkeys registered, got {count}"
+        finally:
+            mgr.stop()
