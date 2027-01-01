@@ -8,6 +8,7 @@ from contextlib import nullcontext
 
 RUN_STALE_WINDOW_S = 300
 TOOL_ROUNDS_MAX = 40
+TOOL_ROUNDS_MAX_IMPLEMENT_UI = 60
 TOOL_ROUNDS_MAX_VERIFY_DEPLOY = 80
 RUN_HARD_CEILING_S = 1800
 RUN_HARD_CEILING_DEPLOY_S = 3600
@@ -121,7 +122,18 @@ def run_limits_for_scope(*, chat_id=None, ticket_id=None, run_id=None, step_id=N
         effective_step_id = step_id if step_id is not None else (active.current_step_id if active else None)
         effective_role = str(step_role or "").strip().lower()
         contracts = [_mapping(data.get("run_contract")) for data in (ticket_data, run_data)]
+        is_ui_slice = any(
+            bool(
+                contract.get("ui_slice")
+                or contract.get("ui_surface")
+                or contract.get("ui_acceptance_contract")
+            )
+            for contract in contracts
+        )
         step_overrides = {}
+        if effective_role in {"implement", "implementation"} and is_ui_slice:
+            step_overrides["TOOL_ROUNDS_MAX"] = TOOL_ROUNDS_MAX_IMPLEMENT_UI
+            step_overrides["TOOL_ROUNDS_MAX_VERIFY_DEPLOY"] = TOOL_ROUNDS_MAX_IMPLEMENT_UI
         step_overrides.update(_extract_step_limits(ticket_data.get("run_limits"), step_id=effective_step_id, step_role=effective_role))
         step_overrides.update(_extract_step_limits(run_data.get("run_limits"), step_id=effective_step_id, step_role=effective_role))
         limits = resolve_run_limits(

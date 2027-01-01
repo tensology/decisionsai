@@ -1876,6 +1876,22 @@ class TelegramMessagesMixin:
             daemon=True,
         ).start()
 
+    @staticmethod
+    def _wait_for_stt_ready_app(*, timeout_s: float = 20.0, poll_s: float = 0.25):
+        """Wait for QApplication.agent_command_queue (and STT readiness) during startup."""
+        from PySide6.QtWidgets import QApplication
+
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        while True:
+            app = QApplication.instance()
+            queue_ready = bool(app and getattr(app, "agent_command_queue", None) is not None)
+            stt_flag = getattr(app, "stt_ready", None) if app is not None else None
+            if queue_ready and (stt_flag is None or bool(stt_flag)):
+                return app
+            if time.monotonic() >= deadline:
+                return app
+            time.sleep(max(0.05, float(poll_s)))
+
     def _transcribe_voice_task(self, media_url, media_type, source_message_id=None):
         """Background task to download, convert, and transcribe voice notes."""
         if not requests:
@@ -1931,10 +1947,10 @@ class TelegramMessagesMixin:
             # Send typing indicator again before transcription
             # (loop is already running, no need for one-shot)
 
-            from PySide6.QtWidgets import QApplication
-            app = QApplication.instance()
+            # Wait briefly during startup for the agent command queue & STT to finish initializing.
+            app = self._wait_for_stt_ready_app(timeout_s=20.0, poll_s=0.25)
 
-            if app and hasattr(app, "agent_command_queue"):
+            if app and hasattr(app, "agent_command_queue") and app.agent_command_queue is not None:
                 import uuid
                 req_id = str(uuid.uuid4())
                 logger.info("[Telegram] 🎙️ Submitting voice note for transcription (request_id: %s, file: %s)", req_id, fpath)

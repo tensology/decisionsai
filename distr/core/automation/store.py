@@ -1037,3 +1037,35 @@ def set_occurrence_ignored(public: str | int, occurrence: str, ignored: bool) ->
         session.refresh(db_row)
         notify_automation_data_changed()
         return serialize_automation(db_row)
+
+
+def reconcile_stale_automation_runs(
+    *,
+    max_age_minutes: int = 120,
+    now: datetime | None = None,
+    session=None,
+) -> list[int]:
+    """Mark orphaned AutomationRun rows stuck in 'running' older than max_age_minutes as failed."""
+    from contextlib import nullcontext
+    from datetime import timedelta
+
+    ref = now if now is not None else utc_now()
+    cutoff = ref - timedelta(minutes=max(1, int(max_age_minutes)))
+    reconciled: list[int] = []
+    with (nullcontext(session) if session is not None else get_session()) as db:
+        stuck = (
+            db.query(AutomationRun)
+            .filter(AutomationRun.status == "running")
+            .all()
+        )
+        for row in stuck:
+            started = row.started_at or row.created_at
+            if started is None or started <= cutoff:
+                row.status = "failed"
+                row.completed_at = ref
+                if not row.error:
+                    row.error = "Marked failed by stale automation reconciliation (stuck in running)."
+                reconciled.append(int(row.id))
+        if reconciled and session is None:
+            db.commit()
+    return reconciled

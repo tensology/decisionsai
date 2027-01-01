@@ -198,7 +198,7 @@ def test_development_control_proposal_actions(monkeypatch):
     assert listed["proposals"][0]["id"] == "prop-7"
 
     accepted = json.loads(tool._run(action="accept_proposal", proposal_id="prop-7", start_work=True))
-    assert accepted["action"] == "accepted"
+    assert accepted["action"] == "started"
     assert accepted["chat_id"] == 88
     assert accepted["start_work"] is True
 

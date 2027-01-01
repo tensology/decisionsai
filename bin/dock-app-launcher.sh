@@ -60,6 +60,20 @@ source "$PROJECT_ROOT/bin/decisions-env.sh"
     echo "===== DecisionsAI dock launch $(date) ====="
     echo "Project root: $PROJECT_ROOT"
 
+    LOCK_DIR="$RUN_DIR/launch.lock"
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+        if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+            echo "DecisionsAI launch already in progress (PID $lock_pid) — requesting activation."
+            touch "$RUN_DIR/activate.request"
+            exit 0
+        fi
+        rm -rf "$LOCK_DIR"
+        mkdir "$LOCK_DIR" 2>/dev/null || exit 0
+    fi
+    echo $$ > "$LOCK_DIR/pid"
+    trap 'rm -rf "$LOCK_DIR"' EXIT
+
     if pgrep -f "${PROJECT_ROOT}/bin/start.py" > /dev/null 2>&1; then
         echo "DecisionsAI already running — requesting activation."
         touch "$RUN_DIR/activate.request"
@@ -73,9 +87,12 @@ source "$PROJECT_ROOT/bin/decisions-env.sh"
 
     if [ ! -x "$VENV_PYTHON" ]; then
         echo "First launch — running setup in foreground."
+        rm -rf "$LOCK_DIR"
         exec /bin/bash "$PROJECT_ROOT/bin/decisions.sh" --foreground
     fi
 
     echo "Starting DecisionsAI (dock mode)."
+    rm -rf "$LOCK_DIR"
+    trap - EXIT
     exec /bin/bash "$PROJECT_ROOT/bin/decisions-run.sh"
 } >>"$LOG_FILE" 2>&1

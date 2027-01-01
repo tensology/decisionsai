@@ -413,13 +413,24 @@ def start_workflow_ticket_group(
             return {"error": error}
         settings = _d()._workflow_run_settings(workflow)
         mode = settings["execution_mode"]
+        from distr.core.db.kanban import KanbanTicket
+        from distr.core.work_intake.service import record_ui_ticket_request, ticket_request_source
+
+        recorded_requests = False
         for index, item in enumerate(normalized):
             try:
-                group_refs.append((index, snapshot_ticket_group_ref(db, item, int(workflow_id))))
+                ref = snapshot_ticket_group_ref(db, item, int(workflow_id))
+                ticket_row = db.get(KanbanTicket, int(ref["ticket_id"]))
+                if ticket_row is not None and not ticket_request_source(ticket_row):
+                    record_ui_ticket_request(ticket_row, f"/workflows/{int(workflow_id)}/run-ticket-group")
+                    recorded_requests = True
+                group_refs.append((index, ref))
             except ValueError as exc:
                 if mode == "sequential":
                     return {"error": str(exc)}
                 errors.append({"ticket_id": item["ticket_id"], "error": str(exc)})
+        if recorded_requests:
+            db.commit()
 
     group_id = uuid4().hex
     if mode == "parallel":
@@ -468,8 +479,17 @@ def start_workflow_ticket_group(
         )
         if result.get("error"):
             errors.append({"ticket_id": item["ticket_id"], "error": str(result["error"])})
+        elif result.get("run_id") is None:
+            errors.append({
+                "ticket_id": item["ticket_id"],
+                "error": str(result.get("message") or result.get("status") or "Run could not be started"),
+            })
         else:
-            started.append({"ticket_id": item["ticket_id"], "run_id": result.get("run_id")})
+            started.append({
+                "ticket_id": item["ticket_id"],
+                "run_id": result.get("run_id"),
+                "chat_id": result.get("chat_id"),
+            })
             queued_count += len(chain) - 1
 
     return {

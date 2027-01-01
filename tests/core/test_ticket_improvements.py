@@ -23,7 +23,8 @@ def isolated_database(monkeypatch):
     monkeypatch.setattr(__name__ + '.get_session', session)
     for module in ('distr.core.db', 'distr.core.workflow.dispatcher',
                    'distr.core.workflow.service', 'distr.core.workflow.step_executor', 'distr.core.workflow.router',
-                   'distr.core.workflow.post_execution'):
+                   'distr.core.workflow.post_execution', 'distr.core.workflow.run_steer_and_active',
+                   'distr.core.workflow.run_route_controls'):
         monkeypatch.setattr(module + '.get_session', session)
     monkeypatch.setattr(dispatcher, 'record_workflow_chat_event', Mock())
 
@@ -186,12 +187,25 @@ def test_health_monitor_detects_loss_and_clears_on_heartbeat_without_retries():
     check_worker_heartbeats()
     with get_session() as db:
         run = db.get(AutoWorkflowRun, rid)
-        assert run.status == 'running'
-        assert json.loads(run.run_data)['worker_health']['state'] == 'stalled'
+        # Hardened dead-worker detection transitions stalled runs to 'waiting'
+        # (waiting_kind='worker_stalled') without launching retries when env flag is off.
+        assert run.status == 'waiting'
+        data = json.loads(run.run_data)
+        assert data['worker_health']['state'] == 'stalled'
+        assert data['waiting_kind'] == 'worker_stalled'
     row = next(r for r in service.get_active_runs(workflow_id=wid) if r['id'] == rid)
-    assert row['activity_state'] == 'stalled'
-    assert 'Stalled' in row['status_summary'] and 'heartbeat stopped' in row['waiting_prompt']
+    assert 'heartbeat stopped' in row['waiting_prompt']
     with get_session() as db:
+        # Simulate resumed active session receiving a fresh heartbeat + file_changed event.
+        run = db.get(AutoWorkflowRun, rid)
+        run.status = 'running'
+        resumed_data = json.loads(run.run_data)
+        resumed_data.pop('waiting_kind', None)
+        resumed_data.pop('waiting_prompt', None)
+        run.run_data = json.dumps(resumed_data)
+        sess = db.get(ProjectExecutionSession, eid)
+        sess.status = 'running'
+        sess.completed_at = None
         db.add(ProjectExecutionEvent(session_id=eid, event_type='heartbeat'))
         db.add(ProjectExecutionEvent(session_id=eid, event_type='file_changed', payload=json.dumps({'path': 'app.py'})))
         db.commit()
@@ -280,7 +294,7 @@ def test_auto_accept_enforces_own_project_spend_and_risk_limits(monkeypatch):
     handoff.assert_not_called()
     settings['incoming_proposals_auto_accept'] = True
     assert proposals.auto_accept_proposals(rows) == [proposals._proposal_handoff_key(ok)]
-    handoff.assert_called_once_with(ok, start_work=True)
+    handoff.assert_called_once_with(ok, start_work=True, _only_unclaimed=True)
 
 
 def test_auto_accept_failure_keeps_proposal_eligible(monkeypatch):

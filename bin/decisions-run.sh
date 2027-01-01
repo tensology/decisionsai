@@ -38,6 +38,15 @@ _on_exit() {
 }
 trap _on_exit EXIT INT TERM
 
+# Prevent a second runner from spawning alongside a live instance.
+if [ -f "$RUN_DIR/decisions-run.pid" ]; then
+    existing_run_pid="$(cat "$RUN_DIR/decisions-run.pid" 2>/dev/null || true)"
+    if [ -n "$existing_run_pid" ] && [ "$existing_run_pid" != "$$" ] && kill -0 "$existing_run_pid" 2>/dev/null; then
+        echo "DecisionsAI runner already active (PID $existing_run_pid); exiting duplicate launch."
+        exit 0
+    fi
+fi
+
 echo $$ > "$RUN_DIR/decisions-run.pid"
 
 export DECISIONS_PYTHON="$VENV_DIR/bin/python"

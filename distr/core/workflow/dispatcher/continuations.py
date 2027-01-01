@@ -279,6 +279,55 @@ def _handle_step_review_response(
     }
 
 
+def resume_waiting_thread_reply(
+    chat_id: int,
+    message: str,
+    *,
+    ticket_id: int | None = None,
+) -> Dict[str, Any] | None:
+    """If a thread's linked workflow run is waiting on worker_needs_input, resume it with the reply."""
+    clean = str(message or "").strip()
+    if not clean:
+        return None
+    target_run_id: int | None = None
+    with _d().get_session() as db:
+        candidates = (
+            db.query(AutoWorkflowRun)
+            .filter(
+                AutoWorkflowRun.status == "waiting",
+                AutoWorkflowRun.completed_at.is_(None),
+            )
+            .order_by(AutoWorkflowRun.id.desc())
+            .all()
+        )
+        for run in candidates:
+            matches_chat = run.chat_id is not None and int(run.chat_id) == int(chat_id)
+            matches_ticket = (
+                ticket_id is not None
+                and run.ticket_id is not None
+                and int(run.ticket_id) == int(ticket_id)
+            )
+            if not (matches_chat or matches_ticket):
+                continue
+            try:
+                run_data = json.loads(run.run_data or "{}") or {}
+            except Exception:
+                run_data = {}
+            if str(run_data.get("waiting_kind") or "").strip() == "worker_needs_input":
+                target_run_id = int(run.id)
+                break
+    if target_run_id is None:
+        return None
+    resumed = _d()._resume_worker_needs_input(target_run_id, clean)
+    if isinstance(resumed, dict) and resumed.get("error"):
+        return {"resumed": False, "run_id": target_run_id, **resumed}
+    return {
+        "resumed": True,
+        "run_id": target_run_id,
+        "execution": resumed,
+    }
+
+
 def _resume_worker_needs_input(run_id: int, feedback: str, *, expected_checkpoint: dict | None = None) -> Dict[str, Any]:
     """Re-run the blocked step with human input instead of routing past it."""
     clean = (feedback or "").strip()

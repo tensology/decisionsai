@@ -95,14 +95,14 @@ class StreamableSdkSession:
                 read_stream = streams[0]
                 write_stream = streams[1]
                 async with ClientSession(read_stream, write_stream) as session:
-                    if self._protocol != "2026-07-28":
-                        try:
-                            await session.initialize()
-                        except Exception as init_exc:
-                            if "method not found" in str(init_exc).lower() or "-32601" in str(init_exc):
-                                logger.info("MCP streamable server rejected initialize; continuing stateless")
-                            else:
-                                raise
+                    try:
+                        await session.initialize()
+                    except Exception as init_exc:
+                        low = str(init_exc).lower()
+                        if "method not found" in low or "-32601" in low or self._protocol == "2026-07-28":
+                            logger.info("MCP streamable server skipped initialize; continuing stateless")
+                        else:
+                            raise
                     self._session = session
                     self._ready.set()
                     await self._stop_evt.wait()

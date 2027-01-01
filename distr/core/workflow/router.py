@@ -189,6 +189,34 @@ _OPTIONAL_ADVISORY_OUTPUTS = frozenset({
 })
 
 
+def evaluate_missing_fields_single_ask(
+    *,
+    missing_fields: list[str],
+    run_data: dict[str, Any],
+    step_id: Any,
+    other_findings_present: bool,
+) -> dict[str, Any]:
+    """Allow one targeted follow-up ask for missing handoff fields without burning loop caps."""
+    fields = [str(f).strip() for f in (missing_fields or []) if str(f).strip()]
+    if not fields or other_findings_present:
+        return {"single_ask": False, "skip_loop_penalty": False, "prompt": ""}
+    step_key = str(step_id or "unknown")
+    used = run_data.get("missing_field_single_ask_used")
+    if not isinstance(used, dict):
+        used = {}
+    if used.get(step_key):
+        return {"single_ask": False, "skip_loop_penalty": False, "prompt": ""}
+    used[step_key] = True
+    run_data["missing_field_single_ask_used"] = used
+    field_list = ", ".join(fields)
+    prompt = (
+        f"Single-ask handoff completion: your step output passed checks, but these required named "
+        f"fields are missing: {field_list}. Reply with only those fields (or N/A with a concise "
+        f"ticket-specific reason) without redoing completed work."
+    )
+    return {"single_ask": True, "skip_loop_penalty": True, "prompt": prompt}
+
+
 def _missing_expected_outputs(result: str, expected_outputs: list[Any]) -> list[str]:
     """Return named handoff fields absent from a worker's compact report."""
     text = str(result or "")
@@ -992,11 +1020,29 @@ class StepRouter:
                 )
             if missing_expected_outputs:
                 validation_snapshot["missing_expected_outputs"] = missing_expected_outputs
-                validation_snapshot["correction_hint"] = (
-                    "Return the missing named handoff fields without repeating full logs: "
-                    + ", ".join(missing_expected_outputs)
-                    + ". Use N/A with a ticket-specific reason when a conditional field does not apply."
+                other_findings = bool(
+                    read_only_evidence
+                    or inspection_budget_evidence
+                    or acceptance_findings
+                    or protected_scope_conflicts
+                    or release_hold_findings
                 )
+                single_ask = evaluate_missing_fields_single_ask(
+                    missing_fields=missing_expected_outputs,
+                    run_data=run_data,
+                    step_id=step_id,
+                    other_findings_present=other_findings,
+                )
+                if single_ask["single_ask"]:
+                    validation_snapshot["missing_fields_single_ask"] = True
+                    validation_snapshot["skip_loop_penalty"] = True
+                    validation_snapshot["correction_hint"] = single_ask["prompt"]
+                else:
+                    validation_snapshot["correction_hint"] = (
+                        "Return the missing named handoff fields without repeating full logs: "
+                        + ", ".join(missing_expected_outputs)
+                        + ". Use N/A with a ticket-specific reason when a conditional field does not apply."
+                    )
             if acceptance_findings:
                 validation_snapshot["ticket_acceptance_findings"] = acceptance_findings
                 validation_snapshot["correction_hint"] = " ".join(
