@@ -616,6 +616,26 @@ class BaseSTTService(STTService):
             return False
         if self._is_hands_free or self._is_dictating:
             if self._is_tts_playing():
+                tts = getattr(self, "_tts_service", None)
+                intentional = bool(
+                    getattr(self, "_tts_interrupted", False)
+                    or getattr(tts, "_accept_bargein_interrupt", False)
+                )
+                if not intentional and not self._is_dictating and not getattr(self, "_ptt_active", False):
+                    if getattr(self, "_bargein_mode", "smart") == "off":
+                        logger.debug("STT: Filtering InterruptionFrame during TTS (bargein_mode=off)")
+                        return True
+                    recent_rms = getattr(self, "_recent_residual_rms", None)
+                    if (
+                        recent_rms is not None
+                        and getattr(recent_rms, "maxlen", 0)
+                        and len(recent_rms) >= recent_rms.maxlen
+                        and not self._residual_clears_echo_floor()
+                    ):
+                        logger.debug(
+                            "STT: Filtering echo-only InterruptionFrame during hands-free TTS"
+                        )
+                        return True
                 # VAD or another processor may deliver the interruption
                 # directly, bypassing the speaking-started helper. Preserve
                 # the same player-close invariant for that path too.
