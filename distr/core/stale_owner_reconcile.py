@@ -168,6 +168,7 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
         "sessions": 0,
         "automation_runs": 0,
         "tickets": 0,
+        "unmerged_runs": 0,
     }
     with get_session() as db:
         chats = db.query(Chat).filter(Chat.parent_id.is_(None)).all()
@@ -353,9 +354,18 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
 
         db.commit()
 
+    try:
+        from distr.core.workflow.worktree_completion import reconcile_unmerged_completed_runs
+
+        merge_report = reconcile_unmerged_completed_runs()
+        changed["unmerged_runs"] = int(merge_report.get("demoted") or 0)
+    except Exception:
+        logger.warning("Unmerged worktree reconcile failed", exc_info=True)
+        changed["unmerged_runs"] = 0
+
     total = sum(changed.values())
     logger.info(
-        "Stale owner reconcile (%s): finalized %d item(s) threads=%d turns=%d workflows=%d runs=%d sessions=%d automation_runs=%d tickets=%d",
+        "Stale owner reconcile (%s): finalized %d item(s) threads=%d turns=%d workflows=%d runs=%d sessions=%d automation_runs=%d tickets=%d unmerged_runs=%d",
         reason,
         total,
         changed["threads"],
@@ -365,6 +375,7 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
         changed["sessions"],
         changed["automation_runs"],
         changed["tickets"],
+        changed.get("unmerged_runs", 0),
     )
     return {"reason": reason, "finalized": total, **changed, "executed": False}
 

@@ -1346,6 +1346,14 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
             if gate.get("warning"):
                 run_data["terminal_warning"] = gate["warning"]
             run.run_data = json.dumps(run_data)
+        if status == "completed":
+            from distr.core.workflow.worktree_completion import completion_status_for_worktree
+
+            status, run_data, merge_reason = completion_status_for_worktree(status, run_data)
+            if merge_reason:
+                run_data["terminal_warning"] = merge_reason
+                run_data["needs_merge"] = True
+            run.run_data = json.dumps(run_data)
         if packet:
             packet = _d()._finalize_result_packet_for_terminal_run(
                 packet,
@@ -1419,7 +1427,7 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 updated_packet["summary"] = str(run_data["terminal_warning"])
             run_data["result_packet"] = updated_packet
             run.run_data = json.dumps(run_data)
-        if status in ("completed", "failed", "cancelled"):
+        if status in ("completed", "failed", "cancelled", "blocked"):
             try:
                 from distr.core.db.orchestrator import OrchestratorCorrectionAttempt
                 _cancel_ts = _d().utc_now_naive()
@@ -1449,69 +1457,56 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
                     from distr.core.kanban.validation import ValidationBlocked
 
-                    wt_path = str(run_data.get("worktree_path") or "").strip()
-                    wt_source = str(run_data.get("worktree_source_folder") or "").strip()
-                    wt_status = str(run_data.get("worktree_status") or "").strip()
-                    if wt_path and wt_source and wt_status == "active":
-                        from distr.core.workflow.run_worktree import apply_run_worktree_to_main
+                    from distr.core.workflow.worktree_completion import worktree_needs_merge
 
-                        apply_res = apply_run_worktree_to_main(
-                            wt_source,
-                            wt_path,
-                            base_sha=run_data.get("worktree_base_sha"),
+                    wt_path = str(run_data.get("worktree_path") or "").strip()
+                    wt_status = str(run_data.get("worktree_status") or "").strip()
+                    if worktree_needs_merge(run_data) or run_data.get("needs_merge"):
+                        worktree_blocked = True
+                        status = "blocked"
+                        warning = str(
+                            run_data.get("terminal_warning")
+                            or "needs_merge: worktree changes were not merged to the project's main branch."
                         )
-                        if apply_res.get("ok"):
-                            run_data["worktree_status"] = "applied_empty" if apply_res.get("empty") else "applied"
-                            run_data["worktree_applied_files"] = list(apply_res.get("files") or [])
-                            run_data["worktree_applied_summary"] = str(apply_res.get("summary") or "")
-                            run_data["worktree_apply_method"] = str(apply_res.get("method") or "none")
-                            _d().append_ticket_audit_entry(
-                                db,
-                                ticket_id=int(ticket_id),
-                                run_id=run_id,
-                                step_id=None,
-                                step_result_id=None,
-                                execution_lane="workflow",
-                                status="completed",
-                                final_verdict="pass",
-                                summary=f"Applied worktree diff to main ({len(apply_res.get('files') or [])} file(s))",
-                                details=(
-                                    f"Worktree: {wt_path} | Method: {apply_res.get('method') or 'none'} | Diff: {apply_res.get('summary') or 'No changes'}"
-                                ),
-                            )
-                            run.run_data = json.dumps(run_data)
-                        else:
-                            worktree_blocked = True
-                            status = "failed"
-                            run_data["worktree_status"] = "conflict_kept"
-                            run_data["worktree_apply_error"] = str(apply_res.get("error") or "Apply conflict")
-                            warning = (
-                                f"Blocked: could not apply worktree changes back to main cleanly "
-                                f"({apply_res.get('error') or 'conflict'}). Main working tree was left "
-                                f"untouched; inspect preserved worktree at {wt_path}."
-                            )
-                            run_data["terminal_warning"] = warning
-                            updated_packet = _d()._finalize_result_packet_for_terminal_run(
-                                run_data.get("result_packet") or {},
-                                run_id=run_id,
-                                status=status,
-                                risk_profile=risk_profile,
-                            )
-                            updated_packet["summary"] = warning
-                            run_data["result_packet"] = updated_packet
-                            run.run_data = json.dumps(run_data)
-                            _d().append_ticket_audit_entry(
-                                db,
-                                ticket_id=int(ticket_id),
-                                run_id=run_id,
-                                step_id=None,
-                                step_result_id=None,
-                                execution_lane="workflow",
-                                status="blocked",
-                                final_verdict="fail",
-                                summary="Blocked: worktree apply-back conflict",
-                                details=warning,
-                            )
+                        run_data["terminal_warning"] = warning
+                        run_data["needs_merge"] = True
+                        updated_packet = _d()._finalize_result_packet_for_terminal_run(
+                            run_data.get("result_packet") or {},
+                            run_id=run_id,
+                            status=status,
+                            risk_profile=risk_profile,
+                        )
+                        updated_packet["summary"] = warning
+                        run_data["result_packet"] = updated_packet
+                        run.run_data = json.dumps(run_data)
+                        _d().append_ticket_audit_entry(
+                            db,
+                            ticket_id=int(ticket_id),
+                            run_id=run_id,
+                            step_id=None,
+                            step_result_id=None,
+                            execution_lane="workflow",
+                            status="blocked",
+                            final_verdict="fail",
+                            summary="Blocked: worktree changes were not merged",
+                            details=warning,
+                        )
+                    elif wt_path and wt_status in {"applied", "applied_empty"}:
+                        _d().append_ticket_audit_entry(
+                            db,
+                            ticket_id=int(ticket_id),
+                            run_id=run_id,
+                            step_id=None,
+                            step_result_id=None,
+                            execution_lane="workflow",
+                            status="completed",
+                            final_verdict="pass",
+                            summary=f"Applied worktree diff to main ({len(run_data.get('worktree_applied_files') or [])} file(s))",
+                            details=(
+                                f"Worktree: {wt_path} | Method: {run_data.get('worktree_apply_method') or 'none'} | "
+                                f"Diff: {run_data.get('worktree_applied_summary') or 'No changes'}"
+                            ),
+                        )
 
                 if status == "completed":
                     current_lane = db.query(KanbanLane).filter(
@@ -1536,21 +1531,33 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                                 .first()
                             )
                             if latest_session is None:
-                                raise ValidationBlocked(
-                                    "G1: Implementation close-out requires a canonical evidence packet."
-                                )
-                            try:
-                                refreshed = refresh_packet(db, latest_session, finished=True)
-                            except ValidationBlocked:
-                                raise
-                            except Exception as exc:
-                                raise ValidationBlocked(
-                                    f"G1: Canonical evidence packet lookup failed ({type(exc).__name__})."
-                                ) from exc
-                            if not refreshed:
-                                raise ValidationBlocked(
-                                    "G1: Implementation close-out requires a canonical evidence packet."
-                                )
+                                from distr.core.kanban.run_evidence import ensure_canonical_evidence_packet
+
+                                built = None
+                                if not has_canonical_contract(ticket):
+                                    built = ensure_canonical_evidence_packet(
+                                        int(ticket_id),
+                                        ticket=ticket,
+                                        board_id=board_id,
+                                        project_id=run_data.get("project_id"),
+                                    )
+                                if built is None:
+                                    raise ValidationBlocked(
+                                        "G1: Implementation close-out requires a canonical evidence packet."
+                                    )
+                            else:
+                                try:
+                                    refreshed = refresh_packet(db, latest_session, finished=True)
+                                except ValidationBlocked:
+                                    raise
+                                except Exception as exc:
+                                    raise ValidationBlocked(
+                                        f"G1: Canonical evidence packet lookup failed ({type(exc).__name__})."
+                                    ) from exc
+                                if not refreshed:
+                                    raise ValidationBlocked(
+                                        "G1: Implementation close-out requires a canonical evidence packet."
+                                    )
                         _record_workflow_qa_evidence_packet(
                             db,
                             ticket,
@@ -1613,7 +1620,7 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 )
         run.status = status
         run.completed_at = None if auto_retry else _d().utc_now_naive()
-        if isinstance(run, AutoWorkflowRun) and status in {"completed", "failed", "cancelled"}:
+        if isinstance(run, AutoWorkflowRun) and status in {"completed", "failed", "cancelled", "blocked"}:
             from distr.core.incoming.telegram_updates import retain_ticket_workflow_report
 
             run_data["terminal_receipt_pending"] = status

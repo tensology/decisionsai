@@ -261,6 +261,7 @@ def _isolate_workspace_memory(tmp_path_factory):
 if "distr.core.settings" not in sys.modules:
     _settings_stub = MagicMock()
     _settings_stub.load_settings_from_db = MagicMock(return_value={})
+    _settings_stub.save_settings_to_db = MagicMock()
     sys.modules["distr.core.settings"] = _settings_stub
 
 
