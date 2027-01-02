@@ -41,8 +41,9 @@ def test_synthesize_sends_model_header_and_reference_id(monkeypatch):
         text = ""
 
     class _Client:
-        def __init__(self, timeout=None):
+        def __init__(self, timeout=None, **kwargs):
             captured["timeout"] = timeout
+            captured["limits"] = kwargs.get("limits")
 
         def __enter__(self):
             return self
@@ -50,12 +51,21 @@ def test_synthesize_sends_model_header_and_reference_id(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def post(self, url, headers=None, json=None):
+        def post(self, url, headers=None, json=None, timeout=None):
             captured["url"] = url
             captured["headers"] = headers
             captured["json"] = json
+            captured["request_timeout"] = timeout
             return _Resp()
 
+        def close(self):
+            captured["closed"] = True
+
+        @property
+        def is_closed(self):
+            return False
+
+    fishaudio_client.reset_fishaudio_transport()
     monkeypatch.setattr(fishaudio_client.httpx, "Client", _Client)
     audio = fishaudio_client.synthesize_audio(
         "sk-test",
@@ -72,6 +82,9 @@ def test_synthesize_sends_model_header_and_reference_id(monkeypatch):
     assert captured["json"]["reference_id"] == DEFAULT_FISHAUDIO_VOICE
     assert captured["json"]["prosody"]["speed"] == 1.1
     assert captured["json"]["latency"] == "normal"
+    timeout = captured["timeout"]
+    assert getattr(timeout, "connect", None) == fishaudio_client._CONNECT_TIMEOUT
+    assert captured["limits"] is not None
 
 
 def test_iter_pcm_audio_streams_chunks(monkeypatch):
@@ -451,7 +464,7 @@ def test_create_voice_model_sends_multipart(monkeypatch, tmp_path):
             return {"_id": "m1", "state": "trained"}
 
     class FakeClient:
-        def __init__(self, timeout=None):
+        def __init__(self, timeout=None, **kwargs):
             captured["timeout"] = timeout
 
         def __enter__(self):
@@ -460,13 +473,21 @@ def test_create_voice_model_sends_multipart(monkeypatch, tmp_path):
         def __exit__(self, *args):
             return False
 
-        def post(self, url, headers=None, data=None, files=None):
+        def post(self, url, headers=None, data=None, files=None, timeout=None):
             captured["url"] = url
             captured["headers"] = headers
             captured["data"] = data
             captured["files"] = files
             return FakeResp()
 
+        def close(self):
+            pass
+
+        @property
+        def is_closed(self):
+            return False
+
+    fishaudio_client.reset_fishaudio_transport()
     monkeypatch.setattr(fishaudio_client.httpx, "Client", FakeClient)
     payload = fishaudio_client.create_voice_model("sk-test", "My Voice", [str(clip)])
     assert payload["_id"] == "m1"

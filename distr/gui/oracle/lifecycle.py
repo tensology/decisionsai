@@ -38,7 +38,7 @@ class _OraclePositionedMessageBox(QtWidgets.QMessageBox):
     """A single-presentation message box positioned after its native show event."""
 
     def __init__(self, position_callback):
-        super().__init__(None)
+        super().__init__(QApplication.instance())
         self._position_callback = position_callback
 
     def _reposition_if_visible(self) -> None:

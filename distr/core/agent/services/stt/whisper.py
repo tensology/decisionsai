@@ -111,8 +111,12 @@ class WhisperSTTService(BaseSTTService):
         self.model = None
         self._transcribe_lock = asyncio.Lock()
         self._model_transcribe_lock = threading.RLock()
+        self._owner_thread_id = threading.get_ident()
+        self._native_free_count = 0
+        self._whisper_shutdown = False
         self._warmup_started = False
         self._warmup_complete = False
+        self._warmup_thread = None
         self._streaming_ptt_enabled = bool(streaming_ptt)
         self._streaming_ptt = None
         self._streaming_ptt_capture = None
@@ -137,19 +141,36 @@ class WhisperSTTService(BaseSTTService):
 
         logger.info(f"WhisperSTTService initialized with model: {model_path}, is_hands_free={is_hands_free}")
 
+    def _free_native_model_locked(self) -> None:
+        """Free the whisper.cpp context exactly once while the model lock is held."""
+        model = getattr(self, "model", None)
+        self.model = None
+        if model is None:
+            return
+        self._native_free_count = getattr(self, "_native_free_count", 0) + 1
+        closer = getattr(model, "close", None)
+        if not callable(closer):
+            closer = getattr(model, "free", None)
+        try:
+            if callable(closer):
+                closer()
+            else:
+                del model
+        except Exception as exc:
+            logger.warning("Error during Whisper model cleanup (Metal backend): %s", exc)
+
     def _unload_idle_model(self) -> None:
         """Unload Whisper weights after idle timeout; reloads lazily on next speech."""
+        if getattr(self, "_whisper_shutdown", False):
+            return
         with self._get_model_transcribe_lock():
             if getattr(self, "model", None) is not None:
-                try:
-                    del self.model
-                except Exception as exc:
-                    logger.debug("Whisper idle unload warning: %s", exc)
-                finally:
-                    self.model = None
+                self._free_native_model_locked()
 
     def _ensure_model_loaded(self) -> None:
         if getattr(self, "model", None) is not None:
+            return
+        if getattr(self, "_whisper_shutdown", False):
             return
         with suppress_stderr():
             self.model = pwc.Model(
@@ -157,6 +178,7 @@ class WhisperSTTService(BaseSTTService):
                 print_progress=False,
                 redirect_whispercpp_logs_to=os.devnull,
             )
+        self._owner_thread_id = threading.get_ident()
         logger.info("WhisperSTTService lazily reloaded model after idle unload: %s", self.model_path)
 
     def _get_transcribe_lock(self) -> asyncio.Lock:
@@ -297,15 +319,17 @@ class WhisperSTTService(BaseSTTService):
             return
         self._warmup_started = True
         thread = threading.Thread(target=self._warm_up_model, name="whisper-stt-warmup", daemon=True)
+        self._warmup_thread = thread
         thread.start()
 
     def __del__(self):
-        """Cleanup Whisper model resources on deletion"""
-        try:
-            self.cleanup()
-        except Exception as e:
-            # Suppress cleanup errors during garbage collection
-            logger.debug(f"Error during WhisperSTTService cleanup in __del__: {e}")
+        """Skip native free during GC/interpreter teardown.
+
+        whisper.cpp / Metal abort if the context is destroyed after the Metal
+        backend is gone, or if a finalizer races an explicit cleanup. Explicit
+        ``cleanup()`` is the only path that frees the native context.
+        """
+        return
 
     def discard_voice_capture(self):
         streaming = getattr(self, "_streaming_ptt", None)
@@ -315,11 +339,17 @@ class WhisperSTTService(BaseSTTService):
         super().discard_voice_capture()
 
     def cleanup(self):
-        """Explicitly cleanup Whisper model resources"""
+        """Stop in-flight transcription and free the whisper context exactly once."""
+        if getattr(self, "_whisper_shutdown", False) and getattr(self, "model", None) is None:
+            return
+        self._stt_cancelled = True
         streaming = getattr(self, "_streaming_ptt", None)
         if streaming is not None:
             streaming.cancel()
         self._streaming_ptt_capture = None
+        warmup = getattr(self, "_warmup_thread", None)
+        if warmup is not None and warmup.is_alive() and warmup is not threading.current_thread():
+            warmup.join(timeout=2.0)
         try:
             reaper_key = getattr(self, "_reaper_key", None)
             if reaper_key:
@@ -328,21 +358,23 @@ class WhisperSTTService(BaseSTTService):
                 get_idle_model_reaper().unregister(reaper_key)
         except Exception:
             pass
+        owner = getattr(self, "_owner_thread_id", None)
+        if owner is not None and threading.get_ident() != owner:
+            logger.debug(
+                "Whisper cleanup requested off the owner thread (%s != %s); freeing under the model lock",
+                threading.get_ident(),
+                owner,
+            )
         try:
-            if hasattr(self, 'model') and self.model is not None:
+            with self._get_model_transcribe_lock():
                 logger.debug("Cleaning up Whisper model resources")
-                # Clear the model reference - this should trigger C++ destructor
-                # Wrap in try-except to catch Metal cleanup errors
-                try:
-                    del self.model
-                except Exception as e:
-                    # Log but don't crash on Metal cleanup errors
-                    logger.warning(f"Error during Whisper model cleanup (Metal backend): {e}")
-                finally:
-                    self.model = None
+                self._free_native_model_locked()
+                self._whisper_shutdown = True
                 logger.debug("Whisper model cleanup complete")
         except Exception as e:
             logger.warning(f"Error during WhisperSTTService cleanup: {e}")
+            self._whisper_shutdown = True
+            self.model = None
 
     async def _process_ptt_buffer_immediate(self, direction):
         """Process PTT buffer immediately when PTT is released - processes FULL accumulated audio"""

@@ -1026,6 +1026,21 @@ if _sync_playwright is not None:
 
 
 @pytest.fixture(autouse=True)
+def _reset_fishaudio_transport():
+    """Keep Fish Audio warm HTTP/WS sessions from leaking across tests."""
+    yield
+    try:
+        from distr.core.agent.services.tts import fishaudio_client as fc
+
+        fc.reset_fishaudio_transport()
+        fc._warm_ws = None
+        fc._warm_ws_cm = None
+        fc._warm_ws_key = None
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _fresh_telegram_seen_callbacks():
     """Callback ids are remembered on disk; tests reuse small ids, so start each clean."""
     from pathlib import Path

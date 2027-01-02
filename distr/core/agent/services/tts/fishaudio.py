@@ -123,6 +123,7 @@ class FishAudioTTSService(CloudTTSService):
         event_queue=None,
         speech_volume: int = 100,
         model: str | None = None,
+        fallback_tts_service=None,
         **kwargs,
     ):
         if not PIPECAT_AVAILABLE:
@@ -158,6 +159,7 @@ class FishAudioTTSService(CloudTTSService):
         self._last_processed_text_hash = None
         self._llm_response_started_at = 0.0
         self._speech_volume = max(0.0, min(1.0, speech_volume / 100.0))
+        self._fallback_tts_service = fallback_tts_service
         logger.info(
             "FishAudioTTSService initialized voice=%s model=%s",
             self.voice_name,
@@ -254,6 +256,12 @@ class FishAudioTTSService(CloudTTSService):
         prepared = self._discard_prepared_socket()
         self._cancel_reply()
         await asyncio.gather(*(item for item in (task, prepared) if item is not None), return_exceptions=True)
+        try:
+            from distr.core.agent.services.tts.fishaudio_client import drop_warm_pcm_socket
+
+            await drop_warm_pcm_socket()
+        except Exception:
+            logger.debug("Fish Audio warm socket cleanup failed", exc_info=True)
         await super().cleanup()
 
     def _pcm_frame(self, audio: bytes):
@@ -319,7 +327,7 @@ class FishAudioTTSService(CloudTTSService):
                 connection=connection,
             )
             async with aclosing(stream):
-                async for chunk in stream:
+                async for chunk in self._iter_with_first_audio_budget(stream):
                     pcm.extend(chunk)
                     now = monotonic()
                     playback.receive(len(chunk), now)
@@ -345,17 +353,72 @@ class FishAudioTTSService(CloudTTSService):
             # Once the speaker has audio, a full HTTP retry would repeat it.
             if playback.queued_until is not None:
                 raise
-            logger.warning("Fish Audio live reply failed; using buffered synthesis: %s", exc)
+            logger.warning("Fish Audio live reply failed; using fallback synthesis: %s", exc)
             await reply.finished.wait()
             if not await self._wait_for_startup_audio():
                 return
-            async with aclosing(self._buffered_pcm(" ".join(reply.sentences))) as fallback:
+            async with aclosing(self._fallback_pcm(" ".join(reply.sentences))) as fallback:
                 async for chunk in fallback:
                     yield chunk
             return
 
         if pcm and (playback.queued_until is not None or await self._wait_for_startup_audio()):
             yield bytes(pcm)
+
+    async def _iter_with_first_audio_budget(self, stream):
+        """Yield PCM, raising TimeoutError if the first chunk misses the budget."""
+        from distr.core.agent.services.tts.fishaudio_client import _FIRST_AUDIO_BUDGET
+
+        started = monotonic()
+        first = True
+        iterator = stream.__aiter__()
+        while True:
+            try:
+                if first:
+                    remaining = max(0.01, float(_FIRST_AUDIO_BUDGET) - (monotonic() - started))
+                    chunk = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+                    logger.info(
+                        "Fish Audio service first audio in %.0fms (budget %.1fs)",
+                        (monotonic() - started) * 1000.0,
+                        float(_FIRST_AUDIO_BUDGET),
+                    )
+                else:
+                    chunk = await iterator.__anext__()
+            except StopAsyncIteration:
+                return
+            except (TimeoutError, asyncio.TimeoutError):
+                logger.warning(
+                    "Fish Audio first audio exceeded %.1fs budget (elapsed %.0fms)",
+                    float(_FIRST_AUDIO_BUDGET),
+                    (monotonic() - started) * 1000.0,
+                )
+                raise TimeoutError("Fish Audio first audio exceeded budget")
+            first = False
+            yield chunk
+
+    async def _fallback_pcm(self, text: str):
+        """Speak with local/backup TTS, then buffered Fish Audio if needed."""
+        fallback = getattr(self, "_fallback_tts_service", None)
+        spoken = (text or "").strip()
+        if fallback is not None and spoken and hasattr(fallback, "run_tts"):
+            logger.warning("Fish Audio first audio exceeded budget; using local/backup TTS")
+            try:
+                if hasattr(fallback, "set_hands_free"):
+                    fallback.set_hands_free(getattr(self, "_is_hands_free", False))
+                if hasattr(fallback, "set_ptt_active"):
+                    fallback.set_ptt_active(getattr(self, "_ptt_active", False))
+                fallback._tts_session_active = bool(getattr(self, "_tts_session_active", True))
+                fallback._tts_started_emitted = False
+                async for frame in fallback.run_tts(spoken):
+                    audio = getattr(frame, "audio", None)
+                    if audio:
+                        yield audio
+                return
+            except Exception:
+                logger.warning("Local/backup TTS fallback failed; trying buffered Fish Audio", exc_info=True)
+        async with aclosing(self._buffered_pcm(spoken or text)) as buffered:
+            async for chunk in buffered:
+                yield chunk
 
     async def run_tts(self, text: str | _ReplyText):
         from .fish_phones import timed_frames
@@ -394,7 +457,7 @@ class FishAudioTTSService(CloudTTSService):
                     latency="low",
                 )
             async with aclosing(stream):
-                async for chunk in stream:
+                async for chunk in self._iter_with_first_audio_budget(stream):
                     if self._cancelled:
                         break
                     pending.extend(chunk)
@@ -418,8 +481,8 @@ class FishAudioTTSService(CloudTTSService):
         except Exception as e:
             if not live_reply and yielded_audio_bytes == 0 and not self._cancelled:
                 try:
-                    logger.warning("Fish Audio streaming failed; using buffered synthesis: %s", e)
-                    async with aclosing(self._buffered_pcm(text)) as fallback:
+                    logger.warning("Fish Audio streaming failed; using fallback synthesis: %s", e)
+                    async with aclosing(self._fallback_pcm(text)) as fallback:
                         async for frame_bytes in fallback:
                             if self._cancelled:
                                 break

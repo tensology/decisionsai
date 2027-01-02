@@ -309,6 +309,7 @@ class _DecodeTask(QRunnable):
 
     def __init__(self, generation, path, size, dpr, key, threshold):
         super().__init__()
+        self.setAutoDelete(False)
         self.signals = _DecodeSignals()
         self.cancelled = Event()
         self.generation, self.path = generation, path

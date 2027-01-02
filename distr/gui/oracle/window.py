@@ -266,7 +266,7 @@ class OracleWindow(
         self.setAcceptDrops(True)
         
         # Add screen change detection
-        self.screen_watcher = QTimer()
+        self.screen_watcher = QTimer(self)
         self.screen_watcher.timeout.connect(self.check_screen_changes)
         self.screen_watcher.start(1000)  # Check every second
         self.current_screens_hash = get_screens_hash()
@@ -336,7 +336,7 @@ class OracleWindow(
         
         # Hold-to-talk state
         self.hold_to_talk_active = False
-        self.ptt_pulse_timer = QTimer()  # kept for stop() calls in drag/release handlers
+        self.ptt_pulse_timer = QTimer(self)  # kept for stop() calls in drag/release handlers
         self.ptt_requested = False
         self.stt_ready = False
         self._startup_loading = True
@@ -347,13 +347,13 @@ class OracleWindow(
         self.is_dictating = False
         
         # Delay timer for PTT interrupt - prevents accidental interrupts from quick clicks/double-clicks
-        self.ptt_delay_timer = QTimer()
+        self.ptt_delay_timer = QTimer(self)
         self.ptt_delay_timer.setSingleShot(True)  # Only fire once
         self.ptt_delay_timer.timeout.connect(self._on_ptt_delay_complete)
         self.ptt_delay_ms = 300  # Delay in milliseconds before sending interrupt
 
         # If stt_ready is lost on first boot, do not block PTT forever.
-        self._stt_ready_safety_timer = QTimer()
+        self._stt_ready_safety_timer = QTimer(self)
         self._stt_ready_safety_timer.setSingleShot(True)
         self._stt_ready_safety_timer.timeout.connect(self._on_stt_ready_safety_timeout)
         self._stt_ready_safety_timer.start(10000)
@@ -490,7 +490,7 @@ class OracleWindow(
             QTimer.singleShot(100, self._ensure_macos_on_top)
             # Periodically re-assert on-top — macOS can demote the window level
             # when other apps activate or spaces change.
-            self._on_top_timer = QTimer()
+            self._on_top_timer = QTimer(self)
             self._on_top_timer.timeout.connect(self._ensure_macos_on_top)
             self._on_top_timer.start(5000)  # Every 5 seconds
         

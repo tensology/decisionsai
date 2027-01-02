@@ -31,8 +31,9 @@ def test_connect_pcm_socket_disables_client_keepalive_ping_kill() -> None:
     with patch.object(fc.websockets, "connect", side_effect=_fake_connect):
         fc._connect_pcm_socket("test_key", "s1", live_reply=True)
 
-    assert "ping_interval" in captured
-    assert captured["ping_interval"] is None
+    assert captured["ping_interval"] == fc._WS_PING_INTERVAL
+    assert captured["ping_timeout"] == fc._WS_PING_TIMEOUT
+    assert captured["open_timeout"] == fc._WS_OPEN_TIMEOUT
 
 
 def test_iter_pcm_audio_flushes_every_sentence_without_double_flush() -> None:

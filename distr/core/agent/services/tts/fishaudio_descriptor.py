@@ -80,6 +80,19 @@ class FishAudioDescriptor(TTSProviderDescriptor):
         model = resolve_fishaudio_tts_model(
             tts_config.get("model") or (settings or {}).get("fishaudio_tts_model")
         )
+        fallback_tts_service = None
+        try:
+            from distr.core.agent.services.tts.registry import tts_registry
+
+            fallback_tts_service = tts_registry.get("kokoro").create_service(
+                {"engine": "kokoro", "voice_name": "af_heart", "voice_id": "af_heart"},
+                settings=settings,
+                stt_service=stt_service,
+                is_hands_free=is_hands_free,
+                models_dir=models_dir,
+            )
+        except Exception:
+            logger.warning("Fish Audio fallback Kokoro service could not be initialized", exc_info=True)
         service = FishAudioTTSService(
             api_key=api_key,
             voice_id=voice_id,
@@ -89,6 +102,7 @@ class FishAudioDescriptor(TTSProviderDescriptor):
             event_queue=(settings or {}).get("_event_queue"),
             speech_volume=100,
             model=model,
+            fallback_tts_service=fallback_tts_service,
         )
         service.set_hands_free(is_hands_free)
         return service

@@ -123,9 +123,12 @@ class DeviceCheckWorkerSignals(QObject):
 
 class DeviceCheckWorker(QRunnable):
     """Worker thread for checking audio device changes"""
-    def __init__(self):
+    def __init__(self, parent=None):
         super().__init__()
-        self.signals = DeviceCheckWorkerSignals()
+        # Keep the QObject alive on the GUI thread. QThreadPool auto-delete
+        # would otherwise destroy it from a worker thread and SIGSEGV in Qt.
+        self.setAutoDelete(False)
+        self.signals = DeviceCheckWorkerSignals(parent)
         
     def _safe_emit(self, value):
         """Safely emit signal, handling case where QObject is deleted during shutdown"""
@@ -407,6 +410,14 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             self.setFont(font)
             
         self._quitting = False
+        self._device_check_worker = None
+        self._qt_shutdown_done = False
+        try:
+            from distr.app.qt_shutdown import parent_to_app
+
+            parent_to_app(signal_manager, self)
+        except Exception:
+            logging.getLogger(__name__).debug("Could not parent signal_manager to QApplication", exc_info=True)
         if is_dock_app():
             persist_dock_launch_preference(resolve_app_bundle_path(CORE_DIR))
         self.agent_process = None
@@ -581,7 +592,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 logging.getLogger(__name__).debug("QSocketNotifier setup fallback to 50ms timer: %s", _notifier_err)
                 self._agent_event_notifier = None
 
-        self.event_timer = QTimer()
+        self.event_timer = QTimer(self)
         self.event_timer.timeout.connect(self.check_agent_events)
         self.event_timer.start(1000 if self._agent_event_notifier is not None else 50)
 
@@ -625,7 +636,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         self.ui_watchdog_timer.start(self._ui_watchdog_interval_ms)
         
         # Start periodic health check (every 30 seconds - detect crashes quickly)
-        self.health_check_timer = QTimer()
+        self.health_check_timer = QTimer(self)
         self.health_check_timer.timeout.connect(
             lambda: self._run_ui_callback_timed("agent_health_check", self.check_agent_health)
         )
@@ -635,7 +646,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Screen geometry rarely changes, and explicit screen-change/remote
         # requests refresh immediately.  A slower safety refresh avoids costly
         # multiprocessing-manager writes on the UI thread while idle.
-        self.screen_info_timer = QTimer()
+        self.screen_info_timer = QTimer(self)
         self.screen_info_timer.timeout.connect(
             lambda: self._run_ui_callback_timed("screen_info_cache", self._update_screen_info_cache)
         )
@@ -644,7 +655,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         QTimer.singleShot(100, self._update_screen_info_cache)
         
         # Initialize device check timer but don't start it yet - will start after initialization
-        self.device_check_timer = QTimer()
+        self.device_check_timer = QTimer(self)
         self.device_check_timer.timeout.connect(
             lambda: self._run_ui_callback_timed("audio_device_check", self.check_audio_device_changes)
         )
@@ -730,7 +741,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         from distr.core.workflow.scheduler import apply_workflow_scheduler_timer_interval
         from distr.gui.web.workflow_events import register_workflow_updated_callback
 
-        self.workflow_scheduler_timer = QTimer()
+        self.workflow_scheduler_timer = QTimer(self)
         self.workflow_scheduler_timer.timeout.connect(
             lambda: self._run_ui_callback_timed("workflow_scheduler", self._run_workflow_scheduled)
         )
@@ -917,8 +928,9 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Named devices can disappear too. Monitoring must not depend on the
         # reconnect preference, or an unplugged headset leaves a dead stream.
 
-        worker = DeviceCheckWorker()
+        worker = DeviceCheckWorker(self)
         worker.signals.result.connect(self._on_device_check_result, type=Qt.ConnectionType.QueuedConnection)
+        self._device_check_worker = worker
         self._device_check_inflight = True
         QThreadPool.globalInstance().start(worker)
 
@@ -950,6 +962,15 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
     def _on_device_check_result(self, payload_raw):
         """Handle result from device check worker (runs on main thread)."""
         self._device_check_inflight = False
+        worker = getattr(self, "_device_check_worker", None)
+        self._device_check_worker = None
+        if worker is not None:
+            try:
+                from distr.app.qt_shutdown import delete_on_gui_thread
+
+                delete_on_gui_thread(getattr(worker, "signals", None), self)
+            except Exception:
+                logger.debug("Device check worker cleanup failed", exc_info=True)
         try:
             if QThread.currentThread() != QtWidgets.QApplication.instance().thread():
                 logger.error("CRITICAL: _on_device_check_result called on wrong thread!")
@@ -1094,7 +1115,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             
             # Use a non-modal QMessageBox with show() instead of exec() to avoid blocking
             # This is safer on macOS when audio is active
-            msg_box = QtWidgets.QMessageBox()
+            msg_box = QtWidgets.QMessageBox(self)
             msg_box.setWindowTitle("Audio Device Change")
             msg_box.setText("Audio input/output detected")
             msg_box.setIcon(QtWidgets.QMessageBox.Icon.Information)
@@ -1108,6 +1129,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             
             # Auto-close after 3 seconds if user doesn't click
             QTimer.singleShot(3000, msg_box.close)
+            self._device_change_popup = msg_box
         except Exception as e:
             logger.error(f"Error showing popup: {e}")
         
@@ -1936,6 +1958,74 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
 
     
 
+    def _qt_owned_timers(self):
+        names = (
+            "event_timer",
+            "ui_watchdog_timer",
+            "health_check_timer",
+            "screen_info_timer",
+            "device_check_timer",
+            "workflow_scheduler_timer",
+            "ticket_calendar_timer",
+            "_startup_splash_timer",
+        )
+        return [getattr(self, name, None) for name in names]
+
+    def _oracle_owned_timers(self):
+        window = getattr(self, "oracle_window", None)
+        if window is None:
+            return []
+        names = (
+            "screen_watcher",
+            "ptt_pulse_timer",
+            "ptt_delay_timer",
+            "_stt_ready_safety_timer",
+            "_on_top_timer",
+        )
+        return [getattr(window, name, None) for name in names]
+
+    def _stop_qt_timers_and_threads(self):
+        """Stop Qt timers and wait briefly for the global thread pool."""
+        from distr.app.qt_shutdown import stop_timer
+
+        if getattr(self, "_agent_event_notifier", None) is not None:
+            try:
+                self._agent_event_notifier.setEnabled(False)
+            except Exception:
+                pass
+        for timer in self._qt_owned_timers() + self._oracle_owned_timers():
+            stop_timer(timer)
+        try:
+            QThreadPool.globalInstance().waitForDone(500)
+        except Exception:
+            pass
+
+    def _teardown_qt_objects(self):
+        """Disconnect signals and deleteLater remaining QObjects on the GUI thread."""
+        if getattr(self, "_qt_shutdown_done", False):
+            return
+        self._qt_shutdown_done = True
+        from distr.app.qt_shutdown import shutdown_qt_objects
+
+        worker = getattr(self, "_device_check_worker", None)
+        self._device_check_worker = None
+        objects = []
+        if worker is not None:
+            objects.append(getattr(worker, "signals", None))
+        popup = getattr(self, "_device_change_popup", None)
+        widgets = [popup] if popup is not None else []
+        shutdown_qt_objects(
+            self,
+            timers=(),
+            signal_sources=(signal_manager,),
+            objects=objects,
+            widgets=widgets,
+        )
+
+    def _prepare_qt_shutdown(self):
+        """Stop timers and threads first so teardown callbacks cannot fire later."""
+        self._stop_qt_timers_and_threads()
+
     def quit(self):
         """Clean up resources and quit the application"""
         logger = logging.getLogger(__name__)
@@ -1944,6 +2034,10 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             return
             
         self._quitting = True
+        try:
+            self._prepare_qt_shutdown()
+        except Exception:
+            logger.warning("Qt shutdown prep failed", exc_info=True)
         try:
             from distr.core.project_cli_backends.registry.process_registry import stop_oneshot_workers_on_shutdown
 
@@ -1967,18 +2061,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         try:
             self._stop_native_oracle_shell()
             # Stop all timers first
-            if getattr(self, '_agent_event_notifier', None) is not None:
-                self._agent_event_notifier.setEnabled(False)
-            if hasattr(self, 'event_timer'):
-                self.event_timer.stop()
-            if hasattr(self, 'health_check_timer'):
-                self.health_check_timer.stop()
-            if hasattr(self, 'screen_info_timer'):
-                self.screen_info_timer.stop()
-            if hasattr(self, 'device_check_timer'):
-                self.device_check_timer.stop()
-            if hasattr(self, 'workflow_scheduler_timer'):
-                self.workflow_scheduler_timer.stop()
+            self._prepare_qt_shutdown()
             if hasattr(self, 'initiative_service'):
                 self.initiative_service.stop()
             
@@ -2068,7 +2151,8 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             # Add a small delay to allow cleanup
             time.sleep(0.5)
             
-            # Now quit
+            # Disconnect remaining signals and delete QObjects on the GUI thread, then quit.
+            self._teardown_qt_objects()
             super().quit()
 
     @staticmethod
@@ -2119,18 +2203,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             pass
 
         try:
-            if getattr(self, "_agent_event_notifier", None) is not None:
-                self._agent_event_notifier.setEnabled(False)
-            if hasattr(self, "event_timer"):
-                self.event_timer.stop()
-            if hasattr(self, "health_check_timer"):
-                self.health_check_timer.stop()
-            if hasattr(self, "screen_info_timer"):
-                self.screen_info_timer.stop()
-            if hasattr(self, "device_check_timer"):
-                self.device_check_timer.stop()
-            if hasattr(self, "workflow_scheduler_timer"):
-                self.workflow_scheduler_timer.stop()
+            self._prepare_qt_shutdown()
             if hasattr(self, "initiative_service"):
                 self.initiative_service.stop()
 
@@ -2167,6 +2240,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             logger.warning("Could not spawn external cleanup: %s", e)
 
         try:
+            self._teardown_qt_objects()
             super().quit()
             self.processEvents()
         except Exception:
