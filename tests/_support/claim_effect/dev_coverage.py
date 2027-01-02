@@ -25,6 +25,7 @@ STAGES = (
 CHAOS = (
     "kill_backend",
     "quit_restart",
+    "crash_restart",
     "drop_notification",
     "timeout_subagent",
     "duplicate_event",

@@ -656,9 +656,26 @@ def _auto_resume_interrupted_runs(
             owner_reason = _d().restart_owner_block_reason(db, run, data)
             reason = owner_reason or _d().restart_resume_block_reason(db, run, data)
             if not reason:
-                allowed, attempts = auto_resume_decision(data, run.current_step_id or 0)
+                from distr.core.resume_recovery import resume_eligibility
+
+                allowed, attempts = auto_resume_decision(
+                    data, run.current_step_id or 0, max_resumes=__import__(
+                        "distr.core.resume_recovery", fromlist=["max_auto_resumes"]
+                    ).max_auto_resumes(),
+                )
                 if not allowed:
                     reason = "Automatic recovery retry limit reached"
+                else:
+                    decision = resume_eligibility({
+                        "status": "resume_pending",
+                        "attempts": attempts,
+                        "interrupted_at": data.get("interrupted_at") or (
+                            run.started_at.isoformat() if run.started_at else None
+                        ),
+                        "waiting_on_gate": bool(data.get("pending_route_approval")),
+                    })
+                    if not decision["eligible"]:
+                        reason = decision["reason"]
             if reason:
                 if isinstance(recovery, dict):
                     recovery["blocked_reason"] = reason

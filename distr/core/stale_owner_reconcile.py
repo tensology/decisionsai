@@ -259,7 +259,17 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
             }
             if not force and owner_is_live(proof, now=epoch):
                 continue
-            run.status = "cancelled"
+            try:
+                run_data = json.loads(run.run_data or "{}")
+            except (TypeError, ValueError):
+                run_data = {}
+            if isinstance(run_data, dict) and run_data.get("resume_pending") and reason in {"quit", "startup"}:
+                # Dispatcher recovery owns this run. Do not cancel it.
+                continue
+            if reason == "quit":
+                # Quit checkpoints workflow runs for resume. Never cancel them here.
+                continue
+            run.status = "interrupted"
             run.completed_at = when
             try:
                 data = json.loads(run.run_data or "{}")
@@ -267,7 +277,9 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
                 data = {}
             if not isinstance(data, dict):
                 data = {}
-            run.run_data = json.dumps(_stamp_reason(data, reason, when))
+            stamped = _stamp_reason(data, reason, when)
+            stamped["interrupt_reason"] = reason
+            run.run_data = json.dumps(stamped)
             changed["runs"] += 1
 
         for session in db.query(ProjectExecutionSession).filter(
@@ -281,6 +293,12 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
             }
             if not force and owner_is_live(proof, now=epoch):
                 continue
+            if reason == "quit" and session.run_id:
+                linked = db.get(AutoWorkflowRun, int(session.run_id))
+                if linked is not None and linked.completed_at is None and linked.status in {
+                    "running", "queued", "initializing", "in_progress", "waiting",
+                }:
+                    continue
             session.status = "interrupted"
             session.completed_at = when
             session.error = session.error or f"interrupted: {reason}"
@@ -292,6 +310,8 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
         ).all():
             proof = {"started_at": run.started_at}
             if not force and owner_is_live(proof, now=epoch):
+                continue
+            if reason == "quit":
                 continue
             run.status = "interrupted"
             run.completed_at = when
@@ -324,6 +344,10 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
             }
             if not force and owner_is_live(proof, now=epoch):
                 continue
+            if reason == "quit" and latest_run is not None and latest_run.completed_at is None and latest_run.status in {
+                "running", "queued", "initializing", "in_progress", "waiting",
+            }:
+                continue
             ticket.workflow_status = "interrupted"
             changed["tickets"] += 1
 
@@ -346,8 +370,16 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
 
 
 def finalize_open_executions_on_exit() -> dict[str, Any]:
-    """Quit path: close every open execution. The process is leaving, so nothing stays running."""
-    return reconcile_stale_owners(reason="quit", force=True)
+    """Quit path: checkpoint resumable work. Do not cancel workflow runs."""
+    from distr.core.resume_recovery import checkpoint_open_work_for_quit
+
+    checkpoint = checkpoint_open_work_for_quit()
+    # Threads and turns that are not resume candidates still need a terminal
+    # status if they have no checkpoint. Workflow runs stay running for recovery.
+    result = reconcile_stale_owners(reason="quit", force=True)
+    result["checkpoint"] = checkpoint
+    result["cancelled_runs"] = 0
+    return result
 
 
 def finalize_thread_if_unowned(chat_id: int, *, reason: str) -> bool:

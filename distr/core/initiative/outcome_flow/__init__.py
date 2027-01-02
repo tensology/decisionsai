@@ -326,6 +326,16 @@ def send_telegram(text: str, *, reply_markup: dict | None = None, settings: dict
     settings = load_settings() if settings is None else settings
     if require_toggle and not telegram_allowed(settings):
         return False
+    resume_key = str((settings or {}).get("resume_idempotency_key") or "")
+    if resume_key:
+        from distr.core.resume_recovery import side_effect_decision
+
+        decision = side_effect_decision(resume_key, channel="telegram")
+        if decision == "already_sent":
+            return True
+        if decision == "ask_user":
+            logger.warning("Telegram send %s has no receipt; not resending", resume_key)
+            return False
     manager = _telegram_manager()
     if not manager:
         return False
@@ -350,6 +360,10 @@ def send_telegram(text: str, *, reply_markup: dict | None = None, settings: dict
             and not str(interaction_token).startswith("oc-card:pi-write:")):
         record_card_message(str(interaction_token)[len(OC_CARD_PREFIX):], mid,
                             getattr(manager, "last_telegram_chat_id", None))
+    if ok and resume_key:
+        from distr.core.resume_recovery import record_side_effect_receipt
+
+        record_side_effect_receipt(resume_key, str(mid or "sent"))
     return ok
 
 

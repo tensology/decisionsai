@@ -90,7 +90,18 @@ class DevelopmentClaimEffectMachine(RuleBasedStateMachine):
         if not self.planned:
             self.env.plan_and_ticket()
             self.planned = True
+        if self.started:
+            self.env.start_workflow()
         self.env.quit_and_restart()
+
+    @rule()
+    def chaos_crash_restart(self) -> None:
+        if not self.planned:
+            self.env.plan_and_ticket()
+            self.planned = True
+        if self.started:
+            self.env.thread_turn("hang")
+        self.env.crash_and_restart()
 
     @rule()
     def chaos_drop_notification(self) -> None:

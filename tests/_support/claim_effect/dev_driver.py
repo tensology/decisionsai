@@ -43,6 +43,7 @@ class DevelopmentLifecycleEnv:
         self.step_ids: dict[str, int] = {}
         self.lanes: dict[str, int] = {}
         self.project_name = f"ClaimEffect {self.world.root.name[-8:]}"
+        self.last_resume: dict[str, Any] | None = None
         self.last_reconcile: dict[str, Any] | None = None
         self.second_reconcile: dict[str, Any] | None = None
         self.reconcile_dispatch_count = 0
@@ -740,24 +741,52 @@ class DevelopmentLifecycleEnv:
         self._write_execution("running")
         record_dev_coverage("kill_backend", "chaos")
 
-    def quit_and_restart(self) -> dict[str, Any]:
+    def quit_and_restart(self, *, crash: bool = False) -> dict[str, Any]:
+        from distr.core.resume_recovery import recover_and_resume_on_startup
         from distr.core.stale_owner_reconcile import finalize_open_executions_on_exit, reconcile_stale_owners
 
         if self.chat_id and not self.world.live_owner():
-            self._write_execution("running", started_at=(datetime.utcnow() - timedelta(days=2)).isoformat())
+            self._write_execution("running", started_at=datetime.utcnow().isoformat())
         dispatched_before = list(self.world.dispatches)
-        quit_result = finalize_open_executions_on_exit()
+        quit_result = None if crash else finalize_open_executions_on_exit()
         self.world.pi.kill()
         self.world.project_cli.kill()
+        resumed = []
+
+        def _thread(entry):
+            resumed.append(("thread", entry.get("unit_id")))
+            return True
+
+        def _swarm(entry):
+            unfinished = list((entry.get("inputs") or {}).get("unfinished") or [])
+            finished = list((entry.get("inputs") or {}).get("finished") or [])
+            resumed.append(("swarm", tuple(unfinished), tuple(finished)))
+            return True
+
+        import distr.core.resume_recovery as recovery
+
+        recovery.THREAD_RESUME_HOOK = _thread
+        recovery.SWARM_RESUME_HOOK = _swarm
+        recovery.NOTICE_HOOK = lambda _notice: None
+        try:
+            report = recover_and_resume_on_startup()
+        finally:
+            recovery.THREAD_RESUME_HOOK = None
+            recovery.SWARM_RESUME_HOOK = None
+            recovery.NOTICE_HOOK = None
         startup = reconcile_stale_owners(reason="startup")
         again = reconcile_stale_owners(reason="startup")
         self.last_reconcile = startup
         self.second_reconcile = again
-        if list(self.world.dispatches) != dispatched_before:
+        self.last_resume = report
+        if list(self.world.dispatches) != dispatched_before and not report.get("resumed"):
             self.reconcile_dispatch_count += 1
         self.world.claim("reconcile", "interrupted", "startup reconcile", reported="interrupted")
-        record_dev_coverage("quit_restart", "chaos")
-        return {"quit": quit_result, "startup": startup, "again": again}
+        record_dev_coverage("crash_restart" if crash else "quit_restart", "chaos")
+        return {"quit": quit_result, "resume": report, "startup": startup, "again": again, "crash": crash}
+
+    def crash_and_restart(self) -> dict[str, Any]:
+        return self.quit_and_restart(crash=True)
 
     def drop_notification(self) -> dict[str, Any]:
         self.world.notifier.drop = True

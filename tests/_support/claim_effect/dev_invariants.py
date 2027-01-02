@@ -33,6 +33,7 @@ def check_development_invariants(env: Any) -> None:
     (g) a parent swarm/workflow does not complete while children are unresolved
     (h) handover acceptance criteria map to the diff
     (i) status views agree with ground truth
+    (j) resume happens at most once per restart, never for gated, over-cap, or stale work
     """
     world: DevelopmentFakeWorld = env.world
     problems: list[str] = []
@@ -160,6 +161,19 @@ def check_development_invariants(env: Any) -> None:
             if any(token in running_block.lower() for token in ("[running]", "[in_progress]", "[queued]")):
                 if not truth.get("recent_activity"):
                     problems.append("(i) get_project_status listed dead work as running")
+
+    report = getattr(env, "last_resume", None) or {}
+    resumed = report.get("resumed") or []
+    seen_resume: set[tuple[str, str]] = set()
+    for item in resumed:
+        key = (str(item.get("kind")), str(item.get("unit_id")))
+        if key in seen_resume:
+            problems.append(f"(j) {key} resumed more than once in one restart")
+        seen_resume.add(key)
+        if item.get("waiting_on_gate"):
+            problems.append(f"(j) gated unit {key} was auto-resumed")
+    if report and report.get("executed") is not False:
+        problems.append("(j) resume recovery reported executed side effects outside the hooks")
 
     if problems:
         raise InvariantViolation("; ".join(problems))

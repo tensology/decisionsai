@@ -1508,10 +1508,8 @@ def create_app() -> FastAPI:
         async def loop():
             from distr.core.stale_owner_reconcile import reconcile_interval_seconds, reconcile_stale_owners
 
-            try:
-                await asyncio.to_thread(reconcile_stale_owners, reason="startup")
-            except Exception:
-                logger.warning("Startup stale-owner reconcile failed", exc_info=True)
+            # Resume recovery owns startup. The reconciler runs after it, from
+            # the workflow recovery hook, so resumable runs are not cancelled first.
             while True:
                 await asyncio.sleep(reconcile_interval_seconds())
                 try:
@@ -1545,6 +1543,14 @@ def create_app() -> FastAPI:
             unconfirmed, checkpoint_steps = recover_interrupted_checkpoint_decisions()
             from distr.core.workflow.dispatcher import _auto_resume_interrupted_runs
             _auto_resume_interrupted_runs(unconfirmed_checkpoint_steps=unconfirmed, checkpoint_steps=checkpoint_steps)
+            from distr.core.resume_recovery import finalize_declined_resumes, recover_and_resume_on_startup
+            from distr.core.stale_owner_reconcile import reconcile_stale_owners
+
+            # Thread, swarm, job, and automation resume. Workflow runs were
+            # already handled by dispatcher recovery above.
+            recover_and_resume_on_startup(include_workflows=False)
+            finalize_declined_resumes()
+            reconcile_stale_owners(reason="startup")
             from distr.core.workflow.queued_submissions import recover_completed_followups
             asyncio.create_task(asyncio.to_thread(recover_completed_followups))
         except Exception as e:

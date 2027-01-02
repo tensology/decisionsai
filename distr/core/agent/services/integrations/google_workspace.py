@@ -941,8 +941,16 @@ class GoogleWorkspaceConnector:
         return raw, mime, _safe_attachment_filename(filename)
 
     
-    def send_email(self, to: str, subject: str, body: str, body_type: str = 'plain', cc: Optional[str] = None, bcc: Optional[str] = None) -> bool:
+    def send_email(self, to: str, subject: str, body: str, body_type: str = 'plain', cc: Optional[str] = None, bcc: Optional[str] = None, idempotency_key: str = "") -> bool:
         """Send email via Gmail"""
+        if idempotency_key:
+            from distr.core.resume_recovery import side_effect_decision
+
+            decision = side_effect_decision(idempotency_key, channel="email")
+            if decision == "already_sent":
+                return True
+            if decision == "ask_user":
+                return False
         if not self._ensure_valid_token():
             return False
         
@@ -959,8 +967,12 @@ class GoogleWorkspaceConnector:
             
             data = {'raw': raw_message}
             result = self._make_request('POST', GMAIL_SEND_URL, json=data)
-            
-            return gmail_send_confirmed(result)
+            confirmed = gmail_send_confirmed(result)
+            if confirmed and idempotency_key:
+                from distr.core.resume_recovery import record_side_effect_receipt
+
+                record_side_effect_receipt(idempotency_key, str((result or {}).get("id") or "sent"))
+            return confirmed
             
         except Exception as e:
             logger.error(f"Failed to send email: {e}", exc_info=True)
