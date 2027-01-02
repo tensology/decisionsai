@@ -184,6 +184,12 @@ def register_crud_routes(router: APIRouter) -> None:
 
                 development = development_thread_record(session, root_chat) if owned_by_development else {}
                 if development:
+                    from distr.core.stale_owner_reconcile import view_thread_execution
+
+                    development = dict(development)
+                    development["execution"] = view_thread_execution(
+                        root_chat.id, development.get("execution"),
+                    )
                     _restore_development_execution_response(messages, development)
 
                 settings = load_settings_from_db()

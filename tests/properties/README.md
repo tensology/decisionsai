@@ -26,6 +26,7 @@ These tests use Hypothesis to generate inputs and sequences of actions, then che
 | `test_false_success_properties.py` | False-success classification, calendar aliases, clipboard intake, and claim vs receipt mismatches. |
 | `test_claim_effect_*.py` | Everyday claim-versus-effect harness: recording fakes, real tool-loop turns, invariants, metamorphic splits, and a per-capability coverage matrix. Development-cycle tools are excluded. |
 | `test_tool_context_status_and_work_ops.py` | Injected tool-context kwargs, get_project_status free-text inputs, status-versus-flight routing, reconciled work_ops in-flight views, and live-versus-stale project summaries. Pre-push uses a small Hypothesis budget; nightly raises it. |
+| `test_stale_owner_reconcile.py` | Development running badges require a live owner, the chat 580 stuck `development.execution` shape is interrupted after restart, and the reconciler is idempotent and never dispatches work. |
 
 The live audit of the codebase against the anti-bloat baseline is separate, in `tests/core/test_anti_bloat_ratchet_live.py`, and is marked `slow`.
 

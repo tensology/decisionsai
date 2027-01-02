@@ -116,6 +116,11 @@ def latest_activity_epoch(item: dict[str, Any] | None) -> float | None:
     return max(present) if present else None
 
 
+RUNNING_VIEW_STATUSES = frozenset({
+    "running", "in_progress", "executing", "initializing", "queued", "busy", "starting",
+})
+
+
 def is_provably_alive(
     item: dict[str, Any] | None,
     *,
@@ -126,12 +131,56 @@ def is_provably_alive(
     row = item or {}
     if pid_is_alive(row.get("pid")):
         return True
-    if bool(row.get("job_queue_live")):
+    if bool(row.get("job_queue_live")) or bool(row.get("active_turn")) or bool(row.get("process_live")):
         return True
     current = float(now if now is not None else time.time())
     window = int(window_seconds if window_seconds is not None else live_window_seconds())
     activity = latest_activity_epoch(row)
     return activity is not None and (current - activity) <= window
+
+
+def owner_is_live(
+    item: dict[str, Any] | None,
+    *,
+    now: float | None = None,
+    window_seconds: int | None = None,
+) -> bool:
+    """A Development thread or turn is running only with a live owner."""
+    return is_provably_alive(item, now=now, window_seconds=window_seconds)
+
+
+def present_thread_execution(
+    execution: dict[str, Any] | None,
+    owner: dict[str, Any] | None = None,
+    *,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Show running only when the owner is live; otherwise interrupted with age."""
+    row = dict(execution or {})
+    status = _norm(row.get("status"))
+    if status not in RUNNING_VIEW_STATUSES:
+        return row
+    proof = dict(owner or {})
+    for key in (
+        "pid", "job_queue_live", "active_turn", "process_live",
+        "heartbeat_at", "last_activity_at", "step_activity_at",
+        "session_updated_at", "last_seen_at", "modified_date",
+        "updated_at", "started_at", "created_at", "created_date",
+    ):
+        if key not in proof and key in row:
+            proof[key] = row.get(key)
+    current = float(now if now is not None else time.time())
+    if owner_is_live(proof, now=current):
+        return row
+    activity = latest_activity_epoch(proof) or latest_activity_epoch(row)
+    age = format_age(activity or row.get("started_at"), now=current)
+    row["status"] = "interrupted"
+    row["interrupted"] = True
+    row["age"] = age
+    row["activity_status"] = "interrupted"
+    if not row.get("summary"):
+        row["summary"] = f"interrupted ({age})"
+    return row
 
 
 def _norm(value: Any) -> str:

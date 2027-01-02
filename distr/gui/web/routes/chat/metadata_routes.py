@@ -144,6 +144,7 @@ def register_metadata_routes(router: APIRouter) -> None:
                     owned_by_development = is_development_thread(session, chat)
                     if owned_by_development != (normalized_surface == "development"):
                         continue
+                    from distr.core.stale_owner_reconcile import view_thread_execution
                     from distr.core.workflow.development_threads import development_thread_record
 
                     development = development_thread_record(session, chat) if owned_by_development else {}
@@ -175,7 +176,9 @@ def register_metadata_routes(router: APIRouter) -> None:
                             "development_board_ticket_key": development.get("board_ticket_key"),
                             "development_board_ticket_title": development.get("board_ticket_title"),
                             "development_board_ticket_lane": development.get("board_ticket_lane"),
-                            "development_execution": _compact_development_execution(development.get("execution")),
+                            "development_execution": _compact_development_execution(
+                                view_thread_execution(chat.id, development.get("execution"))
+                            ),
                             "development_subagents": development.get("subagents") or [],
                             **({"telegram_proposal_update_status": public_proposal_update_status(_safe_json_obj(chat.params))}
                                if owned_by_development else {}),

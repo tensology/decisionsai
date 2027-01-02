@@ -108,7 +108,12 @@ def _observed(db, root, params):
     # A disappeared worker must first be reconciled by the runtime. A second
     # process cannot prove that a worker from another process has stopped.
     if pointer or status in OPEN or development.get("proactive_dispatch"):
-        return status if status in OPEN else "running", None, terminal
+        from distr.core.stale_owner_reconcile import thread_owner_proof
+        from distr.core.work_status_reconcile import owner_is_live
+
+        if owner_is_live(thread_owner_proof(root.id, execution)):
+            return status if status in OPEN else "running", None, terminal
+        return None, None, terminal
     return None, None, terminal
 
 

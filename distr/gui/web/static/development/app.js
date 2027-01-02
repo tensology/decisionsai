@@ -228,7 +228,7 @@ function threadIsProcessing(chat) {
     const isCurrent = Number(state.currentChat?.id) === Number(chat?.id);
     if (isCurrent && state.busy) return true;
     const run = (isCurrent && state.currentRun) || directExecutionForChat(chat);
-    const settled = Boolean(run && ['completed', 'failed', 'blocked', 'cancelled'].includes(String(run.status || '').toLowerCase()));
+    const settled = Boolean(run && ['completed', 'failed', 'blocked', 'cancelled', 'interrupted'].includes(String(run.status || '').toLowerCase()));
     if (settled) {
         const workflow = workflowForChat(chat?.id);
         return Boolean(workflow && isProcessingAgentRun(runForWorkflow(workflow.id, chat?.id)));

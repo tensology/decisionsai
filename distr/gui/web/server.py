@@ -1502,6 +1502,26 @@ def create_app() -> FastAPI:
         asyncio.create_task(load())
 
     @app.on_event("startup")
+    async def _reconcile_stale_owners_on_startup():
+        import asyncio
+
+        async def loop():
+            from distr.core.stale_owner_reconcile import reconcile_interval_seconds, reconcile_stale_owners
+
+            try:
+                await asyncio.to_thread(reconcile_stale_owners, reason="startup")
+            except Exception:
+                logger.warning("Startup stale-owner reconcile failed", exc_info=True)
+            while True:
+                await asyncio.sleep(reconcile_interval_seconds())
+                try:
+                    await asyncio.to_thread(reconcile_stale_owners, reason="periodic")
+                except Exception:
+                    logger.warning("Periodic stale-owner reconcile failed", exc_info=True)
+
+        app.state.stale_owner_reconcile_task = asyncio.create_task(loop())
+
+    @app.on_event("startup")
     async def _cancel_orphaned_workflow_runs():
         import asyncio
 
@@ -1550,6 +1570,20 @@ def create_app() -> FastAPI:
                 except Exception:
                     logger.warning("Automatic proposal intake failed; pending proposals retained", exc_info=True)
         app.state.worker_health_task = asyncio.create_task(monitor())
+
+    @app.on_event("shutdown")
+    async def _finalize_open_executions_on_shutdown():
+        import asyncio
+
+        task = getattr(app.state, "stale_owner_reconcile_task", None)
+        if task:
+            task.cancel()
+        try:
+            from distr.core.stale_owner_reconcile import finalize_open_executions_on_exit
+
+            await asyncio.to_thread(finalize_open_executions_on_exit)
+        except Exception:
+            logger.warning("Shutdown execution finalize failed", exc_info=True)
 
     @app.on_event("shutdown")
     async def _stop_worker_health_checks():

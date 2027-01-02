@@ -2044,6 +2044,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             stop_oneshot_workers_on_shutdown()
         except Exception:
             logger.warning("Could not stop CLI workers during application shutdown", exc_info=True)
+        try:
+            from distr.core.stale_owner_reconcile import finalize_open_executions_on_exit
+
+            finalize_open_executions_on_exit()
+        except Exception:
+            logger.warning("Could not finalize open executions during application shutdown", exc_info=True)
         self._suspend_monk_mode_for_exit()
         if not read_exit_intent():
             write_exit_intent(

@@ -1066,6 +1066,9 @@ def register_routes(router, templates):
             )
 
             state = await asyncio.to_thread(development_execution_state, int(chat_id))
+            from distr.core.stale_owner_reconcile import view_thread_execution
+
+            state = view_thread_execution(int(chat_id), state)
             active_turn = state.get("turn_id")
             if (state.get("runtime_id") in {"native", "cli_harness"} and type(active_turn) is int
                     and state.get("status") in ACTIVE_EXECUTION_STATUSES and not state.get("completed_at")):

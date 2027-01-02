@@ -1082,6 +1082,14 @@ async def _run_execution(
         if tool_event_id:
             finish_tool(tool_event_id, success=False, summary=message, detail=message)
         terminal_turn(chat_id, "turn_failed", turn_id=turn_id, summary=message)
+    finally:
+        # Turn end, abort, and exception must not leave development.execution running.
+        try:
+            from distr.core.stale_owner_reconcile import finalize_development_execution
+
+            finalize_development_execution(int(chat_id), reason="turn_exit")
+        except Exception:
+            logger.debug("Could not finalize development execution for chat %s", chat_id, exc_info=True)
 
 
 from .automation_control import (
