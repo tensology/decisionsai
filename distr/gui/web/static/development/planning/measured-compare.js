@@ -1,3 +1,8 @@
+export function measuredCompareOptions(screen, thumbnail) {
+    const local = ['home', 'orders', 'checkout'].includes(screen) && thumbnail?.comparison === 'local-v1';
+    return { screen, widths: local ? [1440, 1024, 1280, 390] : [1280, 390] };
+}
+
 // Compare independent captures at native dimensions with the selected saved scene.
 export function mountMeasuredCompare(preview, controls, url, artboard, { screen = "orders", widths = [1280, 390] } = {}) {
     preview.innerHTML = `<section class="measured-compare">

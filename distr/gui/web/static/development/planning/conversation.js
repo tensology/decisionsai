@@ -1,4 +1,4 @@
-import { mountMeasuredCompare } from './measured-compare.js';
+import { measuredCompareOptions, mountMeasuredCompare } from './measured-compare.js';
 import { createConversationContext, fetchBuildSceneRef, confirmDesignBuild } from './conversation-context.js?v=20270115-build2';
 import { scanWarnings, rebuildStatusHtml, startRebuildProgress as startRebuildProgressView, paintRebuildPercent as paintRebuildPercentView, concretePageRoute, mountShotEye as mountShotEyeView, shotSlug, matchSavedShot } from './conversation-rebuild.js?v=20270115-ratchet1';
 import { mountStoryboardNotes } from './storyboard-notes.js?v=20261213-notes2';
@@ -2841,12 +2841,8 @@ export function createPlanConversation(host, root) {
                 if (page && layer === 'compare' && session.workspace.interface_thumbnails?.[screenKey]?.renderer === 'measured-v1') {
                     ifaceTools?.remove();
                     mountMeasuredCompare(preview, panel.querySelector('.plan-preview-toolbar .plan-design-viewport'),
-                        '/api'+path(session, '/interface-shots/'+encodeURIComponent(screenKey)), artboard, {
-                            screen: screenKey,
-                            widths: ['home', 'orders', 'checkout'].includes(screenKey)
-                                && session.workspace.interface_thumbnails[screenKey]?.comparison === 'local-v1'
-                                ? [1440, 1024, 1280, 390] : [1280, 390],
-                        });
+                        '/api'+path(session, '/interface-shots/'+encodeURIComponent(screenKey)), artboard,
+                        measuredCompareOptions(screenKey, session.workspace.interface_thumbnails[screenKey]));
                     return;
                 }
                 if (page && layer === 'compare') {
