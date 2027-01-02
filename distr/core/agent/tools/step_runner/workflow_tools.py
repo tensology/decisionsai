@@ -524,15 +524,112 @@ def _extract_project_name_from_status_text(text: str) -> str:
     return ""
 
 
-def _all_projects_in_progress_summary() -> str:
-    """Concise running/failed/queued summary across every project."""
+def _wants_older_failures(text: str) -> bool:
+    return bool(re.search(r"\b(?:older|all|previous|past)\s+fail", str(text or ""), re.IGNORECASE))
+
+
+def _wants_stale_details(text: str) -> bool:
+    return bool(re.search(r"\b(?:stale|stuck|hung|no activity)\b", str(text or ""), re.IGNORECASE))
+
+
+def _cli_progress_item(db, workflow) -> dict[str, Any]:
+    """Build a liveness snapshot for one in-progress CLI/pi workflow."""
+    from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
+
+    latest_step = (
+        db.query(AutoWorkflowStep)
+        .filter(AutoWorkflowStep.workflow_id == workflow.id)
+        .order_by(AutoWorkflowStep.modified_date.desc())
+        .first()
+    )
+    latest_run = (
+        db.query(AutoWorkflowRun)
+        .filter(AutoWorkflowRun.workflow_id == workflow.id)
+        .order_by(AutoWorkflowRun.started_at.desc(), AutoWorkflowRun.id.desc())
+        .first()
+    )
+    session = (
+        db.query(ProjectExecutionSession)
+        .filter(ProjectExecutionSession.workflow_id == workflow.id)
+        .order_by(ProjectExecutionSession.updated_at.desc())
+        .first()
+    )
+    heartbeat_at = None
+    session_updated = getattr(session, "updated_at", None) if session is not None else None
+    if session is not None:
+        event = (
+            db.query(ProjectExecutionEvent)
+            .filter(ProjectExecutionEvent.session_id == session.id)
+            .order_by(ProjectExecutionEvent.created_at.desc())
+            .first()
+        )
+        if event is not None:
+            heartbeat_at = event.created_at
+    return {
+        "label": f"CLI: {(workflow.name or 'unnamed')[:120]}",
+        "status": "in_progress",
+        "modified_date": workflow.modified_date,
+        "created_date": workflow.created_date,
+        "step_activity_at": getattr(latest_step, "modified_date", None),
+        "started_at": getattr(latest_run, "started_at", None),
+        "session_updated_at": session_updated,
+        "heartbeat_at": heartbeat_at,
+    }
+
+
+def _run_progress_item(db, run) -> dict[str, Any]:
+    from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep
+
+    wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == run.workflow_id).first()
+    label = wf.name if wf and wf.name else f"Workflow {run.workflow_id}"
+    latest_step = None
+    if run.current_step_id:
+        latest_step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == run.current_step_id).first()
+    session = (
+        db.query(ProjectExecutionSession)
+        .filter(ProjectExecutionSession.run_id == run.id)
+        .order_by(ProjectExecutionSession.updated_at.desc())
+        .first()
+    )
+    heartbeat_at = None
+    if session is not None:
+        event = (
+            db.query(ProjectExecutionEvent)
+            .filter(ProjectExecutionEvent.session_id == session.id)
+            .order_by(ProjectExecutionEvent.created_at.desc())
+            .first()
+        )
+        if event is not None:
+            heartbeat_at = event.created_at
+    return {
+        "label": f"{label} (run {run.id})",
+        "status": run.status or "",
+        "started_at": run.started_at,
+        "completed_at": run.completed_at,
+        "created_at": run.started_at,
+        "step_activity_at": getattr(latest_step, "modified_date", None),
+        "session_updated_at": getattr(session, "updated_at", None) if session is not None else None,
+        "heartbeat_at": heartbeat_at,
+    }
+
+
+def _all_projects_in_progress_summary(
+    text: str = "",
+    *,
+    include_older_failures: bool = False,
+    include_stale: bool = False,
+) -> str:
+    """Concise live running/queued summary; stale and old failures stay out of the counts."""
     from distr.core.db import get_session
     from distr.core.db.projects import Project
     from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+    from distr.core.work_status_reconcile import summarize_progress_items
 
-    running: list[str] = []
-    failed: list[str] = []
-    queued: list[str] = []
+    include_older_failures = include_older_failures or _wants_older_failures(text)
+    include_stale = include_stale or _wants_stale_details(text)
+    items: list[dict[str, Any]] = []
     project_names: list[str] = []
 
     with get_session() as db:
@@ -550,63 +647,81 @@ def _all_projects_in_progress_summary() -> str:
                 AutoWorkflow.status == "in_progress",
             )
             .order_by(AutoWorkflow.modified_date.desc())
-            .limit(12)
             .all()
         )
-        for item in active_cli:
-            running.append(f"CLI: {(item.name or 'unnamed')[:120]}")
+        for workflow in active_cli:
+            items.append(_cli_progress_item(db, workflow))
         runs = (
             db.query(AutoWorkflowRun)
             .filter(AutoWorkflowRun.status.in_(["running", "waiting", "failed", "queued"]))
             .order_by(AutoWorkflowRun.started_at.desc())
-            .limit(20)
             .all()
         )
         for run in runs:
-            wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == run.workflow_id).first()
-            label = wf.name if wf and wf.name else f"Workflow {run.workflow_id}"
-            line = f"{label} [{run.status}] (run {run.id})"
-            status = str(run.status or "").lower()
-            if status in {"running", "waiting"}:
-                running.append(line)
-            elif status == "failed":
-                failed.append(line)
-            elif status == "queued":
-                queued.append(line)
+            items.append(_run_progress_item(db, run))
 
     try:
         from distr.core.agent.job_queue import get_agent_job_queue
 
-        for job in get_agent_job_queue().snapshot(limit=20):
+        for job in get_agent_job_queue().snapshot(limit=40):
             status = str(job.get("status") or "").lower()
             title = str(job.get("title") or job.get("job_id") or "job")[:120]
-            line = f"Job: {title} [{status}]"
-            if status == "running":
-                running.append(line)
-            elif status == "queued":
-                queued.append(line)
-            elif status == "failed":
-                failed.append(line)
+            items.append({
+                "label": f"Job: {title}",
+                "status": status,
+                "created_at": job.get("created_at"),
+                "started_at": job.get("started_at") or job.get("created_at"),
+                "completed_at": job.get("finished_at") or job.get("stopped_at"),
+                "last_activity_at": job.get("started_at") or job.get("created_at"),
+                "job_queue_live": status == "running",
+            })
     except Exception:
         logger.debug("get_project_status: job queue snapshot unavailable", exc_info=True)
 
+    summary = summarize_progress_items(
+        items,
+        include_older_failures=include_older_failures,
+        include_stale=include_stale,
+    )
+    counts = summary["counts"]
     sections = ["All projects — in-progress summary"]
     if project_names:
         sections.append("Projects: " + ", ".join(project_names[:12]))
-    sections.append("RUNNING:" if running else "RUNNING: none")
-    sections.extend(f"  • {item}" for item in running[:12])
-    sections.append("QUEUED:" if queued else "QUEUED: none")
-    sections.extend(f"  • {item}" for item in queued[:8])
-    sections.append("FAILED:" if failed else "FAILED: none")
-    sections.extend(f"  • {item}" for item in failed[:8])
+
+    def _emit(title: str, rows: list[dict[str, Any]], limit: int) -> None:
+        sections.append(f"{title}:" if rows else f"{title}: none")
+        for row in rows[:limit]:
+            sections.append(f"  • {row['line']}")
+
+    _emit("RUNNING", summary["running"], 12)
+    _emit("WAITING", summary["waiting"], 8)
+    _emit("QUEUED", summary["queued"], 8)
+    _emit("FAILED", summary["failed"], 8)
+    if summary["visible_stale"]:
+        _emit("STALE", summary["visible_stale"], 8)
+    elif counts["stale"]:
+        sections.append(
+            f"STALE: {counts['stale']} item(s) marked in progress or waiting have no recent activity. "
+            "Ask to include stale work for the list."
+        )
+    if counts["older_failed"]:
+        sections.append(
+            f"OLDER FAILURES: {counts['older_failed']} outside the recent window. "
+            "Ask to include older failures for the list."
+        )
+
     spoken = (
         "Here is what is in progress across projects. "
-        + (
-            f"{len(running)} running, {len(queued)} queued, {len(failed)} failed."
-            if (running or queued or failed)
-            else "Nothing is running, queued, or recently failed."
-        )
+        f"{counts['running']} running, {counts['queued']} queued, {counts['failed']} failed"
+        + (f", {counts['waiting']} waiting" if counts["waiting"] else "")
+        + "."
     )
+    if counts["stale"]:
+        spoken += f" {counts['stale']} stale (no recent activity)."
+    if counts["older_failed"]:
+        spoken += f" {counts['older_failed']} older failures are hidden unless you ask for them."
+    if not any(counts[key] for key in ("running", "queued", "failed", "waiting", "stale")):
+        spoken = "Nothing is running, queued, or recently failed."
     return voice_then_reference(spoken, "\n".join(sections))
 
 
@@ -621,6 +736,14 @@ class GetProjectStatusInput(BaseModel):
     text: str = Field(
         default="",
         description="Optional free-text status question, used when project_name is omitted.",
+    )
+    include_older_failures: bool = Field(
+        default=False,
+        description="When true, include failures older than the default recent window.",
+    )
+    include_stale: bool = Field(
+        default=False,
+        description="When true, list stale in-progress items instead of only a short count.",
     )
 
 
@@ -650,7 +773,14 @@ class GetProjectStatusTool(BaseTool):
             "what is running",
         ]
 
-    def _run(self, project_name: str = "", text: str = "", **kwargs) -> str:
+    def _run(
+        self,
+        project_name: str = "",
+        text: str = "",
+        include_older_failures: bool = False,
+        include_stale: bool = False,
+        **kwargs,
+    ) -> str:
         try:
             from distr.core.db import get_session
             from distr.core.db.projects import Project
@@ -666,7 +796,11 @@ class GetProjectStatusTool(BaseTool):
             if not requested_project and free_text:
                 requested_project = _extract_project_name_from_status_text(free_text)
             if not requested_project:
-                return _all_projects_in_progress_summary()
+                return _all_projects_in_progress_summary(
+                    free_text,
+                    include_older_failures=include_older_failures,
+                    include_stale=include_stale,
+                )
 
             with get_session() as db:
                 # 1. Find the project

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
 from typing import Any, Iterable
+
+from distr.core.work_status_reconcile import as_epoch as _as_epoch
+from distr.core.work_status_reconcile import format_age
 
 logger = logging.getLogger(__name__)
 
@@ -145,47 +147,6 @@ _DONE_LIFECYCLE = frozenset({
     "jira_auto_transitioned", "completed", "cancelled", "canceled",
 })
 _CANCELLED = frozenset({"cancelled", "canceled"})
-
-
-def _as_epoch(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number / 1000.0 if number > 1e12 else number
-    if isinstance(value, datetime):
-        stamp = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return stamp.timestamp()
-    text_value = str(value).strip()
-    if not text_value:
-        return None
-    try:
-        return float(text_value)
-    except ValueError:
-        pass
-    try:
-        parsed = datetime.fromisoformat(text_value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.timestamp()
-    except ValueError:
-        return None
-
-
-def format_age(value: Any, *, now: float | None = None) -> str:
-    """Human age such as '3d ago'. Always returns a non-empty label."""
-    epoch = _as_epoch(value)
-    current = float(now if now is not None else time.time())
-    if epoch is None:
-        return "age unknown"
-    seconds = max(0, int(current - epoch))
-    if seconds < 60:
-        return f"{seconds}s ago"
-    if seconds < 3600:
-        return f"{seconds // 60}m ago"
-    if seconds < 86400:
-        return f"{seconds // 3600}h ago"
-    return f"{seconds // 86400}d ago"
 
 
 def _norm(value: Any) -> str:

@@ -25,6 +25,7 @@ from distr.core.agent.tool_relevance import (
 from distr.core.agent.tools.input.base_jump_flight import BaseJumpFlightTool
 from distr.core.agent.tools.step_runner.workflow_tools import GetProjectStatusTool
 from distr.core.kanban.work_ops import format_age, reconcile_work_status_item
+from distr.core.work_status_reconcile import classify_progress_item, summarize_progress_items
 
 _HYP = dict(
     deadline=None,
@@ -443,6 +444,118 @@ def test_in_flight_view_hides_deleted_archived_terminal_and_never_calls_cancelle
 def test_format_age_always_returns_label():
     assert format_age(None) == "age unknown"
     assert format_age(time.time() - 120).endswith("ago")
+
+
+_PROGRESS_STATUSES = ("in_progress", "running", "waiting", "queued", "failed")
+
+
+@hyp_settings(max_examples=_budget(20, 80), **_HYP)
+@given(
+    status=st.sampled_from(_PROGRESS_STATUSES),
+    age_seconds=st.integers(min_value=0, max_value=120 * 24 * 3600),
+    has_pid=st.booleans(),
+    job_queue_live=st.booleans(),
+    include_older_failures=st.booleans(),
+)
+def test_stale_in_progress_never_counts_as_running_and_old_failures_stay_hidden(
+    status, age_seconds, has_pid, job_queue_live, include_older_failures
+):
+    now = 1_800_000_000.0
+    stamp = now - age_seconds
+    item = {
+        "label": "CLI: stale candidate",
+        "status": status,
+        "created_at": stamp,
+        "modified_date": stamp,
+        "started_at": stamp,
+        "completed_at": stamp if status == "failed" else None,
+        "pid": os.getpid() if has_pid else None,
+        "job_queue_live": job_queue_live and status == "running",
+    }
+    classified = classify_progress_item(
+        item,
+        now=now,
+        live_window=30 * 60,
+        failure_window=24 * 3600,
+        include_older_failures=include_older_failures,
+    )
+    assert classified["age"]
+    assert classified["last_activity"]
+    assert "age " in classified["line"]
+    live = classified["alive"]
+    if status in {"in_progress", "running", "waiting"} and not live:
+        assert classified["bucket"] == "stale"
+        assert classified["bucket"] != "running"
+    if status == "failed" and age_seconds > 24 * 3600 and not include_older_failures:
+        assert classified["bucket"] == "older_failed"
+        assert classified["include"] is False
+
+
+@hyp_settings(max_examples=_budget(12, 40), **_HYP)
+@given(
+    stale_count=st.integers(min_value=1, max_value=5),
+    old_fail_count=st.integers(min_value=1, max_value=8),
+    recent_fail_count=st.integers(min_value=0, max_value=3),
+)
+def test_summary_counts_exclude_stale_running_and_old_failures(stale_count, old_fail_count, recent_fail_count):
+    now = 1_800_000_000.0
+    items = []
+    for index in range(stale_count):
+        stamp = now - (20 + index) * 24 * 3600
+        items.append({
+            "label": f"CLI: old {index}",
+            "status": "in_progress",
+            "modified_date": stamp,
+            "created_date": stamp,
+        })
+    for index in range(old_fail_count):
+        stamp = now - (3 + index) * 24 * 3600
+        items.append({
+            "label": f"Workflow fail {index}",
+            "status": "failed",
+            "started_at": stamp,
+            "completed_at": stamp,
+        })
+    for index in range(recent_fail_count):
+        stamp = now - 3600
+        items.append({
+            "label": f"Recent fail {index}",
+            "status": "failed",
+            "started_at": stamp,
+            "completed_at": stamp,
+        })
+    summary = summarize_progress_items(items, now=now)
+    assert summary["counts"]["running"] == 0
+    assert summary["counts"]["stale"] == stale_count
+    assert summary["counts"]["failed"] == recent_fail_count
+    assert summary["counts"]["older_failed"] == old_fail_count
+    for row in summary["running"] + summary["failed"] + summary["queued"]:
+        assert row["age"]
+        assert "age " in row["line"]
+
+
+def test_paul_stale_cli_and_old_failures_shape():
+    """Reproduce the live '3 running, 0 queued, 20 failed' data shape."""
+    now = datetime_epoch("2027-01-02T16:06:00+00:00")
+    items = [
+        {"label": "CLI: Nov", "status": "in_progress", "modified_date": "2026-11-28T12:00:00+00:00", "created_date": "2026-11-28T12:00:00+00:00"},
+        {"label": "CLI: Dec 10a", "status": "in_progress", "modified_date": "2026-12-10T12:00:00+00:00", "created_date": "2026-12-10T12:00:00+00:00"},
+        {"label": "CLI: Dec 10b", "status": "in_progress", "modified_date": "2026-12-10T15:00:00+00:00", "created_date": "2026-12-10T15:00:00+00:00"},
+    ]
+    for index in range(20):
+        stamp = f"2026-12-{10 + (index % 20):02d}T08:00:00+00:00" if index < 20 else "2026-09-02T08:00:00+00:00"
+        items.append({"label": f"Workflow fail {index}", "status": "failed", "started_at": stamp, "completed_at": stamp})
+    summary = summarize_progress_items(items, now=now)
+    assert summary["counts"]["running"] == 0
+    assert summary["counts"]["queued"] == 0
+    assert summary["counts"]["failed"] == 0
+    assert summary["counts"]["stale"] == 3
+    assert summary["counts"]["older_failed"] == 20
+
+
+def datetime_epoch(value: str) -> float:
+    from datetime import datetime
+    return datetime.fromisoformat(value).timestamp()
 
 
 @pytest.mark.slow
