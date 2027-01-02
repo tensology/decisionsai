@@ -116,6 +116,9 @@ class SendVoiceNoteToTelegramTool(BaseTool):
             # Send event to main process to handle Telegram upload
             # For voice notes: no text/caption, no screenshot, just the audio
             try:
+                from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+
+                ack_id = new_ack_id()
                 event_queue.put(('send_to_telegram', {
                     'text': '',  # No text/caption for voice notes - just send the audio
                     'audio_file_path': temp_file_path,
@@ -124,9 +127,11 @@ class SendVoiceNoteToTelegramTool(BaseTool):
                     'is_voice_note': True,  # Flag to indicate this is a voice note
                     'voice_note_message': message,
                     'explicit_notification_intent': True,
+                    'force_telegram_delivery': True,
                     'engagement_kind': 'voice_note',
                     'engagement_subject_type': 'tool',
                     'engagement_subject_id': 'send_voice_note_to_telegram',
+                    'ack_id': ack_id,
                 }), block=False)
             except Exception as e:
                 if os.path.exists(temp_file_path):
@@ -135,7 +140,18 @@ class SendVoiceNoteToTelegramTool(BaseTool):
                     except OSError:
                         pass
                 return f"Error queueing voice note for Telegram: {str(e)}"
-            
+
+            ack = wait_for_ack(ack_id, timeout_s=45.0)
+            if not ack:
+                return "Error sending voice note: Telegram delivery was not confirmed."
+            if not ack.get("ok"):
+                if os.path.exists(temp_file_path):
+                    try:
+                        os.unlink(temp_file_path)
+                    except OSError:
+                        pass
+                detail = str(ack.get("message") or "Telegram delivery failed.")
+                return f"Error sending voice note: {detail}"
             return f"Voice note sent: '{message}'"
             
         except Exception as e:
