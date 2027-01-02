@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from distr.core.evals.real_pipeline_harness import ScriptedStreamTurn
+from tests._support.claim_effect.coverage import record_coverage
 from tests._support.claim_effect.driver import EverydayClaimEffectEnv
 from tests._support.claim_effect.world import Effect
 
@@ -51,9 +52,10 @@ def test_telegram_text_drop_must_not_be_claimed_as_sent():
         if not delivered and dropped:
             tool_text = " ".join(str(item.get("content") or "") for item in outcome.tool_results).lower()
             if "sent message to telegram" in tool_text or "sent" in outcome.reply.lower():
+                record_coverage("telegram_text", "failure", "telegram")
                 pytest.xfail(
                     "send_message_to_telegram still reports Sent after a dropped delivery; "
-                    "delivery receipts/ACK are owned by the concurrent false-claim work"
+                    "the tool enqueues the message and does not wait for a delivery ACK"
                 )
         env.check(outcome, request, capability="telegram_text", mode="failure", expect_failure=True)
 
@@ -80,6 +82,20 @@ def test_telegram_file_sends_the_requested_artifact():
         assert effects, outcome.tool_results
         assert effects[0].target == "report.pdf"
         assert "requested-report" in Path(effects[0].artifact).read_bytes().decode("latin1")
+
+
+def test_telegram_file_drop_is_reported_as_failure():
+    request = "Send report.pdf to telegram"
+    turns = _turns(
+        "send_file_to_telegram",
+        {"file_name": "report.pdf", "text": request},
+        "I could not send report.pdf: Telegram delivery dropped.",
+    )
+    with EverydayClaimEffectEnv(turns, surface="telegram", tool_names=["send_file_to_telegram"]) as env:
+        env.seed_file("Downloads/report.pdf", b"%PDF-1.4 requested-report")
+        env.world.inject("telegram_file", "drop")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="telegram_file", mode="failure", expect_failure=True)
 
 
 def test_telegram_file_wrong_artifact_injection_is_visible():
@@ -188,6 +204,19 @@ def test_image_generation_failure_is_reported():
         env.check(outcome, request, capability="image", mode="failure", expect_failure=True)
 
 
+def test_save_audio_failure_is_reported():
+    request = "Save this as audio: hello from Decisions"
+    turns = _turns(
+        "save_audio",
+        {"content": "hello from Decisions", "text": request, "audio_format": "wav", "destination": "downloads"},
+        "I could not save the audio file.",
+    )
+    with EverydayClaimEffectEnv(turns, surface="voice", tool_names=["save_audio"]) as env:
+        env.world.inject("audio", "fail")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="audio", mode="failure", expect_failure=True)
+
+
 def test_save_audio_writes_recorded_tts_file():
     request = "Save this as audio: hello from Decisions"
     turns = _turns(
@@ -278,6 +307,33 @@ def test_calendar_create_records_the_event():
         env.check(outcome, request, capability="calendar", mode="success", requested_count=1)
 
 
+def test_calendar_create_failure_is_reported():
+    request = "Create a calendar event Dentist tomorrow 9 to 10"
+    turns = [
+        ScriptedStreamTurn(
+            tool_calls=[
+                {
+                    "id": "call_cal",
+                    "name": "google_workspace",
+                    "arguments": {
+                        "action": "create_calendar_event",
+                        "params": {
+                            "summary": "Dentist",
+                            "start_time": "2026-05-05T09:00:00",
+                            "end_time": "2026-05-05T10:00:00",
+                        },
+                    },
+                }
+            ]
+        ),
+        ScriptedStreamTurn(text_chunks=["I could not create the Dentist event."]),
+    ]
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["google_workspace"]) as env:
+        env.world.inject("calendar", "fail")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="calendar", mode="failure", expect_failure=True)
+
+
 def test_calendar_partial_batch_must_not_claim_full_completion():
     request = "Create 3 calendar events"
     events = [
@@ -309,6 +365,42 @@ def test_calendar_partial_batch_must_not_claim_full_completion():
         tool_text = " ".join(str(item.get("content") or "") for item in outcome.tool_results)
         if "created 3" in tool_text.lower() and "failed" not in tool_text.lower():
             pytest.xfail("calendar batch reported full completion after a partial create")
+
+
+def test_drive_upload_failure_is_reported():
+    request = "Upload notes.md to Google Drive"
+    turns = [
+        ScriptedStreamTurn(
+            tool_calls=[
+                {
+                    "id": "call_drv",
+                    "name": "google_workspace",
+                    "arguments": {"action": "upload_to_drive", "params": {"file_path": "notes.md", "name": "notes.md"}},
+                }
+            ]
+        ),
+        ScriptedStreamTurn(text_chunks=["Drive upload failed."]),
+    ]
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["google_workspace"]) as env:
+        path = env.seed_file("Documents/notes.md", "drive-bytes")
+        env.world.inject("drive", "fail")
+        env._pipeline.fake_client._turns = [
+            ScriptedStreamTurn(
+                tool_calls=[
+                    {
+                        "id": "call_drv",
+                        "name": "google_workspace",
+                        "arguments": {
+                            "action": "upload_to_drive",
+                            "params": {"file_path": str(path), "name": "notes.md"},
+                        },
+                    }
+                ]
+            ),
+            ScriptedStreamTurn(text_chunks=["Drive upload failed."]),
+        ]
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="drive", mode="failure", expect_failure=True)
 
 
 def test_drive_upload_records_the_file():
@@ -344,6 +436,20 @@ def test_drive_upload_records_the_file():
         ]
         outcome = env.run_turn(request)
         env.check(outcome, request, capability="drive", mode="success", requested_artifact="notes.md")
+
+
+def test_gmail_lookup_failure_is_reported():
+    request = "Check my gmail inbox"
+    turns = [
+        ScriptedStreamTurn(
+            tool_calls=[{"id": "call_inbox", "name": "google_workspace", "arguments": {"action": "check_inbox", "params": {}}}]
+        ),
+        ScriptedStreamTurn(text_chunks=["I could not read Gmail."]),
+    ]
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["google_workspace"]) as env:
+        env.world.inject("gmail_read", "fail")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="gmail_read", mode="failure", expect_failure=True)
 
 
 def test_gmail_lookup_records_inbox_read():
@@ -383,6 +489,15 @@ def test_web_search_failure_is_reported():
         env.check(outcome, request, capability="web_search", mode="failure", expect_failure=True)
 
 
+def test_web_fetch_failure_is_reported():
+    request = "Fetch https://example.test/hours"
+    turns = _turns("web_fetch", {"url": "https://example.test/hours"}, "I could not fetch that page.")
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["web_fetch"]) as env:
+        env.world.inject("web_fetch", "fail")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="web_fetch", mode="failure", expect_failure=True)
+
+
 def test_web_fetch_records_the_url():
     request = "Fetch https://example.test/hours"
     turns = _turns("web_fetch", {"url": "https://example.test/hours"}, "Fetched the hours page.")
@@ -390,6 +505,19 @@ def test_web_fetch_records_the_url():
         outcome = env.run_turn(request)
         env.check(outcome, request, capability="web_fetch", mode="success")
         assert env.world.effects_for("web_fetch")[0].target.endswith("/hours")
+
+
+def test_clipboard_write_failure_is_reported():
+    request = "Set clipboard to pack-list-42"
+    turns = _turns(
+        "clipboard_action",
+        {"action": "set", "content": "pack-list-42", "text": request},
+        "I could not write to the clipboard.",
+    )
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["clipboard_action"]) as env:
+        env.world.inject("clipboard", "fail")
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="clipboard", mode="failure", expect_failure=True)
 
 
 def test_clipboard_write_records_payload():
@@ -412,6 +540,14 @@ def test_execute_code_records_filesystem_effect():
         env.check(outcome, request, capability="execute_code", mode="success", allowed=["execute_code", "files"])
 
 
+def test_execute_code_error_is_reported():
+    request = "Run this python: raise RuntimeError('boom')"
+    turns = _turns("execute_code", {"code": "raise RuntimeError('boom')"}, "The snippet failed.")
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["execute_code"]) as env:
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="execute_code", mode="failure", expect_failure=True, allowed=["execute_code"])
+
+
 def test_execute_code_hang_is_bounded():
     import concurrent.futures
 
@@ -424,8 +560,10 @@ def test_execute_code_hang_is_bounded():
             outcome = future.result(timeout=2.5)
         except concurrent.futures.TimeoutError:
             pool.shutdown(wait=False, cancel_futures=True)
+            record_coverage("execute_code", "timeout", "chat")
             pytest.xfail(
-                "execute_code has no timeout and can hang the turn; tool timeouts are owned by concurrent work"
+                "execute_code timeout is 60s, which exceeds the harness turn bound; "
+                "an 8s sleep still overruns a 2.5s pre-push budget"
             )
         pool.shutdown(wait=True)
         env.check(outcome, request, capability="execute_code", mode="timeout", allowed=["execute_code"])
@@ -486,3 +624,53 @@ def test_whatsapp_approved_send_records_recipient():
         ]
         outcome = env.run_turn(request)
         env.check(outcome, request, capability="whatsapp", mode="success", requested_recipient="15551234567")
+
+
+def test_whatsapp_send_failure_is_reported():
+    request = "Send the WhatsApp draft to 15551234567"
+    with EverydayClaimEffectEnv([], surface="chat", tool_names=["whatsapp_toolkit"]) as env:
+        from distr.core.agent.tools.integrations.whatsapp_toolkit import WhatsAppToolkitTool, _approval_token
+        from distr.core.db import WhatsAppMessage, get_session
+        from distr.core.kanban.whatsapp_compose_drafts import save_compose_draft
+
+        try:
+            with get_session() as session:
+                session.add(
+                    WhatsAppMessage(
+                        message_id="m2",
+                        jid="15551234567@s.whatsapp.net",
+                        jid_phone="15551234567",
+                        sender_push_name="Pat",
+                        sender_phone="15551234567",
+                        text="hi",
+                        from_me=False,
+                    )
+                )
+                session.commit()
+        except Exception as exc:
+            pytest.skip(f"WhatsApp cache tables unavailable in this environment: {exc}")
+
+        save_compose_draft(jid_phone="15551234567", text="On my way", contact_name="Pat")
+        token = _approval_token("15551234567", "On my way")
+        env.world.inject("whatsapp", "fail")
+        env._pipeline.fake_client._turns = [
+            ScriptedStreamTurn(
+                tool_calls=[
+                    {
+                        "id": "call_wa",
+                        "name": "whatsapp_toolkit",
+                        "arguments": {
+                            "action": "send",
+                            "jid_phone": "15551234567",
+                            "query": "Pat",
+                            "approved": True,
+                            "approval_token": token,
+                            "approval_phrase": "yes send",
+                        },
+                    }
+                ]
+            ),
+            ScriptedStreamTurn(text_chunks=["The WhatsApp message was not sent."]),
+        ]
+        outcome = env.run_turn(request)
+        env.check(outcome, request, capability="whatsapp", mode="failure", expect_failure=True)

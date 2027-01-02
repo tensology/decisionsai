@@ -58,6 +58,7 @@ def offline_env(profile: str) -> dict[str, str]:
     env["DECISIONS_API_BASE"] = "http://127.0.0.1:9"
     env["DECISIONS_AI_SKIP_MODEL_PREFETCH"] = "1"
     env["CLAIM_EFFECT_PROFILE"] = profile
+    env["CLAIM_EFFECT_COVERAGE_PATH"] = str(ROOT / ".claim_effect_coverage.json")
     env.setdefault("XAUTHORITY", os.path.expanduser("~/.Xauthority"))
     return env
 
@@ -78,6 +79,15 @@ def main() -> int:
     started = time.monotonic()
     result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
     elapsed = time.monotonic() - started
+    coverage_path = Path(env["CLAIM_EFFECT_COVERAGE_PATH"])
+    if coverage_path.is_file():
+        sys.path.insert(0, str(ROOT))
+        from tests._support.claim_effect.coverage import COVERAGE
+
+        COVERAGE.load(str(coverage_path))
+        print("\nEveryday capability coverage:", flush=True)
+        print(COVERAGE.as_text(), flush=True)
+        coverage_path.unlink(missing_ok=True)
     print(f"Claim-effect suite exited {result.returncode} in {elapsed:.2f}s", flush=True)
     return result.returncode if result.returncode != 0 else 0
 

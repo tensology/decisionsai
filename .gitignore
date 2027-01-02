@@ -103,6 +103,8 @@ third_party/VibeVoice/
 models/*
 distr/core/agent/models/
 
+.claim_effect_coverage.json
+
 # --- Dev scratch & utility scripts (local only) ---
 playground/
 scripts/*

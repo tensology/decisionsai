@@ -1,8 +1,11 @@
 """Per-capability coverage registry for the claim-versus-effect harness."""
 from __future__ import annotations
 
+import json
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterable
 
 from tests._support.claim_effect.capabilities import CAPABILITIES
@@ -20,6 +23,19 @@ class CoverageRegistry:
     def record(self, capability: str, mode: str, surface: str = "chat") -> None:
         self.hits[capability].add(f"{mode}:{surface}")
         self.hits[capability].add(mode)
+        self._persist()
+
+    def _persist(self) -> None:
+        path = os.environ.get("CLAIM_EFFECT_COVERAGE_PATH", "").strip()
+        if not path:
+            return
+        payload = {key: sorted(values) for key, values in self.hits.items()}
+        Path(path).write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+    def load(self, path: str) -> None:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        for key, values in raw.items():
+            self.hits[key].update(values)
 
     def missing(self) -> list[str]:
         gaps: list[str] = []
