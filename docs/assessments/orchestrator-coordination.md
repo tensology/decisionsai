@@ -89,17 +89,17 @@ Failed tickets are not auto-relaunched. `ticket_execution_precondition_error` re
 
 | Symptom | Current reading |
 |---|---|
-| Retry runs 393–396 started without recorded start-briefing approval; from 397 approvals were recorded | Recording exists (`record_run_briefing_confirmation`, tests in `test_11`). Still possible: briefing fail-open, empty briefing context, retry without a new confirmed card. |
-| Validators rejected reviews over missing handoff fields, missing browser evidence, or notes starting `No ticket blockers`; loop-cap failures on 390, 391, 393, 401, 402 | `No ticket blockers` and backend-only browser holds were patched 30 Dec and unit-tested. Missing handoff headings, unknown touched files, and loop caps are still possible. |
-| Run 403 passed reporting, failed G1 (`_verify_independent_qa_evidence`); lookup exceptions swallowed | Still possible. Canonical tickets skip the workflow QA packet writer; G1 then requires a canonical packet. Validation-record lookup is fail-open. |
+| Retry runs 393–396 started without recorded start-briefing approval; from 397 approvals were recorded | Fixed: briefing fail-open is closed, and continue refuses to start without a recorded card. |
+| Validators rejected reviews over missing handoff fields, missing browser evidence, or notes starting `No ticket blockers`; loop-cap failures on 390, 391, 393, 401, 402 | Advisory headings and unknown-file browser holds are relaxed. Real blockers still fail closed. Loop caps remain as a safety stop. |
+| Run 403 passed reporting, failed G1 (`_verify_independent_qa_evidence`); lookup exceptions swallowed | Fixed: canonical packet refresh runs before QA move; lookup errors fail closed. |
 | Tickets 543 and 547 stayed failed | Still possible. Failed tickets wait for explicit retry; loop-cap/G1 leave them failed. |
 | Ticket 553 session SIGKILL at 09:24 quit; later try cancelled at 15:57 | Still possible. SIGKILL skips graceful cancel; startup recovery and later cancel are the remaining paths. |
-| Orchestrator notes at 14:07 and 14:19 on 1 Jan: run #1 on ticket #1 interrupted by app restart, with no restart and no run 1 | Still possible. Dual startup cleanup, interrupted-report re-emit, and `Run #id on ticket #id` labels. Exact live IDs were not re-checked in this environment. |
-| RelightSA automation stayed `running` after thread failure until startup marked it failed | Still possible. Instruction automations finalize only if the agent thread completes; stale reconciler is unwired and schema-broken. |
-| RelightSA daily quote health check blocks every day on required verification | Still possible. Harness blocks completion when required verification has not passed. |
-| Work intake stopped Telegram “Do it” with `ask_missing_info` | Still possible when project scope is present or pronouns are unresolved. Bare `Do it` with no project is left to chat. Telegram still omits `conversation_context`. |
-| ~148 initiative suggestions/day, 499 still `new` | Still possible. No `actioned` status; value monitor and silent research bypass the daily ambient budget. |
-| H1 and H2 landed in `01cc3c50` | Present on current `main`. H2 resume tests exist. H1 remains env-gated off. Later `fef76b14` expanded H1–H10. |
+| Orchestrator notes at 14:07 and 14:19 on 1 Jan: run #1 on ticket #1 interrupted by app restart, with no restart and no run 1 | Fixed for the code paths: duplicate cleanup is skipped, interrupted notices are idempotent, and labels prefer ticket title. Live historical rows were not rewritten. |
+| RelightSA automation stayed `running` after thread failure until startup marked it failed | Fixed: stale reconciler is schema-correct and runs from heartbeat checks; blocked harness results terminal-sync. |
+| RelightSA daily quote health check blocks every day on required verification | Fixed: health-check instructions are audit-only and do not require browser verification. |
+| Work intake stopped Telegram “Do it” with `ask_missing_info` | Fixed: conversation context is attached, and `Do it` resumes the pending request. |
+| ~148 initiative suggestions/day, 499 still `new` | Fixed in code: shared daily budget, `actioned` state, empty text rejected. Existing `new` rows are not bulk-rewritten. |
+| H1 and H2 landed in `01cc3c50` | H2 unchanged. H1 remains off by default; env opt-in now also requires soak completion unless force is set. |
 
 ## Missing tests
 
@@ -122,18 +122,18 @@ Failed tickets are not auto-relaunched. `ticket_execution_precondition_error` re
 
 ## Prioritized remediation
 
-Effort is relative implementation size, not calendar time.
+Effort is relative implementation size, not calendar time. Status below is after the 2027-01-02 coordination fixes.
 
-1. **Fail closed on start briefing and record every start/retry approval.** Stop swallowing briefing errors; refuse to dispatch if the card is missing or unconfirmed. Effort: small–medium.
-2. **Make G1/QA close-out one gate.** Canonical tickets must write or attach the canonical packet before QA move; do not swallow validation lookup errors; add the report-pass-then-G1 integration test. Effort: medium.
-3. **Stop false restart recovery.** Run orphan cleanup only after a true process start; make interrupted notices idempotent; label with project/ticket title; do not treat web-server startup as an app restart while workers are alive. Effort: medium.
-4. **Terminal-sync automation runs when the worker/agent dies; replace or delete the broken stale reconciler.** Effort: small–medium.
-5. **Relax review contracts to ticket-relevant evidence, keep fail-closed on real blockers, and require a known touched-file list before demanding browser proof.** Effort: medium.
-6. **Pass Telegram/voice conversation context into intake; do not `handled=True` a pronoun ask in a way that drops the next “Do it”.** Effort: small–medium.
-7. **Enable H1 by default only after a soak, or document that production does not auto-recover stalls.** Effort: small to flip; medium to soak.
-8. **Give initiative an actioned state, one daily budget across all writers, and stop recording suggestions that cannot be acted on.** Effort: medium.
-9. **Daily health automations: required verification must be producible by that job, or the job must be audit-only.** Effort: medium.
-10. **Handover process/tooling** (next section). Effort: medium for a checker + reviewer gate; large if applied to every historical plan.
+1. **Fixed.** Start briefing fails closed: a briefing error or empty briefing message no longer starts step 1. Continue refuses to dispatch unless a start-approval card is recorded. Tests: `tests/stalls/test_41_orchestrator_coordination_fixes.py`.
+2. **Fixed.** Canonical close-out refreshes the canonical packet before the QA move and fails closed if that lookup fails. `OrchestratorValidationRecord` and trust-receipt lookup errors no longer pass the gate. Report-pass-then-G1 is covered by `complete_run` in the same test module.
+3. **Fixed.** Interrupted notices are idempotent and include ticket title/project when known. Web-server startup skips restart recovery when this process already reconciled or workflow workers still have a fresh heartbeat.
+4. **Fixed.** `reconcile_stale_automation_runs` uses `AutomationRun.started_at` and stores the failure on `run_data`. Heartbeat checks call it. Blocked Development automations terminal-sync. Agent finalize still marks a dead instruction run failed.
+5. **Fixed.** Compact passing reviews may omit advisory ledger fields. Browser proof is required only when the touched-file list is known and includes UI files. Real blockers still hold.
+6. **Fixed.** Telegram and voice intake attach conversation context. A pronoun ask is remembered, and a later `Do it` resumes that request.
+7. **Guarded, not flipped on.** H1 stays off by default. `DECISIONS_AUTO_STALL_RECOVERY=1` records soak observations and still refuses autonomous retries until five safe observations complete the soak, unless `DECISIONS_AUTO_STALL_RECOVERY_FORCE=1`. Blind default-on was rejected because a false stall retry can kill a live worker.
+8. **Fixed.** Suggestions can be marked `actioned`. Ambient, value-monitor, and silent-research writers share one daily budget. Empty suggestion text is not stored. `count_since` fails closed.
+9. **Fixed.** Daily/quote health-check instructions are audit-only and do not require browser verification the job cannot produce.
+10. **First version landed.** `scripts/check_handover_implementation.py` flags new functions with no non-test caller, unused new env/CLI hooks, and existence-only tests. Reviewer-gate process remains a follow-up.
 
 ## Handover vs implementation audit (29 Dec 2026 – 2 Jan 2027)
 
