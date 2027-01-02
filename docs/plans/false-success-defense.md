@@ -52,6 +52,7 @@ Observed examples (SAST):
 | 12 | Live-lookup offering when `web_search` is missing from the frozen tool set | S | Largely landed in `6e94badf` / live-lookup tests | Keep `tests/core/agent/test_live_lookup_tools.py` |
 | 13 | Invariant harness over recorded turn events | S | Implemented as `replay_turn_events` | Replay of the 1 Jan batch-promise turn and the 29 Dec 401 turn |
 | 14 | Watcher-readable claim/receipt audit log | S | Implemented; default path `~/.decisions/logs/claim_receipt_audit.jsonl`, override `DECISIONS_CLAIM_AUDIT_PATH` | Test writes to a temp path and reads the mismatch record |
+| 15 | Escalate bulk/long main-chat jobs off Flash onto a durable runner that uses the configured high tier and reports requested-vs-completed | M | Implemented in `bulk_job_escalation.py`, hooked from `process_chat_input` and premature-promise stops | Main-chat entry tests, including the 942-event calendar case |
 
 ## 1 Jan chat 2565 worked example
 
@@ -81,6 +82,12 @@ Still fragile, and covered here:
 - Python cannot kill a timed-out worker thread. The turn reports timeout, but the scan may continue in the background.
 - Live lookup still depends on `web_search` actually being offered (`distr/core/agent/tool_intents.py`, `action_claim_guard.lookup_tool_available`). If the tool is absent, the guard stays silent.
 - Claim rewrite is regex-based. A novel phrasing of false success can still slip through until receipts are structured rather than parsed from prose.
+
+## Main-chat Flash escalation
+
+Main chat keeps OpenRouter `deepseek/deepseek-v4.1-flash` for conversation and routing. When a request is a bulk calendar/protocol job, a premature-promise stop, or a long tool loop, `process_chat_input` hands the work to `bulk_job_escalation` instead of asking Flash to finish 13 weekly batches inline.
+
+The durable runner is a chat-local job, not a Development workflow: calendar batches are mutations, not coding tickets. It reads the configured `project_cli_high_*` route (currently Antigravity / Google `gemini-4-neon-medium` on Paul's machine), carries remembered user parameters such as the start date, executes `create_calendar_events_batch` against the prepared `events_file`, and writes a requested-vs-completed receipt back to the chat. If the high-tier backend is a CLI rather than a chat-completions model, the mutation tools still run; the high-tier label is recorded on the receipt.
 
 ## Assessment of current running posture
 

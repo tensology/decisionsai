@@ -977,6 +977,19 @@ class OpenAICompatibleLLMService(
                     from distr.core.agent.tool_outcome import outcomes_from_messages
 
                     if is_premature_promise_reply(full_content):
+                        finish = getattr(self, "_maybe_finish_bulk_job_escalation", None)
+                        last_user = ""
+                        for msg in reversed(self._messages):
+                            if msg.get("role") == "user":
+                                last_user = str(msg.get("content") or "")
+                                break
+                        if callable(finish) and await finish(
+                            last_user,
+                            premature_promise=True,
+                            tool_rounds=round_num,
+                        ):
+                            end_frame_sent = True
+                            break
                         full_content = rewrite_premature_promise(
                             full_content,
                             outcomes_from_messages(self._messages),

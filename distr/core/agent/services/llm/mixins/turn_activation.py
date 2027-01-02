@@ -316,7 +316,60 @@ class TurnActivationMixin:
             )
             return
 
+        finish_bulk = getattr(self, "_maybe_finish_bulk_job_escalation", None)
+        if callable(finish_bulk) and await finish_bulk(
+            user_message_content if isinstance(user_message_content, str) else original_text,
+            requested_chat_id=requested_chat_id,
+        ):
+            return
+
         self._generation_task = asyncio.create_task(self._generate_response())
+
+    async def _maybe_finish_bulk_job_escalation(
+        self,
+        user_text: str,
+        *,
+        requested_chat_id: int | None = None,
+        tool_rounds: int = 0,
+        premature_promise: bool = False,
+    ) -> bool:
+        """Hand a bulk main-chat job to the durable runner. True means Flash should not continue."""
+        try:
+            from distr.core.agent.bulk_job_escalation import maybe_escalate_main_chat_bulk_job
+
+            chat_id = requested_chat_id or getattr(self, "current_chat_id", None)
+            if not chat_id and getattr(self, "chat_manager", None):
+                try:
+                    chat_id = self.chat_manager.get_current_chat()
+                except Exception:
+                    chat_id = None
+            escalated = await maybe_escalate_main_chat_bulk_job(
+                self,
+                user_text,
+                chat_id=int(chat_id) if chat_id else None,
+                tool_rounds=tool_rounds,
+                premature_promise=premature_promise,
+            )
+            if not escalated:
+                return False
+            self._messages.append({"role": "assistant", "content": escalated})
+            if self.chat_manager and chat_id:
+                try:
+                    self.chat_manager.add_assistant_message(int(chat_id), escalated)
+                except Exception:
+                    logger.debug("Could not persist bulk-job receipt", exc_info=True)
+            if getattr(self, "event_queue", None):
+                self.event_queue.put(("chat_stream_token", {"token": escalated}), block=False)
+                self.event_queue.put(("typing_indicator_changed", {"show": False}), block=False)
+                if chat_id:
+                    self.event_queue.put(
+                        ("chat_stream_finished", {"chat_id": int(chat_id), "response_text": escalated}),
+                        block=False,
+                    )
+            return True
+        except Exception:
+            logger.debug("Bulk-job escalation skipped", exc_info=True)
+            return False
 
     async def _image_turn_content(self, image_path, text, user_message_content, provider_name, is_telegram=False):
         """Native image block when the chat model reads images; otherwise a vision-model description."""

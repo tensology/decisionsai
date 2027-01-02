@@ -390,6 +390,9 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
             self._cancelled = False
 
         logger.info("LLM: process_chat_input -> _generate_response in %.3fs", time.time() - t_start)
+        finish = getattr(self, "_maybe_finish_bulk_job_escalation", None)
+        if callable(finish) and await finish(user_text_for_model if isinstance(user_text_for_model, str) else text):
+            return
         self._generation_task = asyncio.create_task(self._generate_response())
 
     # ------------------------------------------------------------------
