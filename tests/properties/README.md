@@ -24,6 +24,7 @@ These tests use Hypothesis to generate inputs and sequences of actions, then che
 | `test_tool_policy_and_file_ops_properties.py` | Tool execution policy and everyday file operations. |
 | `test_tool_wiring_images_and_errors.py` | Tool loader wiring, turn-attached images, and correct error reporting. |
 | `test_false_success_properties.py` | False-success classification, calendar aliases, clipboard intake, and claim vs receipt mismatches. |
+| `test_claim_effect_*.py` | Everyday claim-versus-effect harness: recording fakes, real tool-loop turns, invariants, metamorphic splits, and a per-capability coverage matrix. Development-cycle tools are excluded. |
 
 The live audit of the codebase against the anti-bloat baseline is separate, in `tests/core/test_anti_bloat_ratchet_live.py`, and is marked `slow`.
 
@@ -32,6 +33,12 @@ The live audit of the codebase against the anti-bloat baseline is separate, in `
 The canonical entry point is `scripts/run_properties.py`. It runs `tests/properties/`, the Plan 30 pipeline test modules, and the live anti-bloat ratchet (`tests/core/test_anti_bloat_ratchet_live.py`) in offline mode. It exits non-zero on test failures, empty selection, or collection errors.
 
 ```bash
+# Everyday claim-versus-effect suite (pre-push profile)
+scripts/run_claim_effect.py
+
+# Longer nightly claim-versus-effect profile
+scripts/run_claim_effect.py --profile nightly
+
 # Property/pipeline/ratchet suite
 scripts/run_properties.py
 

@@ -109,6 +109,7 @@ scripts/*
 !scripts/check_image_edit_live.py
 !scripts/run_properties.py
 !scripts/check_handover_implementation.py
+!scripts/run_claim_effect.py
 !scripts/prune_audit.py
 !scripts/page_inventory.py
 !scripts/inventory_cards.mjs
