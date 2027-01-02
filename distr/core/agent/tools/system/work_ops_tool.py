@@ -26,6 +26,10 @@ class WorkOpsInput(BaseModel):
     ticket_ids: list[int] = Field(default_factory=list, description="Optional list for run")
     board_id: int = Field(default=0, description="Optional board for intake")
     text: str = Field(default="", description="Optional free text; may contain ticket numbers")
+    include_failures: bool = Field(
+        default=False,
+        description="When true, status also lists reconciled failures. Default status shows running and queued work only.",
+    )
 
 
 class WorkOpsTool(BaseTool):
@@ -45,6 +49,7 @@ class WorkOpsTool(BaseTool):
         ticket_ids: Optional[list[int]] = None,
         board_id: int = 0,
         text: str = "",
+        include_failures: bool = False,
         **kwargs: Any,
     ) -> str:
         from distr.core.agent.tool_voice_format import voice_then_reference
@@ -77,10 +82,17 @@ class WorkOpsTool(BaseTool):
             result = work_ops.work_send(ids[0])
         elif action_name in {"status", "work_status", "check_status", ""}:
             if len(ids) > 1:
-                items = [work_ops.work_status(tid) for tid in ids]
+                items = [
+                    work_ops.work_status(tid, include_failures=include_failures, text=text)
+                    for tid in ids
+                ]
                 result = {"spoken_summary": f"Checked status for {len(items)} tickets.", "statuses": items}
             else:
-                result = work_ops.work_status(ids[0] if ids else None)
+                result = work_ops.work_status(
+                    ids[0] if ids else None,
+                    include_failures=include_failures,
+                    text=text,
+                )
         else:
             return (
                 f"Error: Unknown work_ops action '{action}'. "

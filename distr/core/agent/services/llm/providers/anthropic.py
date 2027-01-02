@@ -478,19 +478,28 @@ class AnthropicLLMService(BaseLLMService):
                     if hasattr(self, "_last_user_message_text")
                     else last_user_msg
                 )
-                norm_fn = getattr(self, "_normalize_tool_kwargs", None)
+                norm_fn = getattr(self, "_normalize_tool_kwargs_for_execution", None)
                 prepared_items: list[ToolWaveItem] = []
                 for idx, tu in enumerate(tool_use_blocks):
                     eff_name, eff_input, _wire = unwrap_domain_tool_call(tu["name"], tu["input"])
                     t_obj = self._tools_dict.get(eff_name)
-                    safe_in = (
-                        norm_fn(t_obj, eff_input)
-                        if (t_obj is not None and callable(norm_fn))
-                        else eff_input
-                    )
+                    arg_error = ""
+                    if t_obj is not None and callable(norm_fn):
+                        safe_in, arg_error = norm_fn(t_obj, eff_input)
+                    else:
+                        fallback = getattr(self, "_normalize_tool_kwargs", None)
+                        safe_in = (
+                            fallback(t_obj, eff_input)
+                            if (t_obj is not None and callable(fallback))
+                            else eff_input
+                        )
                     blocked = bool(
-                        t_obj is None or tool_execution_block_reason(self, eff_name, safe_in, user_text)
+                        t_obj is None
+                        or arg_error
+                        or tool_execution_block_reason(self, eff_name, safe_in, user_text)
                     )
+                    if arg_error:
+                        safe_in = {"_arg_error": arg_error}
                     can_parallel = bool(
                         t_obj is not None
                         and not blocked
@@ -566,6 +575,20 @@ class AnthropicLLMService(BaseLLMService):
 
                     tu, eff_name, safe_input = wave[0].payload
                     tool = self._tools_dict.get(eff_name)
+                    arg_error = ""
+                    if isinstance(safe_input, dict):
+                        arg_error = str(safe_input.pop("_arg_error", "") or "")
+                    if arg_error:
+                        record_tool_execution(
+                            chat_id,
+                            eff_name,
+                            arg_error,
+                            "failed",
+                            event_queue=self.event_queue,
+                        )
+                        tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": arg_error})
+                        waterfall.record_tool_wave([eff_name], parallel=False, duration_ms=(_time.perf_counter() - t_wave) * 1000.0)
+                        continue
                     if tool:
                         try:
                             logger.info("🔧 Anthropic tool: %s (round %d)", eff_name, round_num)

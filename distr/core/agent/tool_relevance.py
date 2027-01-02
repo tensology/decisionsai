@@ -64,6 +64,31 @@ class IntentGroup:
 
 DEVELOPMENT_TOOLS = ("development_control", "create_ticket", "kanban_ticket", "terminal_overview", "planning")
 
+WORK_STATUS_TOOLS = (
+    "get_project_status",
+    "development_control",
+    "development_overview",
+    "terminal_overview",
+    "get_active_workflow_runs",
+    "work_ops",
+)
+
+WORK_STATUS_GROUP = IntentGroup(
+    name="work_status",
+    tools=WORK_STATUS_TOOLS,
+    patterns=(
+        r"\bwhat(?:'s|s|\s+is|\s+are)\s+(?:currently\s+)?(?:in\s+flight|in\s+progress|on\s+the\s+go|running|going\s+on|happening)\b",
+        r"\bwhat(?:'s|s|\s+is)\s+(?:the\s+)?(?:status|progress)\b",
+        r"\b(?:any|which)\s+(?:work|jobs?|runs?|projects?)\s+(?:running|in\s+progress|queued|failing|failed)\b",
+        r"\b(?:running|queued|failed)\s+(?:work|jobs?|runs?)\b",
+    ),
+)
+
+_FLIGHT_PLAN_INTENT_RE = re.compile(
+    r"\b(?:base[\s_]*jump(?:[\s_]*flight)?|basejump|flight\s*plans?|base_jump_flight)\b",
+    re.IGNORECASE,
+)
+
 DEVELOPMENT_GROUP = IntentGroup(
     name="development",
     tools=DEVELOPMENT_TOOLS,
@@ -75,7 +100,7 @@ DEVELOPMENT_GROUP = IntentGroup(
         r"\bruns?\s+(?:status|failed|running|stuck)\b",
         r"\b(?:terminal|terminals)\b",
         r"\b(?:codex|cursor|claude\s+code)\s+(?:thread|threads|run|session|is\s+doing)\b",
-        r"\bwhat(?:'s|\s+is)\s+(?:going\s+on|happening|running)\b",
+        r"\bwhat(?:'s|s|\s+is)\s+(?:going\s+on|happening|running|in\s+flight|in\s+progress|on\s+the\s+go)\b",
         r"\bwhat\b[^?.!]{0,40}\b(?:working|busy)\s+on\b",
         r"\b(?:current|active|this)\s+(?:project|thread)\b",
         r"\bwhich\s+(?:project|thread)\b",
@@ -200,6 +225,8 @@ def intent_groups_for_text(text: str) -> list[str]:
     groups: list[str] = []
     if DEVELOPMENT_GROUP.matches(qlow):
         groups.append("development")
+    if WORK_STATUS_GROUP.matches(qlow):
+        groups.append("work_status")
     if CONVERSATION_GROUP.matches(text or ""):
         groups.append("conversation")
     if MEDIA_GROUP.matches(qlow):
@@ -251,6 +278,7 @@ def intent_groups_for_text(text: str) -> list[str]:
 
 GROUP_TOOLS: dict[str, tuple[str, ...]] = {
     "development": DEVELOPMENT_TOOLS,
+    "work_status": WORK_STATUS_TOOLS,
     "conversation": CONVERSATION_GROUP.tools,
     "media": MEDIA_GROUP.tools,
     "machine": MACHINE_GROUP.tools,
@@ -274,6 +302,40 @@ def intent_tool_names(text: str) -> list[str]:
 
 def is_development_query(text: str) -> bool:
     return "development" in intent_groups_for_text(text)
+
+
+def is_work_status_question(text: str) -> bool:
+    """True for 'what's in flight / running / in progress / on the go' status questions."""
+    return WORK_STATUS_GROUP.matches(text or "")
+
+
+def is_base_jump_flight_intent(text: str) -> bool:
+    """True only for explicit Base Jump / Flight Plan requests, never work-status questions."""
+    raw = str(text or "")
+    if is_work_status_question(raw):
+        return False
+    return bool(_FLIGHT_PLAN_INTENT_RE.search(raw))
+
+
+def filter_tool_names_for_request(names: Sequence[str], text: str) -> list[str]:
+    """Drop ``base_jump_flight`` unless the request is an actual Flight Plan intent."""
+    offered = [name for name in names if name]
+    if is_base_jump_flight_intent(text):
+        return offered
+    return [name for name in offered if name != "base_jump_flight"]
+
+
+def offered_tool_names_for_text(text: str, available: Sequence[str] | None = None) -> list[str]:
+    """Deterministic tools a status/flight request should be offered, without embeddings."""
+    names = list(intent_tool_names(text))
+    if is_base_jump_flight_intent(text) and "base_jump_flight" not in names:
+        names.append("base_jump_flight")
+    if available is not None:
+        allowed = set(available)
+        names = [name for name in names if name in allowed]
+        if is_base_jump_flight_intent(text) and "base_jump_flight" in allowed and "base_jump_flight" not in names:
+            names.append("base_jump_flight")
+    return filter_tool_names_for_request(names, text)
 
 
 # --- tool descriptions ------------------------------------------------------

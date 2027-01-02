@@ -694,8 +694,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "using Basejump's non-cursor-stealing background input, accessibility+vision target resolver, and mandatory verification."
     ),
     "BaseJumpFlightTool": (
-        "Start, check status, pause, resume, or stop a Basejump Flight Plan for event-driven multi-step desktop "
-        "supervision (e.g., watching Antigravity/Codex threads and continuing safely) with Esc-twice and voice/chat stop."
+        "Start, check, pause, resume, or stop a Basejump Flight Plan for desktop supervision. "
+        "Use only for explicit Base Jump or Flight Plan requests. "
+        "Do not use for work-status questions such as what's in flight, what's running, or what's in progress."
     ),
     # input/accessibility_tree
     "GetWindowTreeTool": "Get the accessibility tree of the frontmost window to inspect UI elements, buttons, text fields, and their hierarchy.",
@@ -758,7 +759,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "RunWorkflowTool": "Start a new run of a workflow, executing its steps in order.",
     "CancelWorkflowRunTool": "Cancel an in-progress workflow run by its run ID.",
     "GetActiveWorkflowRunsTool": "List active workflow runs with run IDs, statuses, and current step names so the agent can recover workflow context before continue or status actions.",
-    "GetProjectStatusTool": "Get the current status, recent activity, and health summary of a project.",
+    "GetProjectStatusTool": (
+        "Get the current status, recent activity, and health summary of a project, "
+        "or an all-projects summary of running, failed, and queued work when no project is named. "
+        "Use for 'what's in flight', 'what's running', 'what's in progress', and 'what's on the go'."
+    ),
     "ScheduledActionTool": "Create, preview, list, cancel, disable, enable, or reschedule simple scheduled desktop actions.",
     "VisualBaselineTool": "Create, list, or retrieve Orchestrator visual baseline sets and reference screens for UI quality validation.",
     "AddWorkflowStepTool": "Add a new step to an existing workflow at a specified position.",

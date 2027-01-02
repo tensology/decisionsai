@@ -727,7 +727,7 @@ class TurnActivationMixin:
                 try:
                     if 'text' not in args:
                         args['text'] = text
-                    args = self._normalize_tool_kwargs(tool, args)
+                    args, arg_error = self._normalize_tool_kwargs_for_execution(tool, args)
                     from distr.core.agent.services.llm.tool_execution_policy import (
                         remember_successful_tool_call,
                         sanitized_tool_arguments,
@@ -735,16 +735,22 @@ class TurnActivationMixin:
                     )
                     from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
 
-                    block_reason = tool_execution_block_reason(
-                        self, tool.name, args, text
-                    )
+                    if arg_error:
+                        result = arg_error
+                        tool_status = "failed"
+                    else:
+                        block_reason = tool_execution_block_reason(
+                            self, tool.name, args, text
+                        )
                     record_tool_start(
                         current_chat_id,
                         tool.name,
                         instruction_hint=text[:160],
                         metadata={"arguments": sanitized_tool_arguments(args)},
                     )
-                    if block_reason:
+                    if arg_error:
+                        pass
+                    elif block_reason:
                         result = block_reason
                         tool_status = "failed"
                     else:

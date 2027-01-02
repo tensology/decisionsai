@@ -346,20 +346,24 @@ class BackgroundChainRunner:
                     )
                 try:
                     from distr.core.agent.tools.vision.turn_image import with_turn_image
-                    safe_func_args = self.service._normalize_tool_kwargs(
+                    safe_func_args, arg_error = self.service._normalize_tool_kwargs_for_execution(
                         tool, with_turn_image(self.service, tool, func_args, captured=getattr(self, "_attached_image", None))
                     )
-                    from distr.core.agent.tool_timeout import (
-                        await_blocking_tool,
-                        timeout_seconds_for_tool,
-                    )
+                    if arg_error:
+                        result = arg_error
+                        status = "failed"
+                    else:
+                        from distr.core.agent.tool_timeout import (
+                            await_blocking_tool,
+                            timeout_seconds_for_tool,
+                        )
 
-                    timeout_seconds = timeout_seconds_for_tool(self.service, func_name, safe_func_args)
-                    result = await await_blocking_tool(
-                        lambda t=tool, a=safe_func_args: t._run(**a),
-                        timeout_seconds=timeout_seconds,
-                        tool_name=func_name,
-                    )
+                        timeout_seconds = timeout_seconds_for_tool(self.service, func_name, safe_func_args)
+                        result = await await_blocking_tool(
+                            lambda t=tool, a=safe_func_args: t._run(**a),
+                            timeout_seconds=timeout_seconds,
+                            tool_name=func_name,
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
@@ -426,10 +430,10 @@ class BackgroundChainRunner:
                         )
                     try:
                         from distr.core.agent.tools.vision.turn_image import with_turn_image
-                        matched_args = self.service._normalize_tool_kwargs(
+                        matched_args, arg_error = self.service._normalize_tool_kwargs_for_execution(
                             matched, with_turn_image(self.service, matched, matched_args, captured=getattr(self, "_attached_image", None))
                         )
-                        result = matched._run(**matched_args)
+                        result = arg_error or matched._run(**matched_args)
                     except Exception as e:
                         result = f"Error: {e}"
                     if self.chat_id:

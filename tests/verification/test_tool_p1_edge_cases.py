@@ -115,7 +115,7 @@ def test_work_ops_rejects_unknown_action_and_ignores_bare_numbers_in_text(monkey
 
     captured = {}
 
-    def fake_status(tid=None):
+    def fake_status(tid=None, **kwargs):
         captured["tid"] = tid
         return {"spoken_summary": "ok"}
 

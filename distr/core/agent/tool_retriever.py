@@ -576,6 +576,12 @@ class ToolRetriever:
                 result.append(name)
                 seen.add(name)
         result.append("request_tool")
+        try:
+            from distr.core.agent.tool_relevance import filter_tool_names_for_request
+
+            result = filter_tool_names_for_request(result, user_message)
+        except Exception:
+            result = [name for name in result if name != "base_jump_flight"]
         if sterile_cockpit:
             from distr.core.agent.flight_envelope import filter_tool_names_for_sterile_cockpit
 

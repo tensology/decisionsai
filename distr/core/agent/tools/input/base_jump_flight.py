@@ -60,10 +60,13 @@ class BaseJumpFlightTool(BaseTool):
 
     name: str = "base_jump_flight"
     description: str = (
-        "Start, inspect, pause, resume, or stop a Basejump Flight Plan for event-driven multi-step desktop supervision "
-        "(e.g. watching Antigravity/Codex threads and continuing safely). "
+        "Start, inspect, pause, resume, or stop a Basejump Flight Plan. "
+        "Use ONLY when the user asks about a Base Jump Flight Plan or desktop supervision of a named Flight Plan "
+        "(for example 'start a flight plan watching Codex', 'pause the flight plan', 'stop base jump'). "
+        "Do NOT use this tool for work-status questions such as 'what's in flight', 'what's running', "
+        "'what's in progress', or 'what's on the go' — those are project/job/workflow status questions. "
         "Stopping via Double-Escape (Esc x2), voice/text ('stop doing what you're doing'), or action='stop' "
-        "immediately tears down all watchers, aborts in-flight batches, releases the desktop acting lease, and clears overlays."
+        "immediately tears down all watchers, aborts running Flight Plan batches, releases the desktop acting lease, and clears overlays."
     )
     args_schema: type[BaseModel] = BaseJumpFlightInput
 
@@ -103,6 +106,7 @@ class BaseJumpFlightTool(BaseTool):
         max_usd: float = 0.50,
         max_duration_s: float = 1800.0,
         reason: Optional[str] = None,
+        **_ignored: Any,
     ) -> tuple[str, dict[str, Any]]:
         if action == "start":
             plan_payload: dict[str, Any] = {
@@ -128,13 +132,44 @@ class BaseJumpFlightTool(BaseTool):
             return "flight_resume", {"plan_id": plan_id, "reason": reason or "orchestrator_resume"}
         return "flight_stop", {"plan_id": plan_id, "reason": reason or "orchestrator_stop"}
 
+    def get_triggers(self) -> list[str]:
+        """Offer this tool only for explicit Base Jump / Flight Plan intents."""
+        return [
+            "base jump flight",
+            "basejump flight",
+            "flight plan",
+            "start flight plan",
+            "pause flight plan",
+            "resume flight plan",
+            "stop flight plan",
+            "base_jump_flight",
+        ]
+
+    def _flight_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        allowed = set(BaseJumpFlightInput.model_fields)
+        return {key: value for key, value in kwargs.items() if key in allowed}
+
     def _run(self, **kwargs: Any) -> str:
-        method, params = self._build_rpc(**kwargs)
+        payload = self._flight_kwargs(kwargs)
+        if not payload.get("action"):
+            return (
+                "Invalid arguments for tool 'base_jump_flight': action is required. "
+                "Retry with action set to start, status, pause, resume, or stop. "
+                "For work-status questions use get_project_status instead."
+            )
+        method, params = self._build_rpc(**payload)
         result = self._get_client().request_sync(method, params)
         return json.dumps(result, ensure_ascii=False)
 
     async def _arun(self, **kwargs: Any) -> str:
-        method, params = self._build_rpc(**kwargs)
+        payload = self._flight_kwargs(kwargs)
+        if not payload.get("action"):
+            return (
+                "Invalid arguments for tool 'base_jump_flight': action is required. "
+                "Retry with action set to start, status, pause, resume, or stop. "
+                "For work-status questions use get_project_status instead."
+            )
+        method, params = self._build_rpc(**payload)
         result = await self._get_client().request_async(method, params)
         return json.dumps(result, ensure_ascii=False)
 

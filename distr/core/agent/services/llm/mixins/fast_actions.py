@@ -74,7 +74,9 @@ class FastActionMixin:
                 return False
             opening_turn_id = _open_turn_id(current_chat_id)
             logger.info("Fast exec: %s(%s)", tool.name, fast_action.tool_args)
-            safe_tool_args = self._normalize_tool_kwargs(tool, fast_action.tool_args)
+            safe_tool_args, arg_error = self._normalize_tool_kwargs_for_execution(tool, fast_action.tool_args)
+            if arg_error:
+                return False
             user_text = self._last_user_message_text()
             block_reason = tool_execution_block_reason(
                 self, tool.name, safe_tool_args, user_text

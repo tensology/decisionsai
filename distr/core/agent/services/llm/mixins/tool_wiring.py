@@ -34,11 +34,14 @@ class ToolWiringMixin:
                 target = self._tools_dict.get(target_name)
                 if target is None:
                     return f"Error: Tool '{target_name}' is not available. Call request_tool(text='{target_name}') first."
-                safe_kwargs = (
-                    self._normalize_tool_kwargs(target, inner_args)
-                    if hasattr(self, "_normalize_tool_kwargs")
-                    else dict(inner_args or {})
-                )
+                if hasattr(self, "_normalize_tool_kwargs_for_execution"):
+                    safe_kwargs, arg_error = self._normalize_tool_kwargs_for_execution(target, inner_args)
+                    if arg_error:
+                        return arg_error
+                elif hasattr(self, "_normalize_tool_kwargs"):
+                    safe_kwargs = self._normalize_tool_kwargs(target, inner_args)
+                else:
+                    safe_kwargs = dict(inner_args or {})
                 return target._run(**safe_kwargs)
 
             object.__setattr__(cdt, "_dispatcher", _dispatch_domain_sync)
@@ -112,8 +115,15 @@ class ToolWiringMixin:
                     else:
                         arguments = {"action": "check_inbox", "params": {"query": "in:inbox", "max_results": 10}}
                     try:
-                        normalizer = getattr(self, "_normalize_tool_kwargs", None)
-                        safe_arguments = normalizer(tool, arguments) if callable(normalizer) else arguments
+                        normalizer = getattr(self, "_normalize_tool_kwargs_for_execution", None)
+                        if callable(normalizer):
+                            safe_arguments, arg_error = normalizer(tool, arguments)
+                            if arg_error:
+                                results[tool_name] = arg_error
+                                continue
+                        else:
+                            fallback = getattr(self, "_normalize_tool_kwargs", None)
+                            safe_arguments = fallback(tool, arguments) if callable(fallback) else arguments
                         from distr.core.agent.services.llm.tool_execution_policy import (
                             remember_successful_tool_call, tool_execution_block_reason,
                         )
@@ -936,7 +946,14 @@ class ToolWiringMixin:
                 if intent_tool is not None and intent_tool.name not in retrieved_names:
                     retrieved.append(intent_tool)
                     retrieved_names.add(intent_tool.name)
-            return reply_tools + [tool for tool in retrieved + sticky if tool.name not in reply_names]
+            offered = reply_tools + [tool for tool in retrieved + sticky if tool.name not in reply_names]
+            try:
+                from distr.core.agent.tool_relevance import filter_tool_names_for_request
+
+                allowed = set(filter_tool_names_for_request([tool.name for tool in offered], last_user_message))
+                return [tool for tool in offered if tool.name in allowed]
+            except Exception:
+                return [tool for tool in offered if tool.name != "base_jump_flight"]
         except Exception as e:
             logger.warning("_get_filtered_tools fallback: %s", e)
             return self._tools

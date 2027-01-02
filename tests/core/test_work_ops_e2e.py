@@ -190,7 +190,7 @@ def test_work_ops_tool_routes_status_and_run_intents():
     tool = WorkOpsTool()
     monkey_calls = {}
 
-    def fake_status(ticket_id=None):
+    def fake_status(ticket_id=None, **kwargs):
         monkey_calls["status"] = ticket_id
         return {"spoken_summary": "Work status: idle", "action": "status", "success": True}
 

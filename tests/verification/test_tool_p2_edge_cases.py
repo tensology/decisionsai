@@ -29,7 +29,7 @@ def test_kanban_batch_move_update_and_delete(monkeypatch) -> None:
 def test_work_ops_handles_multiple_ticket_ids_explicitly(monkeypatch) -> None:
     from distr.core.agent.tools.system.work_ops_tool import WorkOpsTool
 
-    monkeypatch.setattr("distr.core.kanban.work_ops.work_status", lambda tid=None: {"ticket_id": tid})
+    monkeypatch.setattr("distr.core.kanban.work_ops.work_status", lambda tid=None, **kwargs: {"ticket_id": tid})
     tool = WorkOpsTool()
 
     res_multi = tool._run(action="status", ticket_ids=[1, 2])

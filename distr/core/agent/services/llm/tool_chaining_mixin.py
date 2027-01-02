@@ -318,7 +318,16 @@ class ToolChainingMixin:
                 if matched:
                     from distr.core.agent.tool_audit import record_tool_start
 
-                    matched_args = self._normalize_tool_kwargs(matched, dict(func_args))
+                    matched_args, arg_error = self._normalize_tool_kwargs_for_execution(matched, dict(func_args))
+                    if arg_error:
+                        resp = {
+                            "tool_call_id": tc["id"],
+                            "role": "tool",
+                            "name": "call_domain_tool" if wire_name == "call_domain_tool" else matched.name,
+                            "content": arg_error,
+                        }
+                        self._messages.append(resp)
+                        continue
                     matched_block = tool_execution_block_reason(
                         self, matched.name, matched_args, last_user_message
                     )

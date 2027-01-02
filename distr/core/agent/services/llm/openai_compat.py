@@ -414,8 +414,14 @@ class OpenAICompatibleLLMService(
 
         timeout_seconds = timeout_seconds_for_tool(self, func_name, func_args)
         try:
-            normalize = getattr(self, "_normalize_tool_kwargs", None)
-            safe_func_args = normalize(tool, func_args) if callable(normalize) else dict(func_args)
+            normalize = getattr(self, "_normalize_tool_kwargs_for_execution", None)
+            if callable(normalize):
+                safe_func_args, arg_error = normalize(tool, func_args)
+                if arg_error:
+                    return arg_error
+            else:
+                fallback = getattr(self, "_normalize_tool_kwargs", None)
+                safe_func_args = fallback(tool, func_args) if callable(fallback) else dict(func_args)
             return await asyncio.wait_for(
                 loop.run_in_executor(None, lambda t=tool, a=safe_func_args: t._run(**a)),
                 timeout=timeout_seconds,

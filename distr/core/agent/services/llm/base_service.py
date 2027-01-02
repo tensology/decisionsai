@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import inspect
+from typing import Any
 
 from distr.core.agent.libs import (
     PIPECAT_AVAILABLE, LLMService,
@@ -198,6 +199,121 @@ class BaseLLMService(LLMSharedMixin, LLMService):
             return fast_action
         return None
 
+    # Runtime envelope keys injected by the LLM service. They are not model args.
+    INJECTED_TOOL_CONTEXT_KEYS = frozenset({
+        "last_user_message",
+        "is_telegram_request",
+        "_turn_image_snapshot",
+    })
+
+    @staticmethod
+    def _schema_fields(tool) -> dict:
+        schema = getattr(tool, "args_schema", None)
+        if schema is None:
+            return {}
+        return (
+            getattr(schema, "model_fields", None)
+            or getattr(schema, "__fields__", None)
+            or {}
+        )
+
+    @staticmethod
+    def _run_accepts_key(tool, key: str) -> bool:
+        """True when ``_run`` names ``key`` or accepts ``**kwargs``."""
+        try:
+            params = inspect.signature(tool._run).parameters
+        except (TypeError, ValueError, AttributeError):
+            return True
+        if key in params:
+            return True
+        return any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+
+    @staticmethod
+    def _schema_forbids_extra(tool) -> bool:
+        schema = getattr(tool, "args_schema", None)
+        config = getattr(schema, "model_config", {}) if schema is not None else {}
+        return bool(config.get("extra") == "forbid")
+
+    @staticmethod
+    def _tool_accepts_injected_context(tool, key: str) -> bool:
+        """Injected context reaches a tool only when its schema or ``_run`` accepts it."""
+        schema_fields = BaseLLMService._schema_fields(tool)
+        if key in schema_fields:
+            return True
+        try:
+            params = inspect.signature(tool._run).parameters
+        except (TypeError, ValueError, AttributeError):
+            params = {}
+        if key in params:
+            return True
+        if BaseLLMService._schema_forbids_extra(tool):
+            return False
+        return any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+
+    @staticmethod
+    def _tolerate_stray_text_arg(tool, normalized: dict, schema_fields: dict, named_params: set[str], allow_var_kwargs: bool) -> dict:
+        """Map or drop a stray ``text`` argument so schema validation can succeed."""
+        if "text" not in normalized:
+            return normalized
+        if "text" in schema_fields or "text" in named_params or allow_var_kwargs:
+            return normalized
+        text_value = normalized.get("text")
+        missing_required = [
+            name
+            for name, field in schema_fields.items()
+            if name not in normalized
+            and getattr(field, "is_required", lambda: False)()
+        ]
+        if len(missing_required) == 1 and isinstance(text_value, str):
+            normalized[missing_required[0]] = text_value
+        normalized.pop("text", None)
+        return normalized
+
+    @staticmethod
+    def _filter_args_for_tool(tool, normalized: dict) -> dict:
+        """Keep schema-declared args, named ``_run`` params, and accepted injected context."""
+        schema_fields = BaseLLMService._schema_fields(tool)
+        try:
+            params = inspect.signature(tool._run).parameters
+        except (TypeError, ValueError, AttributeError):
+            params = {}
+        named_params = {
+            name
+            for name, param in params.items()
+            if name != "self" and param.kind not in (
+                inspect.Parameter.VAR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+        }
+        allow_var_kwargs = any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+        filtered: dict[str, Any] = {}
+        for name, value in normalized.items():
+            if name in BaseLLMService.INJECTED_TOOL_CONTEXT_KEYS:
+                if BaseLLMService._tool_accepts_injected_context(tool, name):
+                    filtered[name] = value
+                continue
+            if schema_fields:
+                # Model-supplied args must be declared by the schema (or a named _run param).
+                if name in schema_fields or name in named_params:
+                    filtered[name] = value
+                continue
+            if allow_var_kwargs or name in named_params:
+                filtered[name] = value
+        return filtered
+
+    @staticmethod
+    def _correctable_argument_error(tool, detail: str) -> str:
+        tool_name = getattr(tool, "name", tool.__class__.__name__)
+        schema_fields = BaseLLMService._schema_fields(tool)
+        declared = ", ".join(schema_fields) if schema_fields else "the tool's documented parameters"
+        cleaned = str(detail or "").replace("\n", " ").strip()
+        return (
+            f"Invalid arguments for tool '{tool_name}': {cleaned}. "
+            f"Retry with only these parameters: {declared}."
+        )
+
     @staticmethod
     def _normalize_tool_kwargs(tool, tool_args: dict) -> dict:
         """Normalize and validate model-supplied arguments before invoking a tool.
@@ -207,6 +323,11 @@ class BaseLLMService(LLMSharedMixin, LLMService):
         ``check_inbox``) to reach a tool and later be reported as successful work.
         Keep signature compatibility here, but make this the common validation
         boundary for every provider execution path.
+
+        Injected context kwargs (``last_user_message``, ``is_telegram_request``,
+        ``_turn_image_snapshot``) are passed only when the tool schema or ``_run``
+        signature accepts them. Schema-declared args are the only model arguments
+        that reach ``_run`` when the tool publishes an args schema.
         """
         if not isinstance(tool_args, dict):
             return {}
@@ -220,6 +341,14 @@ class BaseLLMService(LLMSharedMixin, LLMService):
         allow_var_kwargs = any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
         )
+        named_params = {
+            name
+            for name, param in params.items()
+            if name != "self" and param.kind not in (
+                inspect.Parameter.VAR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+        }
         normalized = {
             name: value
             for name, value in tool_args.items()
@@ -231,18 +360,18 @@ class BaseLLMService(LLMSharedMixin, LLMService):
             normalized = argument_normalizer(normalized)
 
         schema = getattr(tool, "args_schema", None)
-        schema_config = getattr(schema, "model_config", {}) if schema is not None else {}
-        schema_fields = (
-            getattr(schema, "model_fields", None)
-            or getattr(schema, "__fields__", None)
-            or {}
+        schema_fields = BaseLLMService._schema_fields(tool)
+        normalized = BaseLLMService._tolerate_stray_text_arg(
+            tool, dict(normalized), schema_fields, named_params, allow_var_kwargs
         )
-        if schema_fields and schema_config.get("extra") == "forbid":
-            normalized = {
-                name: value
-                for name, value in normalized.items()
-                if name in schema_fields
-            }
+        # Drop injected context the tool cannot accept before schema validation,
+        # so undeclared envelope keys never become unexpected-keyword TypeErrors.
+        normalized = {
+            name: value
+            for name, value in normalized.items()
+            if name not in BaseLLMService.INJECTED_TOOL_CONTEXT_KEYS
+            or BaseLLMService._tool_accepts_injected_context(tool, name)
+        }
 
         missing = [] if allow_var_kwargs else [
             param.name
@@ -278,24 +407,45 @@ class BaseLLMService(LLMSharedMixin, LLMService):
         if missing:
             tool_name = getattr(tool, "name", tool.__class__.__name__)
             raise TypeError(
-                f"{tool_name}._run() missing required argument(s): {', '.join(missing)}"
+                BaseLLMService._correctable_argument_error(
+                    tool,
+                    f"{tool_name}._run() missing required argument(s): {', '.join(missing)}",
+                )
             )
 
         if schema is not None:
-            BaseLLMService._clamp_numeric_schema_bounds(schema, normalized)
+            # Validate against schema-declared fields only. Injected context is not
+            # part of the model-facing schema unless the tool declared it.
+            schema_payload = {
+                name: value
+                for name, value in normalized.items()
+                if not schema_fields or name in schema_fields
+            }
+            BaseLLMService._clamp_numeric_schema_bounds(schema, schema_payload)
             try:
                 if hasattr(schema, "model_validate"):
-                    schema.model_validate(normalized)
+                    schema.model_validate(schema_payload)
                 else:
-                    schema.parse_obj(normalized)
+                    schema.parse_obj(schema_payload)
             except Exception as exc:
-                tool_name = getattr(tool, "name", tool.__class__.__name__)
                 detail = str(exc).replace("\n", " ").strip()
                 raise TypeError(
-                    f"Invalid arguments for tool '{tool_name}': {detail}"
+                    BaseLLMService._correctable_argument_error(tool, detail)
                 ) from exc
+            # Keep clamped schema values.
+            for name, value in schema_payload.items():
+                if name in normalized:
+                    normalized[name] = value
 
-        return normalized
+        return BaseLLMService._filter_args_for_tool(tool, normalized)
+
+    @staticmethod
+    def _normalize_tool_kwargs_for_execution(tool, tool_args: dict) -> tuple[dict, str]:
+        """Return ``(safe_args, error_message)``. Error messages are model-correctable."""
+        try:
+            return BaseLLMService._normalize_tool_kwargs(tool, tool_args), ""
+        except TypeError as exc:
+            return {}, str(exc)
 
     @staticmethod
     def _clamp_numeric_schema_bounds(schema, normalized: dict) -> None:
@@ -437,7 +587,15 @@ class BaseLLMService(LLMSharedMixin, LLMService):
                         })
 
                     loop = asyncio.get_running_loop()
-                    safe_tool_args = self._normalize_tool_kwargs(tool, tool_args)
+                    safe_tool_args, arg_error = self._normalize_tool_kwargs_for_execution(tool, tool_args)
+                    if arg_error:
+                        results.append({
+                            "role": "tool",
+                            "tool_call_id": tool_call["id"],
+                            "name": tool_name,
+                            "content": arg_error,
+                        })
+                        continue
                     result = await loop.run_in_executor(
                         None, lambda t=tool, a=safe_tool_args: t._run(**a)
                     )

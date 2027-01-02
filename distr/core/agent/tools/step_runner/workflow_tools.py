@@ -4,6 +4,7 @@ Workflow tools for the agent — CRUD and execution for AutoWorkflow definitions
 
 import json
 import logging
+import re
 from typing import Any, List, Optional, Type
 
 from distr.core.agent.tool_voice_format import voice_then_reference
@@ -260,8 +261,9 @@ def _scheduled_action_reference(items: list[dict[str, Any]]) -> str:
             when = f"daily at {schedule.get('time') or '?'}"
         else:
             when = f"{schedule.get('weekday') or 'weekly'} at {schedule.get('time') or '?'}"
+        kind = item.get("kind") or "desktop_action"
         lines.append(
-            f"- ID {item.get('workflow_id')}: {item.get('title')} — {status}, {when}, "
+            f"- [{kind}] ID {item.get('workflow_id')}: {item.get('title')} — {status}, {when}, "
             f"next_run_at={item.get('next_run_at') or 'none'}"
         )
     return "\n".join(lines)
@@ -489,8 +491,137 @@ class CancelWorkflowRunTool(BaseTool):
 
 
 # --- Get project status (meshes workflow runs + CLI results + ticket board) ---
+_STATUS_FILLER_RE = re.compile(
+    r"\b(?:what(?:'s|\s+is|\s+are)|whats|please|tell\s+me|show\s+me|give\s+me|"
+    r"the|a|an|any|all|current(?:ly)?|right\s+now|at\s+the\s+moment|"
+    r"in\s+flight|in\s+progress|on\s+the\s+go|running|going\s+on|happening|"
+    r"status|progress|update|summary)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_project_name_from_status_text(text: str) -> str:
+    """Pull a project name out of a free-text status question when one is named."""
+    raw = re.sub(r"[?!.,;:]+", " ", str(text or "")).strip()
+    if not raw:
+        return ""
+    named = re.search(
+        r"\b(?:status|progress|update|latest)\s+(?:on|of|for)\s+(?:the\s+)?(.+)$",
+        raw,
+        re.IGNORECASE,
+    )
+    if named:
+        candidate = _STATUS_FILLER_RE.sub(" ", named.group(1))
+        candidate = re.sub(r"\s+", " ", candidate).strip(" -")
+        if candidate and candidate.lower() not in {"project", "work", "job", "jobs"}:
+            return candidate
+    leftover = _STATUS_FILLER_RE.sub(" ", raw)
+    leftover = re.sub(r"\s+", " ", leftover).strip(" -")
+    if leftover and leftover.lower() not in {"project", "work", "job", "jobs", "me"}:
+        # Bare leftovers like "Tensology" after stripping status filler.
+        if len(leftover.split()) <= 4:
+            return leftover
+    return ""
+
+
+def _all_projects_in_progress_summary() -> str:
+    """Concise running/failed/queued summary across every project."""
+    from distr.core.db import get_session
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+
+    running: list[str] = []
+    failed: list[str] = []
+    queued: list[str] = []
+    project_names: list[str] = []
+
+    with get_session() as db:
+        projects = (
+            db.query(Project)
+            .filter(Project.deleted_at.is_(None))
+            .order_by(Project.modified_date.desc())
+            .all()
+        )
+        project_names = [p.name for p in projects if p.name]
+        active_cli = (
+            db.query(AutoWorkflow)
+            .filter(
+                AutoWorkflow.workflow_type.in_(["pi_agent", "project_cli"]),
+                AutoWorkflow.status == "in_progress",
+            )
+            .order_by(AutoWorkflow.modified_date.desc())
+            .limit(12)
+            .all()
+        )
+        for item in active_cli:
+            running.append(f"CLI: {(item.name or 'unnamed')[:120]}")
+        runs = (
+            db.query(AutoWorkflowRun)
+            .filter(AutoWorkflowRun.status.in_(["running", "waiting", "failed", "queued"]))
+            .order_by(AutoWorkflowRun.started_at.desc())
+            .limit(20)
+            .all()
+        )
+        for run in runs:
+            wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == run.workflow_id).first()
+            label = wf.name if wf and wf.name else f"Workflow {run.workflow_id}"
+            line = f"{label} [{run.status}] (run {run.id})"
+            status = str(run.status or "").lower()
+            if status in {"running", "waiting"}:
+                running.append(line)
+            elif status == "failed":
+                failed.append(line)
+            elif status == "queued":
+                queued.append(line)
+
+    try:
+        from distr.core.agent.job_queue import get_agent_job_queue
+
+        for job in get_agent_job_queue().snapshot(limit=20):
+            status = str(job.get("status") or "").lower()
+            title = str(job.get("title") or job.get("job_id") or "job")[:120]
+            line = f"Job: {title} [{status}]"
+            if status == "running":
+                running.append(line)
+            elif status == "queued":
+                queued.append(line)
+            elif status == "failed":
+                failed.append(line)
+    except Exception:
+        logger.debug("get_project_status: job queue snapshot unavailable", exc_info=True)
+
+    sections = ["All projects — in-progress summary"]
+    if project_names:
+        sections.append("Projects: " + ", ".join(project_names[:12]))
+    sections.append("RUNNING:" if running else "RUNNING: none")
+    sections.extend(f"  • {item}" for item in running[:12])
+    sections.append("QUEUED:" if queued else "QUEUED: none")
+    sections.extend(f"  • {item}" for item in queued[:8])
+    sections.append("FAILED:" if failed else "FAILED: none")
+    sections.extend(f"  • {item}" for item in failed[:8])
+    spoken = (
+        "Here is what is in progress across projects. "
+        + (
+            f"{len(running)} running, {len(queued)} queued, {len(failed)} failed."
+            if (running or queued or failed)
+            else "Nothing is running, queued, or recently failed."
+        )
+    )
+    return voice_then_reference(spoken, "\n".join(sections))
+
+
 class GetProjectStatusInput(BaseModel):
-    project_name: str = Field(description="Project name to get status for")
+    project_name: str = Field(
+        default="",
+        description=(
+            "Optional project name. Omit or leave empty to get an all-projects "
+            "summary of running, failed, and queued work."
+        ),
+    )
+    text: str = Field(
+        default="",
+        description="Optional free-text status question, used when project_name is omitted.",
+    )
 
 
 class GetProjectStatusTool(BaseTool):
@@ -499,13 +630,27 @@ class GetProjectStatusTool(BaseTool):
         "Get a comprehensive status update on a project by pulling together: "
         "actively running tasks, latest workflow run results, recent pi agent output, "
         "and ticket board status. Shows what is IN PROGRESS right now first. "
+        "project_name is optional: omit it, or pass the user's free-text question as text, "
+        "to get a concise all-projects summary of running, failed, and queued work. "
         "Use when user asks 'what's the status on X', 'update me on the project', "
         "'what's happening with Tensology', 'how's the project going', "
-        "'what's the latest on X', 'is anything running on X'."
+        "'what's the latest on X', 'is anything running on X', "
+        "'what's in flight', 'what's running', 'what's in progress', 'what's on the go'."
     )
     args_schema: Type[BaseModel] = GetProjectStatusInput
 
-    def _run(self, project_name: str, **kwargs) -> str:
+    def get_triggers(self) -> list[str]:
+        return [
+            "what's in flight",
+            "whats in flight",
+            "what's running",
+            "what's in progress",
+            "what's on the go",
+            "project status",
+            "what is running",
+        ]
+
+    def _run(self, project_name: str = "", text: str = "", **kwargs) -> str:
         try:
             from distr.core.db import get_session
             from distr.core.db.projects import Project
@@ -516,26 +661,23 @@ class GetProjectStatusTool(BaseTool):
             )
 
             sections = []
+            requested_project = (project_name or "").strip()
+            free_text = (text or str(kwargs.get("text") or "")).strip()
+            if not requested_project and free_text:
+                requested_project = _extract_project_name_from_status_text(free_text)
+            if not requested_project:
+                return _all_projects_in_progress_summary()
 
             with get_session() as db:
                 # 1. Find the project
-                requested_project = (project_name or "").strip()
-                if requested_project:
-                    project = db.query(Project).filter(
-                        Project.deleted_at.is_(None),
-                        Project.name.ilike(f"%{requested_project}%"),
-                    ).first()
-                else:
-                    project = (
-                        db.query(Project)
-                        .filter(Project.deleted_at.is_(None), Project.in_use == True)  # noqa: E712 - SQLAlchemy comparison
-                        .order_by(Project.modified_date.desc())
-                        .first()
-                    )
+                project = db.query(Project).filter(
+                    Project.deleted_at.is_(None),
+                    Project.name.ilike(f"%{requested_project}%"),
+                ).first()
                 if not project:
                     return voice_then_reference(
                         "I could not find a project with that name.",
-                        f"Project '{project_name}' not found.",
+                        f"Project '{requested_project}' not found. Retry with a known project name, or omit project_name for an all-projects summary.",
                     )
 
                 project_display_name = project.name or "the active project"
@@ -1273,8 +1415,35 @@ class ScheduledActionTool(BaseTool):
                     "action": _scheduled_action_from_step(step),
                     "next_run_at": wf.next_run_at.isoformat() if wf.next_run_at else None,
                     "last_run_at": wf.last_run_at.isoformat() if wf.last_run_at else None,
+                    "kind": "desktop_action",
                 })
-            return payload
+        try:
+            from distr.core.automation.store import list_automations
+
+            seen_workflow_ids = {item.get("workflow_id") for item in payload if item.get("workflow_id")}
+            for automation in list_automations():
+                status = str(automation.get("status") or "active").strip().lower()
+                if status in {"archived", "deleted", "cancelled", "canceled"}:
+                    continue
+                workflow_id = automation.get("workflow_id")
+                if workflow_id and workflow_id in seen_workflow_ids:
+                    continue
+                schedule = automation.get("schedule") or {}
+                payload.append({
+                    "workflow_id": automation.get("id") or automation.get("record_id"),
+                    "title": automation.get("name") or "Automation",
+                    "description": automation.get("instruction") or "",
+                    "enabled": status == "active",
+                    "schedule": schedule,
+                    "action": {"type": automation.get("automation_type") or "automation"},
+                    "next_run_at": automation.get("next_run_at"),
+                    "last_run_at": automation.get("last_run_at"),
+                    "kind": "automation",
+                    "status": status or "active",
+                })
+        except Exception:
+            logger.debug("scheduled_action list could not load automations", exc_info=True)
+        return payload[: max(1, min(int(limit or 20) + 40, 140))]
 
     def _create(self, spec: dict[str, Any]) -> tuple[int, str]:
         from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep
@@ -1449,15 +1618,18 @@ class ScheduledActionTool(BaseTool):
                 items = self._list_payload(limit=limit)
                 if not items:
                     return voice_then_reference(
-                        "You do not have any scheduled desktop actions saved yet.",
+                        "You do not have any scheduled desktop actions or automations saved yet.",
                         "No scheduled actions found.",
                     )
+                desktop = [item for item in items if item.get("kind") != "automation"]
+                automations = [item for item in items if item.get("kind") == "automation"]
                 names = [str(item.get("title") or "Scheduled action") for item in items[:5]]
                 joined = ", ".join(names[:-1]) + f", and {names[-1]}" if len(names) > 1 else names[0]
-                return voice_then_reference(
-                    f"You have {_cardinal_word(len(items))} scheduled desktop actions: {joined}.",
-                    _scheduled_action_reference(items),
+                spoken = (
+                    f"You have {_cardinal_word(len(desktop))} scheduled desktop action(s) "
+                    f"and {_cardinal_word(len(automations))} automation(s): {joined}."
                 )
+                return voice_then_reference(spoken, _scheduled_action_reference(items))
 
             if operation == "cancel":
                 if workflow_id is None and not (title or "").strip():

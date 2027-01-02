@@ -25,6 +25,7 @@ These tests use Hypothesis to generate inputs and sequences of actions, then che
 | `test_tool_wiring_images_and_errors.py` | Tool loader wiring, turn-attached images, and correct error reporting. |
 | `test_false_success_properties.py` | False-success classification, calendar aliases, clipboard intake, and claim vs receipt mismatches. |
 | `test_claim_effect_*.py` | Everyday claim-versus-effect harness: recording fakes, real tool-loop turns, invariants, metamorphic splits, and a per-capability coverage matrix. Development-cycle tools are excluded. |
+| `test_tool_context_status_and_work_ops.py` | Injected tool-context kwargs, get_project_status free-text inputs, status-versus-flight routing, and reconciled work_ops in-flight views. Pre-push uses a small Hypothesis budget; nightly raises it. |
 
 The live audit of the codebase against the anti-bloat baseline is separate, in `tests/core/test_anti_bloat_ratchet_live.py`, and is marked `slow`.
 

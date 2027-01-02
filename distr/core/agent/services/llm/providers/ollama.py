@@ -1142,7 +1142,18 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                                     break
 
                     user_text = str(last_user_message or "")
-                    args_dict = self._normalize_tool_kwargs(tool, args_dict)
+                    args_dict, arg_error = self._normalize_tool_kwargs_for_execution(tool, args_dict)
+                    if arg_error:
+                        record_tool_execution(
+                            chat_id,
+                            tool_name,
+                            arg_error,
+                            "failed",
+                            event_queue=self.event_queue,
+                            metadata={"arguments": sanitized_tool_arguments(args_dict)},
+                        )
+                        results.append(arg_error)
+                        continue
                     block_reason = tool_execution_block_reason(
                         self, tool_name, args_dict, user_text
                     )
@@ -1201,7 +1212,10 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                         loop = asyncio.get_running_loop()
                         if last_user_message:
                             args_dict["last_user_message"] = last_user_message
-                        args_dict = self._normalize_tool_kwargs(matched, args_dict)
+                        args_dict, arg_error = self._normalize_tool_kwargs_for_execution(matched, args_dict)
+                        if arg_error:
+                            results.append(arg_error)
+                            continue
                         user_text = str(last_user_message or "")
                         block_reason = tool_execution_block_reason(
                             self, matched.name, args_dict, user_text
