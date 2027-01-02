@@ -663,6 +663,7 @@ class AvatarLipSync:
         self._tracks: Dict[str, List[object]] = {}  # track -> list[QPixmap]
         self._accents = {}
         self._blends = {}
+        self._blend_pixels = {}
         self._tracking_clip = ""
         self._idle_clip = False
         self._graph = MouthMotionGraph()
@@ -699,6 +700,7 @@ class AvatarLipSync:
         self._tracks.clear()
         self._accents.clear()
         self._blends.clear()
+        self._blend_pixels.clear()
         self._graph.soft_speech = True
         self._tracker.nose_only = skin_folder == "hayley"
         self._tracker.track_closed_lips = False
@@ -870,14 +872,26 @@ class AvatarLipSync:
         if len(layers) == 1:
             return base
         fmt = QImage.Format.Format_RGBA8888_Premultiplied
-        total = np.zeros(base.width() * base.height() * 4, np.uint32)
+        # Only the current skin's fixed track and accent images are cached.
+        # Reuse their premultiplied pixels across intermediate poses.
+        total = None
         for pm, weight in layers:
             if pm.size() != base.size():
                 return base
-            im = pm.toImage().convertToFormat(fmt)
-            total += np.frombuffer(im.constBits(), np.uint8).astype(np.uint32) * weight
+            source = pm.cacheKey()
+            pixels = self._blend_pixels.get(source)
+            if pixels is None:
+                im = pm.toImage().convertToFormat(fmt)
+                pixels = np.frombuffer(im.constBits(), np.uint8).astype(np.uint32)
+                self._blend_pixels[source] = pixels
+            if total is None:
+                total = pixels * weight
+            else:
+                total += pixels * weight
         scale = 8 * 8 * 28
-        buf = ((total + scale // 2) // scale).astype(np.uint8)
+        total += scale // 2
+        total //= scale
+        buf = total.astype(np.uint8)
         result = QPixmap.fromImage(QImage(
             buf.data, base.width(), base.height(), base.width()*4, fmt
         ).copy())

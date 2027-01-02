@@ -314,6 +314,10 @@ def test_sample_id_resolution_link_harvesting_and_health_serialization(tmp_path:
     )
     assert "_harvested_hrefs" not in payload.get("cues", {})
     assert payload["health"] == {
+        "role": "unknown",
+        "source": "local",
+        "state": "default",
+        "viewport": {"width": 1440, "height": 900},
         "status_code": 200,
         "redirected_to_login": False,
         "console_errors": {"count": 1, "messages": ["TypeError: x is undefined"]},

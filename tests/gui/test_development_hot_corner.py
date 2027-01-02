@@ -774,7 +774,6 @@ def test_quick_action_icons_open_development_areas() -> None:
         "New thread",
         "Incoming",
         "Automations",
-        "Workflows",
         "Terminals",
         "Reports",
     ]
@@ -782,13 +781,23 @@ def test_quick_action_icons_open_development_areas() -> None:
         "/development/new/",
         "/development/incoming/",
         "/development/automations/",
-        "/development/workflows/",
         "/development/terminals/",
         "/development/reports/",
     ]
-    actions = [button.mapTo(panel, button.rect().center()).y() for button in panel.quick_actions.values()]
-    assert actions == sorted(actions)
-    assert actions[-1] < panel.tree.geometry().top()
+    centers = {
+        name: button.mapTo(panel, button.rect().center())
+        for name, button in panel.quick_actions.items()
+    }
+    # New thread sits on its own top row; nav items form a 2x2 grid above the HR divider and tree.
+    assert centers["New thread"].y() < centers["Incoming"].y()
+    assert centers["Incoming"].y() == centers["Automations"].y()
+    assert centers["Incoming"].x() < centers["Automations"].x()
+    assert centers["Terminals"].y() == centers["Reports"].y()
+    assert centers["Terminals"].x() < centers["Reports"].x()
+    assert centers["Incoming"].y() < centers["Terminals"].y()
+    assert panel.nav_divider.isVisible()
+    divider_y = panel.nav_divider.mapTo(panel, panel.nav_divider.rect().center()).y()
+    assert centers["Reports"].y() < divider_y < panel.tree.geometry().top()
     assert panel.quick_actions["Automations"].text().endswith("Automations")
 
     panel.close()

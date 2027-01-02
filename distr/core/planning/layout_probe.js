@@ -140,7 +140,7 @@
     const hint = clean((el.id || '') + ' ' + cls + ' ' + (el.getAttribute('role') || ''), 90);
     if (hint) rec.hint = hint;
     if (tag === 'li') rec.li = 1;
-    if (options.outline) {
+    if (options?.outline) {
       // Only a fixed UI vocabulary leaves the page. Record line geometry, never arbitrary copy.
       const safe = s => /^(home|about us|contact us|my orders|orders|order details|order history|my basket|shopping basket|basket|cart|shopping cart|search( for products| by categories| orders)?|categories|all categories|products|account|my account|my profile|email|email address|password|forgot password\??|log ?in|sign in|register|sign up|next|checkout|order summary|order number|quantity|product|unit price|total price|total|date|status|reference|sku|add to (basket|cart)|close|colour|color|size|pack|packaging|kraft gift box|kraft box|your basket is empty|continue shopping|place order|accept all|reject non-essential|menu|blog|support|contact|name|phone|first name|last name|submit|send|privacy policy|terms and conditions|pdf|per page|no orders yet|browse products)$/i.test(s) ? s : '';
       rec.label = safe(rec.lab || rec.txt || rec.alt || '');

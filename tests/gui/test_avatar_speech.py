@@ -115,7 +115,10 @@ def _check_widget(app):
     widget.load_model(str(ROOT / "3d-character" / "character.glb"))
     try:
         assert widget._parts
+        assert any(part.rigid_joint is not None for part in widget._parts)
+        assert any(part.rigid_joint is None for part in widget._parts)
         widget.set_hook_state("talking")
+        assert widget._timer.interval() == 20
         widget.schedule_phones(10., PHONES)
         weights = [widget._compute_morph_weights(t, .033) for t in (10.08, 10.3, 10.5, 10.7)]
         assert weights[0].get("jawOpen", 0.) == 0.
@@ -125,5 +128,7 @@ def _check_widget(app):
         widget.reset_audio()
         assert not widget._speech._phones
         assert widget.render_rgba_array(112, 11.)[:, :, 3].any()
+        widget.set_hook_state("idle")
+        assert widget._timer.interval() == 33
     finally:
         widget.stop()

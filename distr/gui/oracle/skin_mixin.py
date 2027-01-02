@@ -656,6 +656,9 @@ class OracleSkinMixin:
         extract_size = int(self.content_size * max(image_scale, 1.0))
         logger.info("_play_animation: anim=%s content_size=%d image_scale=%.2f extract_size=%d dpr=%.2f",
                      response.animation, self.content_size, image_scale, extract_size, self.devicePixelRatioF())
+        # Detach the outgoing clip before changing size or DPR. Resizing it
+        # in place would leave lower-resolution frames under its old cache key.
+        self._animation_player.stop()
         self._animation_player.set_size(extract_size, extract_size)
         self._animation_player.set_device_pixel_ratio(self.devicePixelRatioF())
         self._animation_player.load(

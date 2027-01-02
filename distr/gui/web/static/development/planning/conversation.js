@@ -2536,8 +2536,9 @@ export function createPlanConversation(host, root) {
                         || window.confirm('Discard unsaved Pencil changes?');
                     function returnToMap() {
                         if (!mayLeaveEditor()) return;
-                        delete session.openPage[item.id];
-                        renderArtifacts(session);
+                        session.ifaceReturnScreen = session.openPage[item.id];
+                        if (session.ifaceSel) delete session.ifaceSel[item.id]; delete session.openPage[item.id];
+                        renderArtifacts(session); session.ifaceReturnScreen = null;
                     }
                     toolbar.querySelector('[data-iface-back]')?.addEventListener('click', () => returnToMap());
                     toolbar.querySelectorAll('[data-layer]').forEach(button => {
@@ -4982,9 +4983,8 @@ export function createPlanConversation(host, root) {
                 }
             } : null,
             view: session.ifaceView[cameraKey] || null, selectedKey: session.ifaceSel[viewKey] || null,
-            focusKey: session.ifaceFocusKey || null,
-            pinned: scoped ? {} : session.ifaceLayout || {},
-            notes: session.ifaceNotes || [],
+            focusKey: session.ifaceFocusKey || (session.ifaceReturnScreen && model.nodes.find(node => node.screenId === session.ifaceReturnScreen)?.key) || null,
+            pinned: scoped ? {} : session.ifaceLayout || {}, notes: session.ifaceNotes || [],
             frames: sidecar.frames || [],
             layoutMode: (session.ifaceLayoutMode ||= {})[viewKey] || 'auto',
             onLayoutModeChange: (mode) => { (session.ifaceLayoutMode ||= {})[viewKey] = mode; },

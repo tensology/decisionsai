@@ -1266,7 +1266,8 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
     .plan-conversation-empty { min-height: 0; padding: 8px; }
     .plan-composer-wrap { padding: 8px 12px 12px; }
     .plan-assets { max-height: 100px; }
-    .plan-detail-body:has(.iface-canvas) { grid-template-rows: minmax(424px, 1.2fr) minmax(var(--plan-chat-min-height), .8fr); }
+    .plan-detail-body:has(.iface-canvas) { grid-template-rows: minmax(524px, 1.2fr) minmax(var(--plan-chat-min-height), .8fr); }
+    .plan-detail-body:has(.plan-pen-inline-host) { grid-template-rows: minmax(760px, 1.2fr) minmax(var(--plan-chat-min-height), .8fr); }
     /* Keep canvas controls above attachments; the existing body scroll reaches chat below. */
     .plan-detail-body:has(.plan-assets > *) { grid-template-rows: minmax(440px, 1.2fr) minmax(var(--plan-chat-min-height), 1fr); }
     .plan-detail-body:has(.iface-canvas):has(.plan-assets > *) { grid-template-rows: minmax(476px, 1.2fr) minmax(var(--plan-chat-min-height), 1fr); }
@@ -2040,7 +2041,7 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
 .iface-node:hover { border-color: color-mix(in srgb, var(--studio-accent) 55%, var(--studio-line)); }
 .iface-node:focus-visible { outline: 2px solid var(--segment-active-color, var(--studio-accent)); outline-offset: 2px; }
 .iface-node.selected { border-color: var(--studio-accent); box-shadow: 0 0 0 1px var(--studio-accent), 0 4px 14px rgba(0,0,0,.25); }
-.iface-node[data-page-state="changed"] { box-shadow: 0 0 0 1px #e2b000, 0 0 16px rgba(240, 180, 76, .7); }
+.iface-node[data-page-state="changed"] { box-shadow: 0 0 0 1px #b68b26; }
 .iface-node[data-page-state="changed"].selected { box-shadow: 0 0 0 1px var(--studio-accent), 0 0 16px rgba(240, 180, 76, .7); }
 .iface-node[data-page-state="deleted"] { opacity: .6; }
 .iface-node.iface-dragging { cursor: grabbing; z-index: 5; }
@@ -4632,19 +4633,21 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .iface-group-tab[data-color="amber"] .iface-group-dot { background: #f59e0b; }
 .iface-group-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .iface-group-fold { font-size: 10px; opacity: 0.7; }
+.iface-quick-add[hidden] { display: none; }
 .iface-quick-add { position: absolute; z-index: 20; min-width: 210px; padding: 6px; border-radius: 10px; background: var(--studio-panel, #1b2140); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48); display: flex; flex-direction: column; gap: 2px; }
 .iface-quick-add-item { appearance: none; border: 0; background: transparent; color: var(--studio-text, #ececf1); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; text-align: left; }
 .iface-quick-add-item:hover, .iface-quick-add-item:focus-visible { background: var(--studio-raised-2, #28315e); outline: none; }
 .iface-quick-add-item kbd { font-size: 11px; color: var(--studio-muted, #a5acc5); font-family: var(--studio-mono, monospace); }
+.iface-canvas[data-altitude="flows"]:not(.iface-presenting) .iface-mobile-branch-wrap:not([hidden]) { display: block; }
 .iface-mobile-branch-wrap { display: none; position: absolute; top: 8px; left: 8px; z-index: 7; }
-.iface-mobile-branch { background: var(--studio-panel, #1b2140); color: var(--studio-text, #ececf1); border: 1px solid var(--studio-line, rgba(255, 255, 255, 0.2)); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.iface-mobile-branch { width: 156px; min-height: 36px; background: var(--studio-panel, #1b2140); color: var(--studio-text, #ececf1); border: 1px solid var(--studio-line, rgba(255, 255, 255, 0.2)); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 .iface-canvas .erd-dock-left { max-width: calc(100% - 262px); overflow-x: auto; scrollbar-width: none; }
 .iface-canvas .erd-dock-left::-webkit-scrollbar { display: none; }
 @media (max-width: 900px) {
     .iface-canvas .iface-dock .iface-map-status { order: -1; }
 }
 @media (max-width: 640px) {
-    .iface-mobile-branch-wrap:not([hidden]) { display: block; }
+    .iface-canvas:not(.iface-strip) .iface-mobile-branch { min-height: 40px; }
     .iface-group-tabs { display: none; }
     .iface-canvas .erd-dock-left { max-width: calc(100% - 24px); bottom: 52px; }
     .iface-canvas .erd-dock-right { max-width: calc(100% - 24px); }

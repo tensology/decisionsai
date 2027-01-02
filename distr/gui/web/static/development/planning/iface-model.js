@@ -212,26 +212,21 @@ export function captureFor(captures, node = {}, screenKey = '') {
     const pages = captures.pages || {};
     const byRoute = captures.byRoute || {};
     const route = normalizePageRoute(node.route || node.declared_route || '');
+    // A list is not a detail preview. Match dynamic samples by stable screen
+    // identity and the entire path, without falling back to a parent route.
     const keys = [node.sitemapId, screenKey, node.screenKey, node.id];
-    for (const key of keys) {
-        if (key && pages[key]?.image) return pages[key];
-    }
-    if (route && byRoute[route]?.image) return byRoute[route];
-    // /admin/ and /admin, and /shop/orders/:id vs /shop/orders
-    if (route) {
-        const stripped = route.replace(/\/:[^/]+$/, '');
-        if (byRoute[stripped]?.image) return byRoute[stripped];
-        for (const [key, shot] of Object.entries(byRoute)) {
-            if (!shot?.image) continue;
-            const pattern = key.replace(/:[^/]+/g, '[^/]+');
-            if (pattern !== key && new RegExp(`^${pattern}$`).test(route)) return shot;
-            if (key.replace(/\/:[^/]+/g, '') === stripped) return shot;
-        }
-    }
-    for (const key of keys) {
-        if (key && pages[key]) return pages[key];
-    }
-    return byRoute[route] || null;
+    const matches = (shot) => {
+        if (!shot || shot.quarantined || shot.identity?.valid === false) return false;
+        if (!shot.route || !(node.route || node.declared_route)) return true;
+        const actual = normalizePageRoute(shot.route);
+        if (route === actual) return true;
+        const parts = route.split('/'), values = actual.split('/');
+        if (parts.at(-1) === '*') parts.pop();
+        else if (parts.length !== values.length) return false;
+        return parts.every((part, i) => part.startsWith(':') ? Boolean(values[i]) : part === values[i]);
+    };
+    const candidates = [...keys.filter(Boolean).map(key => pages[key]), byRoute[route]].filter(matches);
+    return candidates.find(shot => shot.image) || candidates[0] || null;
 }
 
 const AJAX = /\/(ajax|api)(\/|$)|xhr|\.json$/i;
@@ -1041,6 +1036,8 @@ function applyPinned(model, layout, pinned) {
     const pins = pinned && typeof pinned === 'object' ? pinned : {};
     // A pin saved against an older, taller layout or a different lane would stretch or clutter the map.
     const maxX = (layout.width || 0) + NODE.w * 2, maxY = (layout.height || 0) + NODE.h * 2;
+    const pinnedNodes = new Set();
+    const vacancies = [];
     const laneById = new Map((layout.lanes || []).map((lane) => [lane.id, lane]));
     for (const node of model.nodes) {
         const pin = pins[node.screenKey] || pins[node.key];
@@ -1049,13 +1046,37 @@ function applyPinned(model, layout, pinned) {
         if (layout.large && (px > maxX || py > maxY || px < -NODE.w || py < -NODE.h)) continue;
         const lane = laneById.get(node.lane);
         if (lane && (py < lane.y || py + node.h > lane.y + lane.h + 24)) continue;
+        if (layout.focus === 'tree') {
+            pinnedNodes.add(node);
+            vacancies.push({ x: node.x, y: node.y, w: node.w, h: node.h });
+        }
         node.x = px;
         node.y = py;
         node.pinned = true;
         layout.width = Math.max(layout.width, node.x + node.w);
         layout.height = Math.max(layout.height, node.y + node.h);
     }
-    for (const lane of layout.lanes || []) lane.w = layout.width + 28;
+    // Preserve intentional pins. Give displaced cards the nearest usable free
+    // slot in their own section, without persisting an automatic move as a pin.
+    if (pinnedNodes.size) {
+        const visible = model.nodes.filter(n => !layout.hiddenKeys?.has(n.key));
+        const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x &&
+            a.y < b.y + b.h && a.y + a.h > b.y;
+        for (const node of visible) {
+            if (pinnedNodes.has(node) || ![...pinnedNodes].some(pin => overlaps(node, pin))) continue;
+            const section = layout.lanes.find(l => node.x >= l.x && node.x < l.x + l.w &&
+                node.y >= l.y && node.y < l.y + l.h);
+            if (!section) continue;
+            const free = slot => !visible.some(other => other !== node && overlaps(slot, other));
+            const slots = vacancies.filter(v => v.x >= section.x && v.x + node.w <= section.x + section.w &&
+                v.y >= section.y && v.y + node.h <= section.y + section.h && v.w >= node.w && v.h >= node.h && free(v));
+            const distance = v => Math.abs(v.x - node.x) + Math.abs(v.y - node.y);
+            const slot = slots.sort((a, b) => distance(a) - distance(b))[0];
+            if (slot) { node.x = slot.x; node.y = slot.y; }
+        }
+    }
+    // Sectioned trees have independent horizontal bounds. Only stacked lanes span the canvas.
+    if (layout.focus !== 'tree') for (const lane of layout.lanes || []) lane.w = layout.width + 28;
     return layout;
 }
 

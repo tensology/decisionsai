@@ -140,3 +140,20 @@ def test_a_sticky_header_still_takes_up_room_so_nothing_below_it_is_pushed_down(
     assert "mar=\"100 0 0 0\"" not in sticky
     fixed = "\n".join(lp.layout_to_lines({"desktop": _sticky_page("fixed"), "mobile": _sticky_page("fixed")}, title="S", route="/"))
     assert "mar=\"100 0 0 0\"" in fixed          # a fixed header leaves the flow, so the page below must be spaced down
+
+
+def test_browser_probe_accepts_null_options_on_both_viewports():
+    """Playwright passes null when evaluate has no argument."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport=dict(lp.DESKTOP))
+            page.set_content('<main><h1>Account</h1><a href="/orders">Orders</a></main>')
+            result = lp.read_page(page)
+            for tier in ('desktop', 'mobile'):
+                assert result[tier]['records']
+            assert lp.stored_layouts(result, route='/account')
+        finally:
+            browser.close()

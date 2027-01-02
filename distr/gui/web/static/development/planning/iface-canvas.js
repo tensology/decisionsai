@@ -149,7 +149,7 @@ export function createIfaceCanvas(opts) {
             ${stripMode ? '' : `<button type="button" class="erd-dock-button erd-dock-wide" data-iface="tidy" aria-label="Tidy layout" title="Reset dragged cards to organized bands">${icon('M2.5 3.5h4.5v4H2.5zM9 3.5h4.5v4H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z')}<span class="erd-dock-label erd-dock-label-keep">Tidy</span></button>`}
         </div>
         ${stripMode ? '' : `<nav class="iface-group-tabs" aria-label="Journey groups" hidden></nav>
-        <div class="iface-mobile-branch-wrap" hidden><label class="sr-only" for="iface-branch-select">Focus branch</label><select id="iface-branch-select" class="iface-mobile-branch" aria-label="Focus branch"></select></div>
+        <div class="iface-mobile-branch-wrap" hidden><label class="sr-only" for="iface-branch-select">Jump to page</label><select id="iface-branch-select" class="iface-mobile-branch" aria-label="Jump to page"></select></div>
         <div class="iface-quick-add" role="menu" aria-label="Quick add" hidden></div>
         <div class="iface-minimap" aria-label="${isStoryboard ? 'Storyboard' : 'Sitemap'} minimap" title="Click or drag to pan"><canvas width="180" height="112"></canvas></div>`}
         <aside class="erd-panel iface-panel" aria-label="${isStoryboard ? 'Shot' : 'Page'} details" hidden></aside>
@@ -630,6 +630,8 @@ export function createIfaceCanvas(opts) {
     function placeEdgeLabels() {
         if (labelsPlaced || !el.isConnected) return;
         const occupied = model.nodes.map((n) => ({ x: n.x - 4, y: n.y - 4, width: n.w + 8, height: n.h + 8 }));
+        // Reserve the heading strip, including counts and capture status.
+        for (const lane of layout.lanes) occupied.push({ x: lane.x, y: lane.y - 4, width: lane.w, height: 36 });
         const overlaps = (a, b) => a.x < b.x + b.width + 4 && a.x + a.width + 4 > b.x && a.y < b.y + b.height + 4 && a.y + a.height + 4 > b.y;
         for (const text of lines.querySelectorAll('.iface-edge text')) {
             const path = text.parentElement.querySelector('path');
@@ -839,12 +841,15 @@ export function createIfaceCanvas(opts) {
         const vh = readableHeight();
         const pad = 24;
         // A frame strip opens at readable size from the first frame; it scrolls sideways when it is wider than the view.
-        const zoom = layout.strip ? 1 : Math.min(1, Math.max(layout.large ? 0.82 : 0.55, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)));
+        const floor = layout.large ? 0.82 : layout.focus === 'tree' ? (vw > 680 ? 0.73 : 0.82) : 0.55;
+        const zoom = layout.strip ? 1 : Math.min(1, Math.max(floor, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)));
         let x = (b.w * zoom + pad * 2 <= vw)
             ? (vw - b.w * zoom) / 2 - b.x * zoom
             : pad - b.x * zoom;
         let y = layout.strip ? stripCenterY(zoom, b) : Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
-        if (!layout.strip && b.h * zoom > vh - pad * 2 && model.nodes.length) {
+        const sectioned = layout.focus === 'tree' && layout.lanes?.length;
+        if (sectioned) y = (mobileBranchWrap?.offsetHeight ? 54 : pad) - Math.min(...layout.lanes.map(l => l.y)) * zoom;
+        if (!sectioned && !layout.strip && b.h * zoom > vh - pad * 2 && model.nodes.length) {
             // Tall horizontal trees center their root/leftmost spine vertically, so opening at y=0
             // shows empty canvas above Home. Frame the root or leftmost node at vertical center instead.
             const anchor = (layout.rootKey && model.byKey.get(layout.rootKey))
@@ -1399,6 +1404,7 @@ export function createIfaceCanvas(opts) {
         layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode, mode: layoutMode, altitude, collapsed: collapsedKeys });
         el.dataset.altitude = altitude;
         lanesEl.innerHTML = renderLanesHtml();
+        syncBranches();
         syncTreeVisibility();
         for (const node of model.nodes) placeCard(node);
         rebuildSpatialGrid();
@@ -2100,30 +2106,59 @@ export function createIfaceCanvas(opts) {
         writePref('decisions.iface.snapGrid', snapGrid);
         e.currentTarget.setAttribute('aria-pressed', String(snapGrid));
     });
-    if (mobileBranchWrap && mobileBranchSelect && !stripMode) {
-        const branches = [...new Set(model.nodes.map((n) => n.branch).filter(Boolean))];
-        if (branches.length > 1) {
-            mobileBranchSelect.innerHTML = `<option value="">All branches (${model.nodes.length})</option>` + branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
-            mobileBranchWrap.hidden = false;
-            mobileBranchSelect.addEventListener('change', () => {
-                const chosen = mobileBranchSelect.value;
-                if (!chosen) { fit(); return; }
-                const targets = model.nodes.filter((n) => n.branch === chosen || n.route === '/');
-                if (!targets.length) return;
-                const minX = Math.min(...targets.map((n) => n.x));
-                const minY = Math.min(...targets.map((n) => n.y));
-                const maxX = Math.max(...targets.map((n) => n.x + n.w));
-                const maxY = Math.max(...targets.map((n) => n.y + n.h));
-                const vw = viewport.clientWidth || 390, vh = readableHeight();
-                const zoom = Math.max(MIN_ZOOM, Math.min(1, Math.min((vw - 32) / Math.max(maxX - minX, 1), (vh - 64) / Math.max(maxY - minY, 1))));
-                animateViewTo({
-                    x: Math.round((vw - (maxX - minX) * zoom) / 2 - minX * zoom),
-                    y: Math.round((vh - (maxY - minY) * zoom) / 2 - minY * zoom),
-                    zoom,
-                }, 240);
-            });
+    // Keep section navigation on the canvas. A wide branch can contain many
+    // columns, so give each visible page a direct keyboard and touch target.
+    function syncBranches() {
+        if (!mobileBranchWrap || !mobileBranchSelect || stripMode) return;
+        const groups = new Map();
+        for (const node of model.nodes) {
+            if (layout.hiddenKeys?.has(node.key)) continue;
+            const name = node.route === '/' ? 'Home' : node.section || node.branch;
+            if (!name) continue;
+            if (!groups.has(name)) groups.set(name, []);
+            groups.get(name).push(node);
         }
+        mobileBranchWrap.hidden = groups.size < 2;
+        const names = [...new Set([...layout.lanes.map(l => l.label), ...groups.keys()])].filter(k => groups.has(k));
+        mobileBranchSelect.innerHTML = '<option value="">Jump to page</option><option value="fit">All branches</option>' +
+            names.map(name => `<option value="section:${esc(name)}">${esc(name)} (${groups.get(name).length})</option>`).join('') +
+            names.map(name => {
+            const entries = groups.get(name).sort((a, b) => a.x - b.x || a.y - b.y);
+            return `<optgroup label="${esc(name)}">${entries.map(n =>
+                `<option value="${esc(n.key)}">${esc(n.label)}</option>`).join('')}</optgroup>`;
+        }).join('');
     }
+    syncBranches();
+    mobileBranchSelect?.addEventListener('change', () => {
+        const value = mobileBranchSelect.value;
+        mobileBranchSelect.value = '';
+        if (!view || !value) return;
+        if (selectedKey || selectedEdge || selectedKeys.size) select(null);
+        if (value === 'fit') { fit(); return; }
+        if (value.startsWith('section:')) {
+            const group = model.nodes.filter(n => !layout.hiddenKeys?.has(n.key) &&
+                (n.route === '/' ? 'Home' : n.section || n.branch) === value.slice(8));
+            if (!group.length) return;
+            const x = Math.min(...group.map(n => n.x)), y = Math.min(...group.map(n => n.y));
+            const w = Math.max(...group.map(n => n.x + n.w)) - x;
+            const h = Math.max(...group.map(n => n.y + n.h)) - y;
+            const zoom = Math.max(MIN_ZOOM, Math.min(1, (viewport.clientWidth - 36) / w, (readableHeight() - 72) / h));
+            fitted = null;
+            animateViewTo({ x: viewport.clientWidth / 2 - (x + w / 2) * zoom,
+                y: (readableHeight() + 50) / 2 - (y + h / 2) * zoom, zoom }, 240);
+            return;
+        }
+        const target = model.byKey.get(value);
+        if (!target) return;
+        const zoom = Math.max(1, view.zoom);
+        const top = mobileBranchWrap.offsetHeight + 12;
+        view = { zoom, x: viewport.clientWidth / 2 - (target.x + target.w / 2) * zoom,
+            y: (readableHeight() + top) / 2 - (target.y + target.h / 2) * zoom };
+        fitted = null;
+        applyView();
+        setActivePage(target.key);
+        byKeyEl.get(target.key)?.focus({ preventScroll: true });
+    });
 
     // ---- docks & contextual multi-bar -------------------------------------------------
     const edgeStyles = ['auto', 'orthogonal', 'curved'];

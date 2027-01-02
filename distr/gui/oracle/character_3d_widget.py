@@ -283,6 +283,17 @@ class _MeshPart:
     knit: bool
     tint: np.ndarray
     is_head: bool = False
+    rigid_joint: Optional[int] = None
+
+    def __post_init__(self):
+        # Rigid pieces such as hair share a single joint across all vertices.
+        if self.weights is None or self.joints is None or not len(self.weights):
+            return
+        active = self.weights != 0
+        if np.all(active.sum(axis=1) == 1) and np.all(self.weights[active] == 1):
+            joints = self.joints[active]
+            if np.all(joints == joints[0]):
+                self.rigid_joint = int(joints[0])
 
 
 def _read_accessor(gltf: dict, blob: bytes, acc_idx: int) -> np.ndarray:
@@ -443,7 +454,9 @@ def _load_glb_assets(glb_path: str) -> Tuple[List[_MeshPart], Optional[_Skeleton
             for ti, targ in enumerate(prim.get("targets") or []):
                 tname = target_names[ti] if ti < len(target_names) else ""
                 if tname in _ACTIVE_MORPHS and "POSITION" in targ:
-                    morph_deltas[tname] = _read_accessor(gltf, blob, targ["POSITION"]).astype(np.float32)
+                    delta = _read_accessor(gltf, blob, targ["POSITION"]).astype(np.float32)
+                    if np.any(delta):
+                        morph_deltas[tname] = delta
 
             if is_head and "head" in lower_name:
                 head_bounds.append(pos)
@@ -565,7 +578,8 @@ class Character3DWidget(QWidget):
 
         self._frame_image: Optional[QImage] = None
         self._timer = QTimer(self)
-        self._timer.setInterval(33)  # ~30 FPS
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._on_tick)
 
     def load_model(self, glb_path: str) -> None:
@@ -603,6 +617,7 @@ class Character3DWidget(QWidget):
             normalized = "idle"
         if normalized != self._hook_state:
             self._hook_state = normalized
+            self._timer.setInterval(20 if normalized in ("talking", "tts_response") else 33)
             self._hook_changed_at = time.monotonic()
             if normalized not in ("talking", "tts_response"):
                 self.reset_audio()
@@ -875,7 +890,11 @@ class Character3DWidget(QWidget):
                         pos += delta * w
 
             nrm = part.normals
-            if skin_mats is not None and part.joints is not None and part.weights is not None:
+            if skin_mats is not None and part.rigid_joint is not None:
+                transform = skin_mats[part.rigid_joint]
+                p_world = pos @ transform[:3, :3].T + transform[:3, 3]
+                n_world = nrm @ transform[:3, :3].T
+            elif skin_mats is not None and part.joints is not None and part.weights is not None:
                 # Vectorized 4-bone Linear Blend Skinning
                 j = part.joints
                 w = part.weights

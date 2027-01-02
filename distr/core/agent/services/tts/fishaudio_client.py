@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 FISHAUDIO_API = "https://api.fish.audio"
 FISHAUDIO_TTS_LIVE = "wss://api.fish.audio/v1/tts/live"
 _TTS_TIMEOUT = 45.0
+_LIVE_REPLY_FIRST_AUDIO_TIMEOUT = 8.0
 _LIVE_REPLY_IDLE_TIMEOUT = 20.0
 _LIVE_REPLY_CHUNK_LENGTH = 100
 _LIST_TIMEOUT = 15.0
@@ -154,6 +155,7 @@ def _connect_pcm_socket(api_key: str, model: str | None, *, live_reply: bool):
             "model": resolve_fishaudio_tts_model(model),
         },
         max_size=None,
+        ping_interval=None,
         open_timeout=_TTS_TIMEOUT,
         close_timeout=5,
         **({"compression": None} if live_reply else {}),
@@ -213,19 +215,29 @@ async def iter_pcm_audio(
 
         async with asyncio.timeout(None) as idle_timeout:
             loop = asyncio.get_running_loop()
+            input_done = not live_reply
+            got_first_audio = False
 
             async def send_reply():
+                nonlocal input_done
                 try:
                     first_chunk = True
                     pending_text = False
                     async for chunk in text:
                         await send("text", text=chunk)
                         pending_text = True
-                        # Give a short opening line to the synthesizer right away.
-                        if first_chunk and len(chunk) < _LIVE_REPLY_CHUNK_LENGTH:
+                        stripped = str(chunk or "").strip()
+                        should_flush = (
+                            (first_chunk and len(chunk) < _LIVE_REPLY_CHUNK_LENGTH)
+                            or stripped.endswith((".", "!", "?", ":", "\n"))
+                        )
+                        if should_flush:
                             await send("flush")
                             pending_text = False
+                        if first_chunk and not got_first_audio:
+                            idle_timeout.reschedule(loop.time() + _LIVE_REPLY_FIRST_AUDIO_TIMEOUT)
                         first_chunk = False
+                    input_done = True
                     idle_timeout.reschedule(loop.time() + _LIVE_REPLY_IDLE_TIMEOUT)
                     await end_input(flush=pending_text)
                 except Exception:
@@ -235,7 +247,7 @@ async def iter_pcm_audio(
             sender = asyncio.create_task(send_reply()) if live_reply else None
             try:
                 async for raw in ws:
-                    if idle_timeout.when() is not None:
+                    if input_done:
                         idle_timeout.reschedule(loop.time() + _LIVE_REPLY_IDLE_TIMEOUT)
                     if not isinstance(raw, (bytes, bytearray, memoryview)):
                         continue
@@ -246,12 +258,16 @@ async def iter_pcm_audio(
                     if event == "audio":
                         audio = msg.get("audio")
                         if isinstance(audio, (bytes, bytearray, memoryview)) and audio:
+                            if not got_first_audio:
+                                got_first_audio = True
+                                if not input_done:
+                                    idle_timeout.reschedule(None)
                             yield bytes(audio)
                     elif event == "finish":
                         if msg.get("reason") == "error":
                             raise ValueError(str(msg.get("message") or "Fish Audio live TTS failed"))
                         if sender is not None:
-                            if idle_timeout.when() is None:
+                            if not input_done:
                                 raise ValueError("Fish Audio finished before receiving the full reply")
                             await sender
                         return

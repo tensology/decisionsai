@@ -127,3 +127,29 @@ def test_transports_report_vpio_rate_for_the_tap():
 
     assert seen, "tap was never fed"
     assert seen[0][1] == VPIO_SAMPLE_RATE
+
+
+def test_elevenlabs_pcm_drives_avatar_levels_without_phone_timing():
+    from types import SimpleNamespace
+    from distr.core.agent.services.tts.elevenlabs import ElevenLabsTTSService
+    from distr.gui.oracle.lip_sync import MouthMotionGraph
+
+    service = SimpleNamespace(_speech_volume=1.0, _frame_id_counter=0)
+    frame = ElevenLabsTTSService._pcm_frame(service, _sine_pcm(.3, 24000))
+    transport = _VpioTransport()
+    writer = MacOsVpioOutputTransport(transport)
+    asyncio.run(writer._write(frame))
+    writer._level_tap.flush()
+    events = transport._event_queue.captured
+    assert not any(name == "tts_phones" for name, _ in events)
+    batches = [payload for name, payload in events if name == "tts_level"]
+    now = batches[0]["play_at"]
+    graph = MouthMotionGraph(clock=lambda: now)
+    for batch in batches:
+        graph.push_levels(batch["levels"], bands=batch.get("bands"),
+                          hop_ms=batch["hop_ms"], play_at=batch["play_at"])
+    apertures = []
+    for _ in range(20):
+        now += .01
+        apertures.append(graph.advance().openness)
+    assert max(apertures) > .1

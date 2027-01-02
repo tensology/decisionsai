@@ -251,3 +251,29 @@ def test_speech_gesture_settles_once_and_can_be_interrupted(app, monkeypatch, in
         player._advance()
     assert finished == [endpoint]
     assert not player._timer.isActive()
+
+
+def test_idle_cache_retains_native_size_after_resize_round_trip(app, monkeypatch, tmp_path):
+    from distr.gui.oracle import skin_mixin
+
+    monkeypatch.setattr(skin_mixin, "AVATARS_DIR", str(tmp_path))
+    (tmp_path / "idle.webm").touch()
+    monkeypatch.setattr(webm, "_extract_frames_imageio",
+                        lambda path, prepare_frame: ([prepare_frame(image())], 24))
+    player = AnimationPlayer()
+    window = SimpleNamespace(
+        _skin_config=SimpleNamespace(type="avatar", rendering=None),
+        _skin_folder="", _webm_view=None, _animation_player=player,
+        gif_label=SimpleNamespace(show=lambda: None), _stop_legacy_movie=lambda: None,
+        devicePixelRatioF=lambda: 1.0,
+    )
+    try:
+        for size in (240, 112, 240):
+            window.content_size = size
+            skin_mixin.OracleSkinMixin._play_animation(
+                window, SimpleNamespace(animation="idle.webm", playback="loop")
+            )
+            wait_for(app, lambda: player._webm_player._decode_task is None)
+            assert player._webm_player._frames[0].width() == size
+    finally:
+        player.stop()

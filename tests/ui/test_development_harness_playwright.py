@@ -1983,18 +1983,34 @@ def test_sidebar_hover_highlights_the_complete_row_without_boxing_the_add_action
     page.goto(TEST_BASE_URL + "/development/automations/", wait_until="domcontentloaded")
 
     group = page.locator("#sidebar-rules-toggle").locator("..")
-    add_button = page.locator("#sidebar-rule-add")
+    expect(page.locator("#sidebar-rule-add")).to_have_count(0)
     page.locator("#sidebar-rules-toggle").hover()
 
     assert group.evaluate("node => getComputedStyle(node).backgroundColor") != "rgba(0, 0, 0, 0)"
     assert page.locator("#sidebar-rules-toggle").evaluate(
         "node => getComputedStyle(node).backgroundColor"
     ) == "rgba(0, 0, 0, 0)"
-    assert add_button.evaluate("node => getComputedStyle(node).backgroundColor") == "rgba(0, 0, 0, 0)"
-
-    add_button.hover()
-    assert group.evaluate("node => getComputedStyle(node).backgroundColor") != "rgba(0, 0, 0, 0)"
-    assert add_button.evaluate("node => getComputedStyle(node).backgroundColor") == "rgba(0, 0, 0, 0)"
+    # Verify 2x2 single-row nav items and bottom divider line.
+    metrics = page.evaluate("""() => {
+        const grid = document.querySelector('.sidebar-nav-grid');
+        const rows = ['#sidebar-incoming-toggle', '#sidebar-rules-toggle', '#sidebar-terminals-toggle', '#sidebar-reports-toggle']
+            .map(sel => {
+                const btn = document.querySelector(sel);
+                const icon = btn.querySelector('.sidebar-nav-icon').getBoundingClientRect();
+                const label = btn.querySelector('.sidebar-nav-label').getBoundingClientRect();
+                const box = btn.getBoundingClientRect();
+                return { sel, x: box.x, y: box.y, h: box.height, iconY: icon.y + icon.height / 2, labelY: label.y + label.height / 2, iconLeft: icon.x, labelLeft: label.x };
+            });
+        return { borderBottomWidth: getComputedStyle(grid).borderBottomWidth, rows };
+    }""")
+    assert metrics["borderBottomWidth"] == "1px"
+    r0, r1, r2, r3 = metrics["rows"]
+    assert abs(r0["y"] - r1["y"]) < 2 and r0["x"] < r1["x"]
+    assert abs(r2["y"] - r3["y"]) < 2 and r2["x"] < r3["x"]
+    assert r0["y"] < r2["y"]
+    for r in metrics["rows"]:
+        assert abs(r["iconY"] - r["labelY"]) < 3
+        assert r["iconLeft"] < r["labelLeft"]
     page.screenshot(path="/private/tmp/development-sidebar-full-row-hover.png", full_page=True)
 
 

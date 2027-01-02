@@ -453,3 +453,29 @@ def test_jack_reanchors_to_active_gesture_and_ignores_preloads():
     dx, dy = ctrl._tracker.offset_for_pixmap(nod, cfg.lip_sync.anchor_x, cfg.lip_sync.anchor_y)
     assert abs(dx * 256) < 1
     assert 4 < dy * 256 < 7
+
+
+@pytest.mark.parametrize("skin", [
+    "anime-heroine", "eric", "hayley", "headphone-llama", "jack", "kung-fu-fighter",
+    "layla", "ninja", "potato", "rusty", "superhero", "tarzan",
+])
+def test_reuses_source_pixels_without_mutating_or_leaking_them(skin):
+    from PySide6.QtGui import QGuiApplication
+    from distr.core.skin_discovery import get_skin_by_name
+    from distr.gui.oracle.lip_sync import LipSyncState
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    assert app
+    _, cfg = get_skin_by_name("assets/avatars", skin)
+    ctrl = AvatarLipSync()
+    ctrl.configure(skin, cfg.lip_sync, "assets/avatars")
+    pose = LipSyncState(openness=.51, width=.25)
+    expected = ctrl._mouth_pixmap(pose).toImage()
+    sources = dict(ctrl._blend_pixels)
+    assert sources
+    ctrl._mouth_pixmap(LipSyncState(openness=.51, width=.5))
+    ctrl._blends.clear()
+    assert ctrl._mouth_pixmap(pose).toImage() == expected
+    assert all(ctrl._blend_pixels[k] is original for k, original in sources.items())
+    ctrl.configure("oracle", None, "assets/avatars")
+    assert not ctrl._blend_pixels

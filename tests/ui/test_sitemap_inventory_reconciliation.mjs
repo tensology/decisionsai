@@ -103,3 +103,50 @@ test('default sitemap view builds named sections left to right with commerce/acc
     const basket = model.nodes.find((n) => n.route === '/shop/basket');
     assert.ok(basket.unresolvedParentReason);
 });
+
+test('tree sections enclose deep descendants and keep independent widths in the canvas', async () => {
+    const { layoutIface } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
+    const source = ['/', '/shop/basket', '/shop/checkout', '/shop/checkout/gateway',
+        '/shop/checkout/gateway/success', '/shop/checkout/gateway/failed', '/shop/checkout/confirm/:id',
+        '/account/profile', '/shop/orders'].map((route, i) =>
+        `screen "Page ${i}" id=p${i} route="${route}"\n  heading "Page ${i}"`).join('\n');
+    const model = buildIfaceModel({ screens: parseWireframe(source).screens, source });
+    const layout = layoutIface(model);
+    assert.equal(layout.focus, 'tree');
+    for (const node of model.nodes) {
+        const matches = layout.lanes.filter(l => l.x <= node.x && l.y + 34 <= node.y &&
+            l.x + l.w >= node.x + node.w && l.y + l.h >= node.y + node.h);
+        assert.equal(matches.length, 1, node.route);
+    }
+});
+
+test('dynamic samples require a matching screen and cannot inherit another page', async () => {
+    const { captureFor } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
+    const list = { route: '/shop/orders', image: 'list' };
+    const sample = { route: '/shop/orders/ORD-1', image: 'one' };
+    const captures = { byRoute: { '/shop/orders': list }, pages: { detail: sample, old: list } };
+    const node = { route: '/shop/orders/:id' };
+    assert.equal(captureFor(captures, node, 'missing'), null);
+    assert.equal(captureFor(captures, node, 'old'), null);
+    assert.equal(captureFor(captures, node, 'detail'), sample);
+    assert.equal(captureFor(captures, { route: '/shop/orders/:id/help' }, 'detail'), null);
+});
+
+test('a saved pin displaces the automatic card into the vacated section slot on reload', async () => {
+    const { layoutIface } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
+    const source = ['/', '/shop/basket', '/shop/checkout', '/shop/checkout/gateway',
+        '/shop/checkout/gateway/failed', '/gift-vouchers'].map((route, i) =>
+        `screen "Page ${i}" id=p${i} route="${route}"\n  heading "Page ${i}"`).join('\n');
+    const build = () => buildIfaceModel({ screens: parseWireframe(source).screens, source });
+    const baseline = build();
+    layoutIface(baseline);
+    const position = (model, key) => {
+        const { x, y } = model.nodes.find(n => n.screenKey === key);
+        return { x, y };
+    };
+    const pinned = { p4: position(baseline, 'p5') };
+    const model = build();
+    layoutIface(model, { pinned });
+    assert.deepEqual(position(model, 'p4'), pinned.p4);
+    assert.deepEqual(position(model, 'p5'), position(baseline, 'p4'));
+});

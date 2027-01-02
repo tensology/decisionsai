@@ -136,7 +136,8 @@ def test_scoped_plan_reads_and_outline_writes_over_relay(plan_workspace_db, monk
     root = f"/api/workflows/studio/plan-workspaces/{workspace['id']}"
     scope = urlencode({"board_id": board_id, "project_id": project_id})
     responses = []
-    relay = SimpleNamespace(_send_websocket_message=responses.append)
+    relay = TelegramRemoteControlMixin()
+    relay._send_websocket_message = responses.append
 
     def exchange(path, *, include_data_model=False, method="GET", body=None):
         query = scope + ("&include_data_model=true" if include_data_model else "")
@@ -422,7 +423,8 @@ def test_plan_home_lists_sidebar_boards_including_those_without_a_project():
     assert ".plan-home { width: min(1040px, calc(100% - 48px)); margin: 0 auto; padding: 20px 0 32px; height: 100%; overflow: auto; }" in plan_css
     assert ".plan-workspace { padding: 0; overflow: hidden; background: var(--studio-bg); }" in plan_css
     assert 'placeholder="Search plans"' in plan_js
-    assert 'class="plan-loading"' in plan_js
+    assert "loaderHtml('Loading plans...')" in plan_js
+    assert 'class="dui-loader" role="status"' in plan_js
 
 
 def test_opening_development_does_not_write_play_opens_terminals():

@@ -21,7 +21,7 @@ def _node(script: str) -> None:
     assert result.returncode == 0, result.stderr or result.stdout
 
 
-def test_returning_to_project_terminals_reconnects_without_extra_poll_dials():
+def test_returning_to_project_terminals_reattaches_without_extra_poll_dials():
     """Blank panels were a saved sessionKey early-return after closeTerminalViews."""
     _node(r'''
 import assert from 'node:assert/strict';
@@ -64,7 +64,10 @@ class ClassList {
 }
 function makeNode(attrs = {}) {
     return {
-        attrs,
+        attrs, style: {},
+        setAttribute(k,v) { attrs[k] = v; },
+        appendChild(child) { child.parentElement = this; },
+        append(child) { this.appendChild(child); },
         classList: new ClassList(),
         dataset: {},
         clientWidth: 800,
@@ -104,6 +107,8 @@ const elements = {
     'terminal-running-count': { ...makeNode(), textContent: '' },
 };
 globalThis.document = {
+    createElement: () => makeNode(),
+    body: { ...makeNode(), contains(child) { return child.parentElement === this; } },
     querySelector(sel) {
         const id = sel.match(/\[data-terminal-output="([^"]+)"\]/)?.[1];
         return id ? outputs.get(id) || null : null;
@@ -160,19 +165,20 @@ assert.equal(sockets.length, 2, 'an unchanged poll must not dial again');
 context.workspaceMode = 'chat';
 terminals.leave();
 assert.equal(sessionList.dataset.sessionKey, undefined, 'leaving must drop the render key');
-assert.equal(sockets.filter((socket) => socket.closed).length, 2);
-
+assert.equal(sockets.filter((socket) => socket.closed).length, 0, 'parked sockets remain open');
 context.workspaceMode = 'terminals';
 terminals.renderTerminalWorkspace();
-assert.equal(sockets.length, 4, 'returning to the same project reconnects both terminals');
-assert.equal(sockets.filter((socket) => !socket.closed).length, 2);
+assert.equal(sockets.length, 2, 'the pooled terminals are reused');
 terminals.renderTerminalWorkspace();
-assert.equal(sockets.length, 4, 'the reconnect is once per return, not on the following paint');
-
+assert.equal(sockets.length, 2, 'polling must not duplicate a connection');
 await openProject(8);
-assert.equal(sockets.length, 5, 'another project connects only its own running terminal');
-assert.ok(sockets[4].url.includes('proc-c'));
-assert.equal(sockets.filter((socket) => socket.closed).length, 4);
+assert.equal(sockets.length, 3, 'only the newly opened terminal connects');
+assert.ok(sockets[2].url.includes('proc-c'));
+await openProject(7);
+assert.equal(sockets.length, 5, "switching projects reconnects only the two returning sessions");
+assert.equal(sockets.filter(socket => !socket.closed).length, 2);
+terminals.closeTerminalViews();
+assert.ok(sockets.every(socket => socket.closed));
 '''.replace('TERMINALS', repr(TERMINALS)))
 
 
@@ -272,7 +278,7 @@ const composer = node('development-composer-layer', { hidden: true });
 const conversation = node('conversation', { hidden: true });
 const hosts = node('thread-cli-xterm-hosts');
 function crumbNode(id, text) {
-    return { id, textContent: text, dataset: {}, parent: null,
+    return { id, textContent: text, dataset: {}, parent: null, setAttribute(k,v) { this[k] = v; },
         after(...nodes) { const list = this.parent.children; list.splice(list.indexOf(this) + 1, 0, ...nodes); nodes.forEach((n) => { n.parent = this.parent; }); },
         remove() { const list = this.parent.children; list.splice(list.indexOf(this), 1); } };
 }
@@ -456,13 +462,15 @@ def test_app_wires_scoped_navigation_without_resetting_plan_crumbs():
     header = header.split('const cliOwnsChat', 1)[0]
     assert 'if (!planMode) {' in header
     assert header.count('clearPlanCrumbs(document);') == 1
-    assert header.count('syncHeader();') == 1
+    assert header.split('} else {', 1)[0].count('syncHeader();') == 1
     assert '} else {' in header
     else_arm = header.split('} else {', 1)[1]
     assert 'threadCliMode.syncFromShell();' in else_arm
-    assert 'syncHeader()' not in else_arm
+    assert else_arm.count('syncHeader();') == 1
+    plan_header = app.split("if (mode === 'plan') {", 1)[1].split('return;', 1)[0]
+    assert 'renderPlanCrumbs(document,' in plan_header and 'planCrumbs(board?.name)' in plan_header
     assert 'clearPlanCrumbs' not in else_arm
-    sidebar = app.split('async function openBoardFromSidebar', 1)[1].split('function startBoardDevelopment', 1)[0]
+    sidebar = app.split('function openBoardFromSidebar', 1)[1].split('function startBoardDevelopment', 1)[0]
     assert 'projectClickTarget(' in sidebar
     assert 'if (threadCliMode.isOn())' not in sidebar
     assert "target.action === 'cli-thread'" in sidebar

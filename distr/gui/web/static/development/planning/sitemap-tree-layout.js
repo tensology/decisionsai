@@ -280,7 +280,9 @@ function placeSubtree(measured, direction, x, y, depth = 0, gapX = TREE_HORIZONT
             const childX = direction === 'left'
                 ? x - hStep - offset - child.bound.w
                 : x + measured.w + hStep + offset;
-            const childY = rowY + (rowH - child.bound.h) / 2;
+            // Place the card at the centre of its allocated subtree, not at its top.
+            // Otherwise grandchildren extend above the section and overlap neighbouring rows.
+            const childY = rowY + (rowH - child.h) / 2;
             placeSubtree(child, direction, childX, childY, depth + 1, gapX, firstGapX, gapY);
             offset += child.bound.w + gapX;
         }
@@ -389,7 +391,7 @@ function layoutSectionedTree(forest, collapsed, hiddenKeys, gapX, gapY) {
             for (let c = 0; c < col; c += 1) treeX += (entry.colWidths[c] || 0) + gapX;
             let treeY = y + SECTION_HEADER + SECTION_PAD;
             for (let r = 0; r < row; r += 1) treeY += (entry.rowHeights[r] || 0) + gapY;
-            placeSubtree(tree, 'right', treeX, treeY, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
+            placeSubtree(tree, 'right', treeX, treeY + (tree.bound.h - tree.h) / 2, 0, gapX, TREE_FIRST_LEVEL_SPACING, gapY);
         });
     };
 

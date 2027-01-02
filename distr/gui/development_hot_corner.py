@@ -696,15 +696,21 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 border: 0; background: transparent;
             }
             QPushButton#developmentDrawerNavigation {
-                border: 0; border-radius: 5px;
-                background: transparent;
-                color: #e7e9f7; font-size: 13px;
+                border: 0; border-radius: 8px;
+                background: rgba(255, 255, 255, 0.04);
+                color: #e7e9f7; font-size: 12px; font-weight: 500;
                 text-align: left; padding: 0 10px;
             }
             QPushButton#developmentDrawerNewThread:hover, QPushButton#developmentDrawerNewThread:focus,
-            QToolButton#developmentDrawerPanelPin:hover, QToolButton#developmentDrawerPanelPin:focus,
-            QPushButton#developmentDrawerNavigation:hover, QPushButton#developmentDrawerNavigation:focus {
+            QToolButton#developmentDrawerPanelPin:hover, QToolButton#developmentDrawerPanelPin:focus {
                 background: #353d61; color: #ffffff;
+            }
+            QPushButton#developmentDrawerNavigation:hover, QPushButton#developmentDrawerNavigation:focus {
+                background: rgba(255, 255, 255, 0.10); color: #ffffff;
+            }
+            QFrame#developmentDrawerNavDivider {
+                background: rgba(255, 255, 255, 0.10);
+                border: 0;
             }
             QLabel#developmentDrawerFooterTime {
                 color: #d6d9df;
@@ -909,23 +915,31 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         header.addWidget(self.panel_pin)
         layout.addLayout(header)
 
-        navigation = QtWidgets.QVBoxLayout()
-        navigation.setSpacing(0)
-        for label, icon_kind, badge_key, badge_bg, path in (
+        navigation = QtWidgets.QGridLayout()
+        navigation.setContentsMargins(0, 2, 0, 4)
+        navigation.setHorizontalSpacing(6)
+        navigation.setVerticalSpacing(6)
+        navigation.setColumnStretch(0, 1)
+        navigation.setColumnStretch(1, 1)
+        for index, (label, icon_kind, badge_key, badge_bg, path) in enumerate((
             ("Incoming", "incoming", "incoming", "#2563eb", "/development/incoming/"),
             ("Automations", "automations", "automations", "#d97706", "/development/automations/"),
             ("Terminals", "terminals", "terminals", "#059669", "/development/terminals/"),
             ("Reports", "reports", "", "", "/development/reports/"),
-        ):
+        )):
             button = QtWidgets.QPushButton()
             button.setObjectName("developmentDrawerNavigation")
             button.setFixedHeight(self.MENU_ROW_HEIGHT)
             button.setText(label)
             button.setIcon(vector_nav_icon(icon_kind))
-            button.setIconSize(QtCore.QSize(16, 16))
+            button.setIconSize(QtCore.QSize(15, 15))
             button.setToolTip(label)
             button.setAccessibleName(label)
             button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+            button.setSizePolicy(
+                QtWidgets.QSizePolicy.Policy.Expanding,
+                QtWidgets.QSizePolicy.Policy.Fixed,
+            )
             button.clicked.connect(lambda _checked=False, target=path: self._open_path(target))
             if badge_key:
                 row_layout = QtWidgets.QHBoxLayout(button)
@@ -943,9 +957,15 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 badge.hide()
                 row_layout.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
                 self._nav_badges[badge_key] = badge
-            navigation.addWidget(button)
+            navigation.addWidget(button, index // 2, index % 2)
             self.quick_actions[label] = button
         layout.addLayout(navigation)
+
+        self.nav_divider = QtWidgets.QFrame()
+        self.nav_divider.setObjectName("developmentDrawerNavDivider")
+        self.nav_divider.setFrameShape(QtWidgets.QFrame.Shape.HLine)
+        self.nav_divider.setFixedHeight(1)
+        layout.addWidget(self.nav_divider)
 
         # Active timer strip (shown only when a thread timer is running).
         self.active_timer_bar = QtWidgets.QFrame()

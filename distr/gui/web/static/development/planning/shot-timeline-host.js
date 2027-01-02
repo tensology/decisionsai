@@ -6,7 +6,7 @@ import { parseWireframe } from './wireframe.js?v=20270114-deterministic1';
 import { pageCaptureFor } from './page-captures.js?v=20270112-pencil1';
 import { parseReferences } from './film-bible.js?v=20261207-slice3b';
 import { readSidecar, writeSidecar, slugId, updateNodeMeta } from './flow-meta.js?v=20261214-cutroom3';
-import { buildIfaceModel, layoutIface, storyboardOrder } from './iface-model.js?v=20270112-pencil1';
+import { buildIfaceModel, layoutIface, storyboardOrder, captureFor } from './iface-model.js?v=20270112-pencil1';
 import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20270110-lepton1';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20270114-openpencil1';
 import { openFinalRender } from './final-render.js?v=20261225-100x1';
@@ -1045,8 +1045,9 @@ export function createShotTimelineHost(ctx) {
             const preview = root.querySelector('#plan-preview');
             const live = preview?.querySelector('.iface-canvas') || (canvas.el.isConnected ? canvas.el : null);
             const shots = status.shots && typeof status.shots === 'object' ? status.shots : {};
+            const captures = pageCaptureFor({ has_site_map: session.workspace?.has_site_map, interface_shots: shots });
             const pageLanes = new Set(['public', 'auth', 'app', 'frontend', 'backend']);
-        const pages = model.nodes.filter((node) => pageLanes.has(node.lane) && node.kind !== 'endpoint');
+            const pages = model.nodes.filter((node) => pageLanes.has(node.lane) && node.kind !== 'endpoint');
             let applied = 0, skipped = 0, err = '';
             const writeDebug = (extra = '') => {
                 const debug = `${applied} applied, ${skipped} unmatched, saved=${(status.saved || []).length}, live=${Boolean(live)}${err ? `, err=${err}` : ''}${extra}`;
@@ -1068,6 +1069,9 @@ export function createShotTimelineHost(ctx) {
                     if (node.pencil?.source === 'scene' || meta?.quarantined || meta?.identity?.valid === false) continue;
                     const href = (meta && meta.thumb) || `${imageUrl(name)}?thumb=1`;
                     const isShot = /^\/shot\//i.test(node.route || '') || /^shot_/i.test(node.screenId || name || '');
+                    // Use the same route and freshness checks on refresh as on first paint.
+                    if (!isShot && (!meta || meta.current === false ||
+                        !captures?.pages[name] || !captureFor(captures, { route: node.route }, name))) continue;
                     if (canvas.el.isConnected) {
                         canvas.setShot(node.key, {
                             thumb: href,
@@ -1077,16 +1081,13 @@ export function createShotTimelineHost(ctx) {
                             current: meta ? meta.current !== false : true,
                         });
                     }
-                    // Storyboard shot cards show their actual frame thumbnail; web sitemap cards show miniature stencils.
+                    // Only storyboard frames need a second paint outside the canvas.
                     if (isShot && href) {
                         const card = cardFor(node, name);
                         paintCardShot(card, href, meta?.captured_at || '');
                         card?.querySelector('img.iface-shot')?.classList.add('iface-shot-frame');
                         applied += 1;
-                    } else if (meta?.stencil) {
-                        paintCardShot(cardFor(node, name), meta.stencil, meta?.captured_at || '');
-                        applied += 1;
-                    }
+                    } else if (canvas.el.isConnected) applied += 1;
                 }
             } catch (error) {
                 err = String(error && error.message || error);
