@@ -164,8 +164,9 @@ def test_prop_c_no_merge_without_pass_and_browser_proof_gate(fname, payload):
     findings = _release_hold_findings(
         "Playwright browser verification could not launch Chromium; no fresh screenshot.",
         {"step_role": "review"},
+        touched_files=["static/app.js"],
     )
-    assert findings
+    assert "Fresh browser evidence was not produced." in findings
 
 
 # === (d) High complexity never gets low/medium tier or local/cheaper fallback ===
