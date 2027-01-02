@@ -558,6 +558,44 @@ def _cmd_set_bargein_mode(session, params):
 # Mode commands
 # ---------------------------------------------------------------------------
 
+def _session_running_loop(session):
+    """Return the stored pipeline loop when it is running."""
+    loop = getattr(getattr(session, "runner", None), "_loop", None)
+    if loop is None:
+        loop = getattr(session, "_main_loop", None)
+    if loop is not None and getattr(loop, "is_running", lambda: False)():
+        return loop
+    return None
+
+
+def _bind_service_event_loop(service, loop) -> None:
+    """Copy the pipeline loop onto STT/S2S so PTT can schedule from another thread."""
+    if service is None or loop is None:
+        return
+    current = getattr(service, "_event_loop", None)
+    if current is None or not getattr(current, "is_running", lambda: False)():
+        try:
+            service._event_loop = loop
+        except Exception:
+            pass
+
+
+def _run_on_session_loop(session, callback) -> None:
+    """Run ``callback`` on the pipeline loop when PTT arrives from another thread."""
+    loop = _session_running_loop(session)
+    if loop is None:
+        callback()
+        return
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is loop:
+        callback()
+        return
+    loop.call_soon_threadsafe(callback)
+
+
 def _audio_input_should_be_active(session) -> bool:
     return bool(
         getattr(session, 'is_listening', True)
@@ -599,18 +637,29 @@ def _set_audio_input_active(session, active: bool, reason: str, *, force: bool =
             session.logger.debug("Audio input power sync: already active reason=%s", reason)
             return
 
-    target_loop = getattr(getattr(session, 'runner', None), '_loop', None)
-    if target_loop is None:
-        target_loop = getattr(session, '_main_loop', None)
+    target_loop = _session_running_loop(session)
 
     session.logger.debug("Audio input power sync: active=%s reason=%s", active, reason)
     try:
         if inspect.iscoroutinefunction(method):
-            if target_loop and target_loop.is_running():
+            if target_loop:
                 asyncio.run_coroutine_threadsafe(method(), target_loop)
-        elif target_loop and target_loop.is_running():
-            target_loop.call_soon_threadsafe(method)
+            else:
+                session.logger.debug(
+                    "Audio input power sync skipped (%s): no running event loop for coroutine resume",
+                    reason,
+                )
+        elif target_loop:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is target_loop:
+                method()
+            else:
+                target_loop.call_soon_threadsafe(method)
         else:
+            # Unit tests and startup before the pipeline loop exists.
             method()
     except RuntimeError as exc:
         session.logger.warning("Audio input power sync failed (%s): %s", reason, exc)
@@ -1325,6 +1374,10 @@ def _cmd_push_to_talk_start(session, params):
     # Resume mic forwarding before STT arms capture or pipeline interruption runs.
     _set_audio_input_active(session, True, "push_to_talk_start", force=True)
 
+    pipeline_loop = _session_running_loop(session)
+    _bind_service_event_loop(getattr(session, "stt_service", None), pipeline_loop)
+    _bind_service_event_loop(getattr(session, "s2s_service", None), pipeline_loop)
+
     if hasattr(session, 'tts_service') and session.tts_service and hasattr(session.tts_service, 'set_ptt_active'):
         try:
             session.tts_service.set_ptt_active(True)
@@ -1375,22 +1428,39 @@ def _cmd_push_to_talk_start(session, params):
         if hasattr(session.llm_service, '_cancelled'):
             session.llm_service._cancelled = True
     if hasattr(session, 'tts_service') and session.tts_service:
-        # A new response clears _cancelled; invalidate old sentence generations too.
-        if hasattr(session.tts_service, 'abort_pending_synthesis'):
-            session.tts_service.abort_pending_synthesis()
-        if hasattr(session.tts_service, 'mark_bargein'):
-            session.tts_service.mark_bargein()
-        if hasattr(session.tts_service, '_cancelled'):
-            session.tts_service._cancelled = True
-            if hasattr(session.tts_service, '_cancelled_since'):
-                session.tts_service._cancelled_since = time.monotonic()
-        if hasattr(session.tts_service, '_text_buffer'):
-            session.tts_service._text_buffer = ""
+        tts = session.tts_service
+
+        def _interrupt_tts_for_ptt():
+            # A new response clears _cancelled; invalidate old sentence generations too.
+            if hasattr(tts, 'abort_pending_synthesis'):
+                tts.abort_pending_synthesis()
+            if hasattr(tts, 'mark_bargein'):
+                tts.mark_bargein()
+            if hasattr(tts, '_cancelled'):
+                tts._cancelled = True
+                if hasattr(tts, '_cancelled_since'):
+                    tts._cancelled_since = time.monotonic()
+            if hasattr(tts, '_text_buffer'):
+                tts._text_buffer = ""
+
+        try:
+            _run_on_session_loop(session, _interrupt_tts_for_ptt)
+        except Exception as exc:
+            session.logger.warning("PTT: TTS interrupt scheduling failed (%s); continuing", exc)
 
     # Cancel welcome message task if still running (PTT during welcome)
-    if hasattr(session, '_welcome_task') and session._welcome_task and not session._welcome_task.done():
-        session._welcome_task.cancel()
-        session.logger.debug("PTT: Cancelled welcome message task")
+    welcome = getattr(session, "_welcome_task", None)
+    if welcome is not None and not welcome.done():
+        def _cancel_welcome():
+            task = getattr(session, "_welcome_task", None)
+            if task is not None and not task.done():
+                task.cancel()
+
+        try:
+            _run_on_session_loop(session, _cancel_welcome)
+            session.logger.debug("PTT: Cancelled welcome message task")
+        except Exception:
+            session.logger.debug("PTT: Could not cancel welcome task", exc_info=True)
 
     # Use the proper Pipecat interruption mechanism (same as barge-in and stop button).
     # push_interruption_task_frame_and_wait() broadcasts InterruptionFrame to ALL
@@ -1492,18 +1562,30 @@ def _cmd_push_to_talk_stop(session, params):
         )
         defer_for = max(warmup_remaining, _PTT_RELEASE_TAIL_SECONDS)
         if defer_for > 0:
-            loop = getattr(getattr(session, "runner", None), "_loop", None) or getattr(session, "_main_loop", None)
-            if loop is not None and getattr(loop, "is_running", lambda: False)():
+            loop = _session_running_loop(session)
+            if loop is not None:
                 if getattr(session, "_ptt_release_handle", None) is None:
                     session.logger.info(
                         "PTT: Deferring release for %.0fms to drain trailing mic audio",
                         defer_for * 1000,
                     )
-                    session._ptt_release_handle = loop.call_later(
-                        defer_for,
-                        _finish_ptt_stop,
-                        session,
-                    )
+
+                    def _arm_release():
+                        if getattr(session, "_ptt_release_handle", None) is None:
+                            session._ptt_release_handle = loop.call_later(
+                                defer_for,
+                                _finish_ptt_stop,
+                                session,
+                            )
+
+                    try:
+                        running = asyncio.get_running_loop()
+                    except RuntimeError:
+                        running = None
+                    if running is loop:
+                        _arm_release()
+                    else:
+                        loop.call_soon_threadsafe(_arm_release)
                 return
     _finish_ptt_stop(session)
 

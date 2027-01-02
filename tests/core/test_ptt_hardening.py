@@ -110,6 +110,7 @@ def test_ptt_stop_defers_for_trailing_audio_drain_even_when_audio_present():
     loop.is_running.return_value = True
     handle = MagicMock()
     loop.call_later.return_value = handle
+    loop.call_soon_threadsafe.side_effect = lambda cb, *args: cb(*args)
 
     stt = SimpleNamespace(_ptt_buffer_accumulator=[b"\x01\x02" * 320])
     session = SimpleNamespace(

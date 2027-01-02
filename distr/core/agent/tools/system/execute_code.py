@@ -391,11 +391,14 @@ Corrected code:"""
             )
             
             # Do not send hard safety refusals through LLM "fix" retries
+            lowered = result.lower()
             if (
-                "blocked for safety" in result.lower()
-                or "bulk deletion is disabled" in result.lower()
+                "blocked for safety" in lowered
+                or "bulk deletion is disabled" in lowered
                 or "File safety interceptor unavailable" in result
                 or "File safety checks are unavailable" in result
+                or "timed out" in lowered
+                or "queued background code job" in lowered
             ):
                 return result
             
@@ -553,23 +556,48 @@ Corrected code:"""
             # NOTE: Removed TTS status message - tools should only communicate on completion or failure
             # Users don't want intermediate "Ok, generating code quickly..." messages sent to Telegram
             
+            from distr.core.agent.bulk_job_escalation import (
+                enqueue_execute_code_job,
+                looks_like_long_execute_code,
+            )
             from distr.core.agent.tools.system.execute_code_runner import (
-                DEFAULT_EXECUTE_CODE_TIMEOUT_S,
+                chat_execute_code_timeout_s,
                 run_code_in_subprocess,
             )
+
+            extras = {
+                "dropped_files": dropped_files if dropped_files else [],
+                "last_dropped_file": last_dropped_file,
+                "last_dropped_files": last_dropped_files,
+            }
+            chat_timeout_s = chat_execute_code_timeout_s()
+            if looks_like_long_execute_code(code, chat_timeout_s=chat_timeout_s):
+                try:
+                    return enqueue_execute_code_job(
+                        code,
+                        description=description or "",
+                        extras=extras,
+                        event_queue=self.event_queue,
+                    )
+                except Exception as exc:
+                    logger.warning("execute_code background escalation failed: %s", exc)
+                    return (
+                        "Error: execute_code timed out before starting. "
+                        "This snippet is longer than the chat bound and could not be queued "
+                        f"as a background job: {exc}"
+                    )
 
             try:
                 ran = run_code_in_subprocess(
                     code,
-                    timeout_s=DEFAULT_EXECUTE_CODE_TIMEOUT_S,
-                    extras={
-                        "dropped_files": dropped_files if dropped_files else [],
-                        "last_dropped_file": last_dropped_file,
-                        "last_dropped_files": last_dropped_files,
-                    },
+                    timeout_s=chat_timeout_s,
+                    extras=extras,
                 )
             except TimeoutError as exc:
-                return f"Error: {exc}"
+                return (
+                    f"Error: {exc}. The snippet was killed after the chat bound. "
+                    "Long-running code should run as a background job."
+                )
 
             stdout_output = ran.get("stdout") or ""
             stderr_output = ran.get("stderr") or ""

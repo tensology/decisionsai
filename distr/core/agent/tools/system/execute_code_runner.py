@@ -16,6 +16,25 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_EXECUTE_CODE_TIMEOUT_S = 60.0
+# Chat turns must stay short. Long jobs escalate instead of blocking the turn.
+DEFAULT_CHAT_EXECUTE_CODE_TIMEOUT_S = 12.0
+CHAT_EXECUTE_CODE_TIMEOUT_ENV = "DECISIONS_EXECUTE_CODE_CHAT_TIMEOUT_S"
+
+
+def chat_execute_code_timeout_s() -> float:
+    """Return the chat-turn wall clock for execute_code.
+
+    Override with ``DECISIONS_EXECUTE_CODE_CHAT_TIMEOUT_S``. The default of 12s
+    is long enough for quick snippets and short enough that a hung run cannot
+    pin a chat turn. Background jobs keep the 60s runner default.
+    """
+    raw = str(os.environ.get(CHAT_EXECUTE_CODE_TIMEOUT_ENV) or "").strip()
+    if raw:
+        try:
+            return max(0.2, float(raw))
+        except ValueError:
+            pass
+    return DEFAULT_CHAT_EXECUTE_CODE_TIMEOUT_S
 
 _RUNNER = r'''
 import json, sys, traceback

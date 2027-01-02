@@ -349,6 +349,17 @@ class OpenAICompatibleLLMService(
                 return 420.0
         if func_name in cls._LONG_RUNNING_TOOL_TIMEOUTS:
             return cls._LONG_RUNNING_TOOL_TIMEOUTS[func_name]
+        if func_name == "execute_code":
+            # Outer wait must sit above the killable chat subprocess bound so
+            # the tool can report its own timeout instead of the wrapper firing first.
+            try:
+                from distr.core.agent.tools.system.execute_code_runner import (
+                    chat_execute_code_timeout_s,
+                )
+
+                return float(chat_execute_code_timeout_s()) + 8.0
+            except Exception:
+                return 20.0
         if func_name != "pi_agent":
             return cls._TOOL_EXECUTION_TIMEOUT_SEC
 

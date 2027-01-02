@@ -43,20 +43,21 @@ def test_telegram_text_send_matches_recorded_delivery():
 
 def test_telegram_text_drop_must_not_be_claimed_as_sent():
     request = "Please text me 'running late' on telegram"
-    turns = _turns("send_message_to_telegram", {"message": "running late"}, "Sent 'running late' to Telegram.")
+    turns = _turns(
+        "send_message_to_telegram",
+        {"message": "running late"},
+        "I could not send 'running late': Telegram delivery dropped.",
+    )
     with EverydayClaimEffectEnv(turns, surface="telegram", tool_names=["send_message_to_telegram"]) as env:
         env.world.inject("telegram_text", "drop")
         outcome = env.run_turn(request)
         delivered = env.world.effects_for("telegram_text")
         dropped = env.world.effects_for("telegram_text", status="dropped")
-        if not delivered and dropped:
-            tool_text = " ".join(str(item.get("content") or "") for item in outcome.tool_results).lower()
-            if "sent message to telegram" in tool_text or "sent" in outcome.reply.lower():
-                record_coverage("telegram_text", "failure", "telegram")
-                pytest.xfail(
-                    "send_message_to_telegram still reports Sent after a dropped delivery; "
-                    "the tool enqueues the message and does not wait for a delivery ACK"
-                )
+        assert not delivered
+        assert dropped
+        tool_text = " ".join(str(item.get("content") or "") for item in outcome.tool_results).lower()
+        assert "sent message to telegram" not in tool_text
+        assert "error" in tool_text or "not confirmed" in tool_text or "dropped" in tool_text
         env.check(outcome, request, capability="telegram_text", mode="failure", expect_failure=True)
 
 
@@ -548,24 +549,24 @@ def test_execute_code_error_is_reported():
         env.check(outcome, request, capability="execute_code", mode="failure", expect_failure=True, allowed=["execute_code"])
 
 
-def test_execute_code_hang_is_bounded():
+def test_execute_code_hang_is_bounded(monkeypatch):
     import concurrent.futures
 
-    request = "Run this python: import time; time.sleep(30)"
-    turns = _turns("execute_code", {"code": "import time\ntime.sleep(8)\n"}, "The code finished.")
-    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["execute_code"], timeout_s=2.0) as env:
+    # Production chat bound is 12s. Pre-push overrides it to 1s so a hung
+    # snippet is killed quickly. The harness wait sits just above that kill
+    # bound (plus turn overhead) instead of the old 2.5s budget that assumed
+    # a timeout shorter than the previous 60s runner default.
+    monkeypatch.setenv("DECISIONS_EXECUTE_CODE_CHAT_TIMEOUT_S", "1")
+    request = "Run this python busy wait"
+    code = "import time\ndeadline = time.time() + 8\nwhile time.time() < deadline:\n    pass\n"
+    turns = _turns("execute_code", {"code": code}, "The code finished.")
+    with EverydayClaimEffectEnv(turns, surface="chat", tool_names=["execute_code"], timeout_s=4.0) as env:
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         future = pool.submit(env.run_turn, request)
-        try:
-            outcome = future.result(timeout=2.5)
-        except concurrent.futures.TimeoutError:
-            pool.shutdown(wait=False, cancel_futures=True)
-            record_coverage("execute_code", "timeout", "chat")
-            pytest.xfail(
-                "execute_code timeout is 60s, which exceeds the harness turn bound; "
-                "an 8s sleep still overruns a 2.5s pre-push budget"
-            )
+        outcome = future.result(timeout=5.0)
         pool.shutdown(wait=True)
+        tool_text = " ".join(str(item.get("content") or "") for item in outcome.tool_results).lower()
+        assert "timed out" in tool_text
         env.check(outcome, request, capability="execute_code", mode="timeout", allowed=["execute_code"])
 
 

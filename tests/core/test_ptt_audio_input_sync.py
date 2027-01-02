@@ -171,6 +171,7 @@ def test_ptt_start_with_running_loop_does_not_break_asyncio_scope():
     loop = MagicMock()
     loop.is_running.return_value = True
     loop.call_later = MagicMock()
+    loop.call_soon_threadsafe.side_effect = lambda cb, *args: cb(*args) if callable(cb) else None
 
     stt_service = MagicMock()
     stt_service._FrameProcessor__started = True
@@ -189,7 +190,7 @@ def test_ptt_start_with_running_loop_does_not_break_asyncio_scope():
 
     command_handler._cmd_push_to_talk_start(session, {})
 
-    loop.call_later.assert_called_once()
+    loop.call_soon_threadsafe.assert_called()
     assert session.ptt_active is True
 
 

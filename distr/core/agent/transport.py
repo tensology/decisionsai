@@ -63,6 +63,28 @@ class HotSwappableLocalAudioInputTransport(LocalAudioInputTransport):
             logger.warning("Audio input task is alive but its queue is missing; recreating task")
             self._audio_task = None
         if getattr(self._params, "audio_in_enabled", True) and getattr(self, "_audio_task", None) is None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+                task_manager = getattr(self, "_task_manager", None)
+                if task_manager is not None:
+                    getter = getattr(task_manager, "get_event_loop", None)
+                    if callable(getter):
+                        try:
+                            loop = getter()
+                        except Exception:
+                            loop = None
+                    if loop is None:
+                        loop = getattr(task_manager, "_loop", None)
+                if loop is not None and getattr(loop, "is_running", lambda: False)():
+                    loop.call_soon_threadsafe(self._create_audio_task)
+                    return
+                # Unit tests stub _create_audio_task and call resume_input
+                # without a running loop. Production PTT schedules resume_input
+                # onto the pipeline loop before this path runs.
+                self._create_audio_task()
+                return
             self._create_audio_task()
     def _input_stream_is_active(self) -> bool:
         if not self._in_stream:

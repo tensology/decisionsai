@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 RECONNECT_MAX_ATTEMPTS = 5
 RECONNECT_INTERVAL_SEC = 30.0
+RECONNECT_MAX_INTERVAL_SEC = 300.0
+CIRCUIT_COOLDOWN_SEC = 600.0
 
 
 class MCPTransportError(RuntimeError):
@@ -42,18 +44,50 @@ class MCPServerSession:
         self._lock = threading.Lock()
         self.reconnect_failures = 0
         self.next_retry_monotonic = 0.0
+        self.last_connect_error = ""
+        self.circuit_open_until = 0.0
+        self._logged_connect_failure = False
 
     def reset_backoff(self) -> None:
         self.reconnect_failures = 0
         self.next_retry_monotonic = 0.0
+        self.last_connect_error = ""
+        self.circuit_open_until = 0.0
+        self._logged_connect_failure = False
 
-    def note_failure(self) -> None:
+    def note_failure(self, error: str = "") -> None:
+        """Record a failed connect and open the circuit after repeated failures."""
         self.reconnect_failures += 1
-        self.next_retry_monotonic = time.monotonic() + RECONNECT_INTERVAL_SEC
+        if error:
+            self.last_connect_error = str(error)
+        delay = min(
+            RECONNECT_INTERVAL_SEC * (2 ** max(0, self.reconnect_failures - 1)),
+            RECONNECT_MAX_INTERVAL_SEC,
+        )
+        now = time.monotonic()
+        if self.reconnect_failures >= RECONNECT_MAX_ATTEMPTS:
+            self.circuit_open_until = now + CIRCUIT_COOLDOWN_SEC
+            delay = CIRCUIT_COOLDOWN_SEC
+        self.next_retry_monotonic = now + delay
+
+    def circuit_open(self, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        return bool(self.circuit_open_until and now < self.circuit_open_until)
+
+    def cached_connect_error(self) -> str:
+        detail = self.last_connect_error or "MCP server is not connected"
+        if self.circuit_open():
+            return (
+                f"MCP server {self.name!r} is unavailable after repeated connect failures: {detail}"
+            )
+        return f"MCP server {self.name!r} is not connected: {detail}"
 
     def can_retry(self, now: float) -> bool:
-        if self.reconnect_failures >= RECONNECT_MAX_ATTEMPTS:
+        if self.circuit_open(now):
             return False
+        if self.circuit_open_until and now >= self.circuit_open_until:
+            # Half-open: allow one probe after the cooldown.
+            self.circuit_open_until = 0.0
         return now >= self.next_retry_monotonic
 
     def connect_stdio(self, cfg: MCPServerConfig) -> None:
@@ -131,7 +165,7 @@ class MCPServerSession:
             elif self._streamable:
                 raw = self._streamable.list_tools(timeout=60.0)
             else:
-                raise MCPTransportError("not connected")
+                raise MCPTransportError(self.cached_connect_error())
             tools = raw.get("tools") if isinstance(raw, dict) else None
             result = tools if isinstance(tools, list) else []
             meta = raw.get("_meta") if isinstance(raw, dict) else None
@@ -160,7 +194,7 @@ class MCPServerSession:
             logger.warning("MCP call_tool failed (%s/%s): %s", self.name, tool_name, e)
             self._mark_dead()
             raise MCPTransportError(str(e)) from e
-        raise MCPTransportError("not connected")
+        raise MCPTransportError(self.cached_connect_error())
 
     def _mark_dead(self) -> None:
         self._tools_cache = None
@@ -239,18 +273,31 @@ class MCPClientHub:
         if prev:
             prev.disconnect()
         sess = MCPServerSession(cfg.name, self._bus)
+        if prev is not None and not force_reset_backoff:
+            sess.reconnect_failures = prev.reconnect_failures
+            sess.next_retry_monotonic = prev.next_retry_monotonic
+            sess.last_connect_error = prev.last_connect_error
+            sess.circuit_open_until = prev.circuit_open_until
+            sess._logged_connect_failure = prev._logged_connect_failure
+        if sess.circuit_open() and not force_reset_backoff:
+            self._sessions[cfg.name] = sess
+            return
         try:
             if cfg.transport == "stdio":
                 sess.connect_stdio(cfg)
             else:
                 sess.connect_sse(cfg)
             self._sessions[cfg.name] = sess
-        except Exception:
-            logger.exception("MCP connect failed for server %r", cfg.name)
+        except Exception as exc:
+            if not sess._logged_connect_failure:
+                logger.warning("MCP connect failed for server %r: %s", cfg.name, exc, exc_info=True)
+                sess._logged_connect_failure = True
+            else:
+                logger.debug("MCP connect failed for server %r: %s", cfg.name, exc)
             sess.disconnect()
             if force_reset_backoff:
                 sess.reset_backoff()
-            sess.note_failure()
+            sess.note_failure(str(exc))
             self._sessions[cfg.name] = sess
 
     def tick_reconnect(self, now: float | None = None) -> None:
@@ -272,15 +319,15 @@ class MCPClientHub:
                         sess.connect_stdio(cfg)
                     else:
                         sess.connect_sse(cfg)
-                except Exception:
+                except Exception as exc:
                     logger.warning(
-                        "MCP reconnect failed for %r (attempt %s/%s)",
+                        "MCP reconnect failed for %r (attempt %s/%s): %s",
                         cfg.name,
                         sess.reconnect_failures + 1,
                         RECONNECT_MAX_ATTEMPTS,
-                        exc_info=True,
+                        exc,
                     )
-                    sess.note_failure()
+                    sess.note_failure(str(exc))
 
     def disconnect(self, server_name: str) -> None:
         with self._lock:
@@ -317,6 +364,8 @@ class MCPClientHub:
         sess = self._sessions.get(server_name)
         if not sess:
             raise MCPTransportError(f"unknown MCP server {server_name!r}")
+        if not sess.is_connected():
+            raise MCPTransportError(sess.cached_connect_error())
         return sess.list_tools()
 
     def call_tool(
@@ -325,4 +374,6 @@ class MCPClientHub:
         sess = self._sessions.get(server_name)
         if not sess:
             raise MCPTransportError(f"unknown MCP server {server_name!r}")
+        if not sess.is_connected():
+            raise MCPTransportError(sess.cached_connect_error())
         return sess.call_tool(tool_name, arguments)

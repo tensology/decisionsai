@@ -94,7 +94,7 @@ _STAGE_RECEIPT_RE = re.compile(
     re.IGNORECASE,
 )
 _STRUCTURED_SEND_RE = re.compile(
-    r"(?i)\b(?:file sent|voice note sent)\b.*\bmessage_id=([A-Za-z0-9_.:-]+)"
+    r"(?i)\b(?:file sent|voice note sent|message sent)\b.*\bmessage_id=([A-Za-z0-9_.:-]+)"
 )
 
 _QUEUED_TEXT_RE = re.compile(

@@ -590,10 +590,9 @@ class BaseSTTService(STTService):
             try:
                 self._event_loop = asyncio.get_running_loop()
             except RuntimeError:
-                try:
-                    self._event_loop = asyncio.get_event_loop()
-                except RuntimeError:
-                    self._event_loop = None
+                # PTT commands arrive on a non-loop thread. Do not create a
+                # private loop here; the command handler binds the pipeline loop.
+                self._event_loop = None
 
     async def _handle_pending_interruption(self, direction):
         """Send pending InterruptionFrame if PTT was just activated."""

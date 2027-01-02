@@ -60,6 +60,75 @@ _EVENTS_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _LIGHT_MODEL_RE = re.compile(r"(?:flash|mini|lite|nano|haiku|-fast)", re.IGNORECASE)
+_SLEEP_CALL_RE = re.compile(
+    r"""(?:time|asyncio)\.sleep\(\s*([0-9]*\.?[0-9]+)\s*\)""",
+    re.IGNORECASE,
+)
+
+
+def looks_like_long_execute_code(code: str, *, chat_timeout_s: float) -> bool:
+    """True when a chat snippet declares work that should not block the turn."""
+    text = str(code or "")
+    if not text.strip():
+        return False
+    for match in _SLEEP_CALL_RE.finditer(text):
+        try:
+            if float(match.group(1)) >= float(chat_timeout_s):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def enqueue_execute_code_job(
+    code: str,
+    *,
+    description: str = "",
+    extras: dict[str, Any] | None = None,
+    event_queue: Any = None,
+    chat_id: int | None = None,
+) -> str:
+    """Run a long execute_code snippet on the background job queue.
+
+    Returns a queued receipt. The chat turn does not wait for the job.
+    """
+    from distr.core.agent.job_queue import get_agent_job_queue
+    from distr.core.agent.tools.system.execute_code_runner import (
+        DEFAULT_EXECUTE_CODE_TIMEOUT_S,
+        run_code_in_subprocess,
+    )
+
+    extras = extras or {}
+    title = (description or "Background code run").strip()[:100]
+
+    def _run() -> dict[str, Any]:
+        ran = run_code_in_subprocess(
+            code,
+            timeout_s=DEFAULT_EXECUTE_CODE_TIMEOUT_S,
+            extras=extras,
+        )
+        if ran.get("returncode"):
+            error = (ran.get("stderr") or ran.get("stdout") or "code execution failed").strip()
+            return {"success": False, "error": error, "summary": error}
+        parts = []
+        if ran.get("stdout"):
+            parts.append(str(ran.get("stdout")).strip())
+        if ran.get("result") is not None:
+            parts.append(f"Result: {ran.get('result')}")
+        summary = "\n".join(part for part in parts if part) or "Code executed successfully (no output)"
+        return {"success": True, "summary": summary}
+
+    job = get_agent_job_queue().enqueue(
+        title,
+        _run,
+        kind="task",
+        chat_id=chat_id,
+        event_queue=event_queue,
+    )
+    return (
+        f"Queued background code job (#{job.job_id}). "
+        "This snippet is longer than the chat execute_code bound, so it is not blocking the turn."
+    )
 
 
 @dataclass

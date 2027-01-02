@@ -131,17 +131,23 @@ def test_interactive_development_run_fails_immediately_on_lease_conflict(tmp_pat
     assert time.monotonic() - started < 0.5
 
 
-def test_send_message_to_telegram_tool_enqueues_explicit_text_delivery():
+def test_send_message_to_telegram_tool_enqueues_explicit_text_delivery(monkeypatch):
     q: queue.Queue = queue.Queue()
     tool = SendMessageToTelegramTool(event_queue=q)
+    monkeypatch.setattr(
+        "distr.core.actions.ipc_ack.wait_for_ack",
+        lambda *_a, **_k: {"ok": True, "message_id": "321"},
+    )
     out = tool._run("Your flight departs at 14:30 from Gate B4.")
-    assert "Sent message to Telegram" in out
+    assert "Message sent:" in out
+    assert "message_id=321" in out
     event_name, payload = q.get_nowait()
     assert event_name == "send_to_telegram"
     assert payload["text"] == "Your flight departs at 14:30 from Gate B4."
     assert payload["explicit_notification_intent"] is True
     assert payload["provider"] == "tool"
     assert payload["engagement_subject_id"] == "send_message_to_telegram"
+    assert payload["ack_id"]
 
 
 def test_send_message_to_telegram_rejects_empty_text():

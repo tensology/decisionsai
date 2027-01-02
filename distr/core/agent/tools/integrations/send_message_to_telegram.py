@@ -48,6 +48,9 @@ class SendMessageToTelegramTool(BaseTool):
             if event_queue is None:
                 return "Error sending Telegram message: Telegram delivery bridge is unavailable."
 
+            from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+
+            ack_id = new_ack_id()
             event_queue.put(
                 (
                     "send_to_telegram",
@@ -59,11 +62,21 @@ class SendMessageToTelegramTool(BaseTool):
                         "engagement_kind": "direct_message",
                         "engagement_subject_type": "tool",
                         "engagement_subject_id": "send_message_to_telegram",
+                        "ack_id": ack_id,
                     },
                 ),
                 block=False,
             )
-            return f"Sent message to Telegram: {clean_message}"
+            ack = wait_for_ack(ack_id, timeout_s=45.0)
+            if not ack:
+                return "Error sending Telegram message: Telegram delivery was not confirmed."
+            if not ack.get("ok"):
+                detail = str(ack.get("message") or "Telegram delivery failed.")
+                return f"Error sending Telegram message: {detail}"
+            message_id = str(ack.get("message_id") or "").strip()
+            if not message_id:
+                return "Error sending Telegram message: Telegram delivery ack had no message_id."
+            return f"Message sent: {clean_message} (message_id={message_id})"
         except Exception as exc:
             logger.exception("Failed to enqueue Telegram text message")
             return f"Error sending Telegram message: {exc}"
