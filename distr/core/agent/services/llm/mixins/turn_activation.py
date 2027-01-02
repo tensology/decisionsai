@@ -198,7 +198,20 @@ class TurnActivationMixin:
         if isinstance(user_message_content, str):
             user_message_content = self._ground_surface_conversation(text, user_message_content)
         if isinstance(user_message_content, str):
-            user_message_content = self._inject_turn_side_context(original_text, user_message_content)
+            inject = getattr(self, "_inject_turn_side_context", None)
+            if callable(inject):
+                user_message_content = inject(original_text, user_message_content)
+            else:
+                try:
+                    from distr.core.agent.clipboard_intake import inject_clipboard_into_turn
+                    from distr.core.agent.user_parameter_memory import inject_remembered_parameters
+
+                    user_message_content = inject_clipboard_into_turn(original_text, user_message_content)
+                    user_message_content = inject_remembered_parameters(
+                        self, original_text, user_message_content
+                    )
+                except Exception:
+                    logger.debug("Turn side-context injection failed", exc_info=True)
         referent = getattr(self, "_anaphora_referent", "")
         if referent and isinstance(user_message_content, str):
             from distr.core.agent.anaphora import referent_hint
@@ -775,7 +788,18 @@ class TurnActivationMixin:
 
             user_content = desktop_conversation_reference(text)
             if isinstance(user_content, str):
-                user_content = self._inject_turn_side_context(text, user_content)
+                inject = getattr(self, "_inject_turn_side_context", None)
+                if callable(inject):
+                    user_content = inject(text, user_content)
+                else:
+                    try:
+                        from distr.core.agent.clipboard_intake import inject_clipboard_into_turn
+                        from distr.core.agent.user_parameter_memory import inject_remembered_parameters
+
+                        user_content = inject_clipboard_into_turn(text, user_content)
+                        user_content = inject_remembered_parameters(self, text, user_content)
+                    except Exception:
+                        logger.debug("Voice turn side-context injection failed", exc_info=True)
             if isinstance(user_content, str):
                 try:
                     from distr.core.agent.tools.vision.image_generator import (

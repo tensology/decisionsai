@@ -399,9 +399,12 @@ class OpenAICompatibleLLMService(
         # not a substitute for the per-tool wall clock. A wedged execute_code
         # scan previously ran until the turn ceiling because this branch skipped
         # wait_for whenever a watch was attached.
-        timeout_seconds = self._tool_execution_timeout_seconds(func_name, func_args)
+        from distr.core.agent.tool_timeout import timeout_seconds_for_tool
+
+        timeout_seconds = timeout_seconds_for_tool(self, func_name, func_args)
         try:
-            safe_func_args = self._normalize_tool_kwargs(tool, func_args)
+            normalize = getattr(self, "_normalize_tool_kwargs", None)
+            safe_func_args = normalize(tool, func_args) if callable(normalize) else dict(func_args)
             return await asyncio.wait_for(
                 loop.run_in_executor(None, lambda t=tool, a=safe_func_args: t._run(**a)),
                 timeout=timeout_seconds,
