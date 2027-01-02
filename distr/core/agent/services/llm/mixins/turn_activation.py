@@ -48,6 +48,23 @@ def _with_attached_image_instruction(content, image_path: str):
 
 class TurnActivationMixin:
 
+    def _inject_turn_side_context(self, user_text: str, user_content: str) -> str:
+        """Pin clipboard contents and remembered user parameters onto this turn."""
+        content = str(user_content or "")
+        try:
+            from distr.core.agent.clipboard_intake import inject_clipboard_into_turn
+
+            content = inject_clipboard_into_turn(user_text, content)
+        except Exception:
+            logger.debug("Clipboard intake injection failed", exc_info=True)
+        try:
+            from distr.core.agent.user_parameter_memory import inject_remembered_parameters
+
+            content = inject_remembered_parameters(self, user_text, content)
+        except Exception:
+            logger.debug("User-parameter injection failed", exc_info=True)
+        return content
+
     def _activate_requested_chat_for_turn(self, requested_chat_id: int | None) -> None:
         """Reassert chat affinity inside the async turn, after scheduling delays."""
         if requested_chat_id is None or not getattr(self, "chat_manager", None):
@@ -180,6 +197,8 @@ class TurnActivationMixin:
             user_message_content = self._apply_plan_step(text, user_message_content)
         if isinstance(user_message_content, str):
             user_message_content = self._ground_surface_conversation(text, user_message_content)
+        if isinstance(user_message_content, str):
+            user_message_content = self._inject_turn_side_context(original_text, user_message_content)
         referent = getattr(self, "_anaphora_referent", "")
         if referent and isinstance(user_message_content, str):
             from distr.core.agent.anaphora import referent_hint
@@ -755,14 +774,8 @@ class TurnActivationMixin:
             from distr.core.human_engagement import desktop_conversation_reference
 
             user_content = desktop_conversation_reference(text)
-            try:
-                from distr.core.agent.services.llm.tool_routing import should_inject_clipboard, get_clipboard_content_fast
-                if should_inject_clipboard(text):
-                    clipboard = get_clipboard_content_fast()
-                    if clipboard and clipboard.strip():
-                        user_content = f"{user_content}\n\n[Clipboard content:\n{clipboard.strip()[:4000]}]"
-            except Exception:
-                pass
+            if isinstance(user_content, str):
+                user_content = self._inject_turn_side_context(text, user_content)
             if isinstance(user_content, str):
                 try:
                     from distr.core.agent.tools.vision.image_generator import (

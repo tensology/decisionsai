@@ -120,6 +120,10 @@ def _normalize_calendar_event_ids_raw(params: Dict[str, Any]) -> Any:
 _CALENDAR_ACTION_ALIASES: Dict[str, str] = {
     "get_calendars": "list_calendars",
     "calendars": "list_calendars",
+    "list_calendar": "list_calendars",
+    "calendar_list": "list_calendars",
+    "list_calendar_list": "list_calendars",
+    "get_calendar_list": "list_calendars",
     "list_calendar_events": "get_calendar_events",
     "list_events": "get_calendar_events",
     "search_calendar_events": "get_calendar_events",
@@ -163,7 +167,8 @@ def normalize_google_workspace_action_name(action: Optional[str]) -> Optional[st
     cleaned = action.strip()
     if not cleaned:
         return None
-    return _CALENDAR_ACTION_ALIASES.get(cleaned.lower(), cleaned)
+    lowered = cleaned.lower()
+    return _CALENDAR_ACTION_ALIASES.get(lowered, lowered)
 
 
 def _normalize_calendar_updates_raw(params: Dict[str, Any]) -> Any:
@@ -1969,10 +1974,14 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 except Exception:
                     pass
                 ok = sum(1 for r in rows if r.get("event_id"))
-                fail = len(rows) - ok
-                lines = [
-                    f"Batch calendar: created {ok} event(s), failed {fail}, input rows {len(raw_events)}.",
-                ]
+                requested = len(raw_events)
+                fail = max(len(rows) - ok, requested - ok, len(parse_errors))
+                lines = []
+                if ok < requested:
+                    lines.append(f"PARTIAL: created {ok} of {requested} requested event(s).")
+                lines.append(
+                    f"Batch calendar: created {ok} event(s), failed {fail}, input rows {requested}."
+                )
                 if parse_errors:
                     lines.append("Skipped invalid input rows:")
                     lines.extend(parse_errors[:10])
@@ -2142,7 +2151,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 return f"Document created successfully (ID: {doc_id}; URL: {doc_url})"
             
             else:
-                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, trash_emails, mark_as_spam, archive_email, mark_as_read, spam_summary, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, delete_calendar_events_batch, delete_calendar_events_matching, create_calendar_events_batch, get_calendar_event, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
+                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, trash_emails, mark_as_spam, archive_email, mark_as_read, spam_summary, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, list_calendars, create_calendar_event, update_calendar_event, delete_calendar_event, delete_calendar_events_batch, delete_calendar_events_matching, create_calendar_events_batch, get_calendar_event, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
         
         except Exception as e:
             logger.error(f"Error executing Google Workspace action: {e}", exc_info=True)

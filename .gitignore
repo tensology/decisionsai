@@ -171,6 +171,9 @@ db/whatsapp_media/
 
 # --- Docs (local notes only; tracked canonical docs are allowlisted) ---
 docs/*
+!docs/plans/
+docs/plans/*
+!docs/plans/false-success-defense.md
 !docs/avatar-animation-standard.md
 !docs/image-edit-contract.md
 !docs/orchestrator.md

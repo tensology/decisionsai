@@ -178,6 +178,12 @@ def _build_chat_tool_event(
     now = datetime.now(timezone.utc).isoformat()
     normalized_tool = (tool_name or "tool").strip()
     normalized_status = classify_tool_result_status(result, status)
+    if normalized_status == "completed" and tool_name:
+        from distr.core.agent.tool_outcome import classify_tool_outcome
+
+        normalized_status = classify_tool_outcome(
+            result, tool_name=tool_name, requested_status=status
+        ).status
     activity_style = _tool_activity_style(normalized_tool, result, instruction_hint)
     title = _tool_activity_title(normalized_tool, result, instruction_hint)
     event = {
@@ -204,40 +210,16 @@ def _build_chat_tool_event(
 
 
 def _looks_like_error(result: Optional[str]) -> bool:
-    lowered = (result or "").strip().lower()
-    if lowered.startswith(
-        (
-            "error:", "error executing", "failed:", "traceback",
-            "unsupported ", "unknown action", "missing required",
-            "could not ", "unable to ", "tensology error",
-        )
-    ):
-        return True
-    try:
-        payload = json.loads(result or "")
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return False
-    if not isinstance(payload, dict):
-        return False
-    status = str(payload.get("status") or "").lower()
-    return (
-        payload.get("success") is False
-        or bool(payload.get("error"))
-        or status in {"error", "failed", "failure"}
-    )
+    from distr.core.agent.tool_outcome import looks_like_error
+
+    return looks_like_error(result)
 
 
 def classify_tool_result_status(result: Optional[str], requested_status: str = "completed") -> str:
     """Return the truthful terminal state for a model-visible tool result."""
-    requested = (requested_status or "completed").strip().lower()
-    if requested in {"failed", "error", "cancelled", "canceled"}:
-        return "cancelled" if requested in {"cancelled", "canceled"} else "failed"
-    lowered = (result or "").strip().lower()
-    if lowered.startswith("approval required") or "[action required" in lowered:
-        return "waiting_for_user"
-    if _looks_like_error(result):
-        return "failed"
-    return requested
+    from distr.core.agent.tool_outcome import classify_tool_result_status as _classify
+
+    return _classify(result, requested_status)
 
 
 def _effective_instruction_hint(
@@ -496,6 +478,12 @@ def record_tool_execution(
     if not chat_id:
         return
     status = classify_tool_result_status(result, status)
+    if status == "completed":
+        from distr.core.agent.tool_outcome import classify_tool_outcome
+
+        status = classify_tool_outcome(
+            result, tool_name=tool_name, requested_status=status
+        ).status
     # New durable lifecycle. Providers which call ``record_tool_start`` before
     # execution update that exact event here; legacy completion-only callers
     # still get a valid start→terminal pair instead of losing activity.
@@ -541,7 +529,15 @@ def record_tool_execution(
             else:
                 finish_tool(
                     lifecycle_event_id,
-                    success=status not in {"failed", "error", "cancelled"},
+                    success=status not in {
+                        "failed",
+                        "error",
+                        "cancelled",
+                        "canceled",
+                        "partial",
+                        "queued",
+                        "timed_out",
+                    },
                     summary=_preview_result(result, 420),
                     detail=_full_result_for_chat(result),
                     metadata={

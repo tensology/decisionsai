@@ -349,9 +349,16 @@ class BackgroundChainRunner:
                     safe_func_args = self.service._normalize_tool_kwargs(
                         tool, with_turn_image(self.service, tool, func_args, captured=getattr(self, "_attached_image", None))
                     )
-                    loop = asyncio.get_running_loop()
-                    result = await loop.run_in_executor(
-                        None, lambda t=tool, a=safe_func_args: t._run(**a)
+                    from distr.core.agent.tool_timeout import (
+                        await_blocking_tool,
+                        timeout_seconds_for_tool,
+                    )
+
+                    timeout_seconds = timeout_seconds_for_tool(self.service, func_name, safe_func_args)
+                    result = await await_blocking_tool(
+                        lambda t=tool, a=safe_func_args: t._run(**a),
+                        timeout_seconds=timeout_seconds,
+                        tool_name=func_name,
                     )
                 except asyncio.CancelledError:
                     raise

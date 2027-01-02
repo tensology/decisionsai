@@ -492,6 +492,9 @@ class BaseLLMService(LLMSharedMixin, LLMService):
             redact_filesystem_paths_for_conversation,
         )
 
+        from distr.core.agent.claim_receipt_guard import rewrite_assistant_reply
+
+        content = rewrite_assistant_reply(content or "", getattr(self, "_messages", None))
         display = normalize_user_facing_dashes(
             redact_filesystem_paths_for_conversation(content or "")
         )

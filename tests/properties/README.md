@@ -23,6 +23,7 @@ These tests use Hypothesis to generate inputs and sequences of actions, then che
 | `test_telegram_everyday_properties.py` | Telegram directions, maps, and local file lookup. |
 | `test_tool_policy_and_file_ops_properties.py` | Tool execution policy and everyday file operations. |
 | `test_tool_wiring_images_and_errors.py` | Tool loader wiring, turn-attached images, and correct error reporting. |
+| `test_false_success_properties.py` | False-success classification, calendar aliases, clipboard intake, and claim vs receipt mismatches. |
 
 The live audit of the codebase against the anti-bloat baseline is separate, in `tests/core/test_anti_bloat_ratchet_live.py`, and is marked `slow`.
 

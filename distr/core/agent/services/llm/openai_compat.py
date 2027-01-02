@@ -395,10 +395,10 @@ class OpenAICompatibleLLMService(
         loop = asyncio.get_running_loop()
         from distr.core.agent.tools.vision.turn_image import with_turn_image
         func_args = with_turn_image(self, tool, func_args)
-        watch = getattr(self, "_run_progress_watch", None)
-        if watch is not None:
-            safe_func_args = self._normalize_tool_kwargs(tool, func_args)
-            return await loop.run_in_executor(None, lambda: tool._run(**safe_func_args))
+        # ProgressWatch covers whole-turn ceilings (default 30 minutes) and is
+        # not a substitute for the per-tool wall clock. A wedged execute_code
+        # scan previously ran until the turn ceiling because this branch skipped
+        # wait_for whenever a watch was attached.
         timeout_seconds = self._tool_execution_timeout_seconds(func_name, func_args)
         try:
             safe_func_args = self._normalize_tool_kwargs(tool, func_args)
@@ -969,6 +969,15 @@ class OpenAICompatibleLLMService(
 
                 # If the LLM returned text but no more tool calls, we're done
                 if not tool_calls and full_content.strip():
+                    from distr.core.agent.claim_receipt_guard import rewrite_premature_promise
+                    from distr.core.agent.services.llm.tool_routing import is_premature_promise_reply
+                    from distr.core.agent.tool_outcome import outcomes_from_messages
+
+                    if is_premature_promise_reply(full_content):
+                        full_content = rewrite_premature_promise(
+                            full_content,
+                            outcomes_from_messages(self._messages),
+                        )
                     self._handle_follow_up_content(full_content)
                     # Follow-up already pushes Start/Text/End for TTS — do not call
                     # _send_done_after_tools() afterwards or the user hears an extra \"Done\".
@@ -2382,6 +2391,11 @@ class OpenAICompatibleLLMService(
         content = image_error_reply(getattr(self, "_messages", None)) or OpenAICompatibleLLMService._ground_follow_up_content(self, content)
         if not content:
             return
+        from distr.core.agent.claim_receipt_guard import rewrite_assistant_reply, rewrite_premature_promise
+        from distr.core.agent.tool_outcome import outcomes_from_messages
+
+        content = rewrite_assistant_reply(content, getattr(self, "_messages", None))
+        content = rewrite_premature_promise(content, outcomes_from_messages(getattr(self, "_messages", None)))
 
         should_suppress = getattr(threading.current_thread(), 'suppress_tts_for_tool_chain', False)
 

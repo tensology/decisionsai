@@ -522,11 +522,17 @@ class AnthropicLLMService(BaseLLMService):
                                 eff_name,
                                 metadata={"arguments": sanitized_tool_arguments(safe_in)},
                             )
+                            from distr.core.agent.tool_timeout import timeout_seconds_for_tool
+
+                            timeout_seconds = timeout_seconds_for_tool(self, eff_name, safe_in)
                             coros.append(
-                                watch.wait(
-                                    loop.run_in_executor(None, lambda t=tool, inp=dict(safe_in): t._run(**inp)),
-                                    calls=[{"name": eff_name, "input": safe_in}],
-                                    chat_id=chat_id,
+                                asyncio.wait_for(
+                                    watch.wait(
+                                        loop.run_in_executor(None, lambda t=tool, inp=dict(safe_in): t._run(**inp)),
+                                        calls=[{"name": eff_name, "input": safe_in}],
+                                        chat_id=chat_id,
+                                    ),
+                                    timeout=timeout_seconds,
                                 )
                             )
                         outcomes = await asyncio.gather(*coros, return_exceptions=True)
@@ -585,9 +591,15 @@ class AnthropicLLMService(BaseLLMService):
                             )
                             loop = asyncio.get_running_loop()
                             watch.rounds = round_num
-                            result = await watch.wait(loop.run_in_executor(
-                                None, lambda t=tool, inp=safe_input: t._run(**inp)
-                            ), calls=[{"name": eff_name, "input": safe_input}], chat_id=chat_id)
+                            from distr.core.agent.tool_timeout import timeout_seconds_for_tool
+
+                            timeout_seconds = timeout_seconds_for_tool(self, eff_name, safe_input)
+                            result = await asyncio.wait_for(
+                                watch.wait(loop.run_in_executor(
+                                    None, lambda t=tool, inp=safe_input: t._run(**inp)
+                                ), calls=[{"name": eff_name, "input": safe_input}], chat_id=chat_id),
+                                timeout=timeout_seconds,
+                            )
                             tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": str(result)})
                             record_tool_execution(
                                 chat_id,
@@ -619,8 +631,17 @@ class AnthropicLLMService(BaseLLMService):
 
             # --- Save final response ---
             if final_text:
+                from distr.core.agent.claim_receipt_guard import (
+                    rewrite_assistant_reply,
+                    rewrite_premature_promise,
+                )
                 from distr.core.agent.services.tts.prosody import strip_prosody_tags
+                from distr.core.agent.tool_outcome import outcomes_from_messages
 
+                final_text = rewrite_assistant_reply(final_text, getattr(self, "_messages", None))
+                final_text = rewrite_premature_promise(
+                    final_text, outcomes_from_messages(getattr(self, "_messages", None))
+                )
                 persisted_text = strip_prosody_tags(final_text) if "<" in final_text else final_text
                 self._messages.append({"role": "assistant", "content": persisted_text})
                 if self.chat_manager:

@@ -348,6 +348,17 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
             text,
             source="telegram" if is_telegram else "chat",
         )
+        if isinstance(user_text_for_model, str) and hasattr(self, "_inject_turn_side_context"):
+            user_text_for_model = self._inject_turn_side_context(text, user_text_for_model)
+        elif isinstance(user_text_for_model, str):
+            try:
+                from distr.core.agent.clipboard_intake import inject_clipboard_into_turn
+                from distr.core.agent.user_parameter_memory import inject_remembered_parameters
+
+                user_text_for_model = inject_clipboard_into_turn(text, user_text_for_model)
+                user_text_for_model = inject_remembered_parameters(self, text, user_text_for_model)
+            except Exception:
+                pass
 
         # Vision handling
         image_path = get_image_path_from_context(uploaded_image_path)
@@ -818,6 +829,16 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
 
             # 13. Save response (clean markdown for display)
             if full_response:
+                from distr.core.agent.claim_receipt_guard import (
+                    rewrite_assistant_reply,
+                    rewrite_premature_promise,
+                )
+                from distr.core.agent.tool_outcome import outcomes_from_messages
+
+                full_response = rewrite_assistant_reply(full_response, getattr(self, "_messages", None))
+                full_response = rewrite_premature_promise(
+                    full_response, outcomes_from_messages(getattr(self, "_messages", None))
+                )
                 full_response = clean_text_for_tts(full_response, strip_whitespace=True)
             if current_chat_id and full_response:
                 if tool_calls and any(tc.get('function', {}).get('name') == 'clear_agent_conversation' for tc in tool_calls):
@@ -1133,9 +1154,16 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                         metadata={"arguments": sanitized_tool_arguments(args_dict)},
                     )
 
-                    loop = asyncio.get_running_loop()
-                    result = await loop.run_in_executor(
-                        None, lambda t=tool, a=args_dict: t._run(**a)
+                    from distr.core.agent.tool_timeout import (
+                        await_blocking_tool,
+                        timeout_seconds_for_tool,
+                    )
+
+                    timeout_seconds = timeout_seconds_for_tool(self, tool_name, args_dict)
+                    result = await await_blocking_tool(
+                        lambda t=tool, a=args_dict: t._run(**a),
+                        timeout_seconds=timeout_seconds,
+                        tool_name=tool_name,
                     )
                     results.append(result)
 
@@ -1190,8 +1218,16 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                             instruction_hint=f"Matched from {tool_name}",
                             metadata={"arguments": sanitized_tool_arguments(args_dict)},
                         )
-                        result = await loop.run_in_executor(
-                            None, lambda t=matched, a=args_dict: t._run(**a)
+                        from distr.core.agent.tool_timeout import (
+                            await_blocking_tool,
+                            timeout_seconds_for_tool,
+                        )
+
+                        timeout_seconds = timeout_seconds_for_tool(self, matched.name, args_dict)
+                        result = await await_blocking_tool(
+                            lambda t=matched, a=args_dict: t._run(**a),
+                            timeout_seconds=timeout_seconds,
+                            tool_name=matched.name,
                         )
                         results.append(result)
                         chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
