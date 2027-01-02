@@ -380,6 +380,10 @@ def maybe_run_silent_research(
         except Exception:
             logger.debug("silent_research: could not append specialist memory", exc_info=True)
 
+    if not store.can_record_suggestion():
+        return None
+    if not str(text or "").strip():
+        return None
     row_id = store.add(
         kind=kind,
         text=text,

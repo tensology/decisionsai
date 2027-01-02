@@ -1123,7 +1123,32 @@ class OrchestratorIntakeService:
         return WorkIntakeDecision(WorkIntakeAction.ANSWER_DIRECTLY, "Conversational or non-explicit request; preserve normal agent behaviour")
 
     def ingest(self, intake: WorkIntake, *, execute: bool = True) -> WorkIntakeDecision:
-        decision = self.classify(intake)
+        from distr.core.work_intake.conversation import (
+            attach_conversation_context,
+            clear_pending_request,
+            remember_pending_request,
+            resume_text_for_confirmation,
+        )
+
+        attach_conversation_context(intake)
+        resumed = resume_text_for_confirmation(intake)
+        classify_intake = intake
+        if resumed:
+            classify_intake = WorkIntake(
+                source=intake.source,
+                user_text=resumed,
+                transcript="",
+                attachments=list(intake.attachments),
+                source_user_id=intake.source_user_id,
+                source_thread_id=intake.source_thread_id,
+                source_message_id=intake.source_message_id,
+                project_hint=intake.project_hint,
+                board_hint=intake.board_hint,
+                workflow_hint=intake.workflow_hint,
+                conversation_context=intake.conversation_context or resumed,
+                metadata=dict(intake.metadata or {}),
+            )
+        decision = self.classify(classify_intake)
         if not execute or decision.action == WorkIntakeAction.ANSWER_DIRECTLY:
             self._log_decision(intake, decision)
             return decision
@@ -1175,6 +1200,10 @@ class OrchestratorIntakeService:
             else:
                 decision.handled = True
                 decision.status = "needs_info"
+                if decision.action == WorkIntakeAction.ASK_MISSING_INFO:
+                    remember_pending_request(intake, intake.text or intake.conversation_context)
+            if decision.action != WorkIntakeAction.ASK_MISSING_INFO:
+                clear_pending_request(intake)
             decision.diagnostics["triage_elapsed_ms"] = round((time.monotonic() - started) * 1000, 2)
             try:
                 from distr.core.automation_orchestrator import dispatch_matching_channel_automations
@@ -1201,6 +1230,7 @@ class OrchestratorIntakeService:
             decision.handled = True
             decision.response_text = scope.prompt
             decision.diagnostics["scope_needs_info"] = True
+            remember_pending_request(intake, intake.text or intake.conversation_context)
         except Exception as exc:
             logger.exception("Orchestrator request failed uid=%s action=%s", intake.intake_uid, decision.action.value)
             decision.status = "failed"

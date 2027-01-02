@@ -27,6 +27,7 @@ KEEP_DAYS = 30.0
 
 STATUS_NEW = "new"
 STATUS_DISMISSED = "dismissed"
+STATUS_ACTIONED = "actioned"
 
 
 def ensure_tables() -> None:
@@ -177,7 +178,50 @@ def count_since(since_ts: float) -> int:
         return int(row[0] or 0) if row else 0
     except Exception:
         logger.debug("suggestion_store: count_since failed", exc_info=True)
-        return 0
+        # Fail closed: a lookup error must not reopen the daily budget.
+        return 10**9
+
+
+def remaining_daily_budget(settings: dict[str, Any] | None = None) -> int:
+    """Shared daily budget across ambient, value-monitor, and silent-research writers."""
+    cfg = settings if isinstance(settings, dict) else {}
+    level = str(cfg.get("initiative_level") or "operate").strip().lower()
+    default_budget = 15 if level == "own" else 6
+    try:
+        budget = max(0, int(cfg.get("initiative_suggestion_budget_per_day", default_budget)))
+    except (TypeError, ValueError):
+        budget = default_budget
+    used = count_since(time.time() - 86400.0)
+    return max(0, budget - used)
+
+
+def can_record_suggestion(settings: dict[str, Any] | None = None) -> bool:
+    """True when the shared daily budget still has room."""
+    return remaining_daily_budget(settings) > 0
+
+
+def action(suggestion_id: Any) -> bool:
+    """Mark one suggestion actioned. True when a row changed."""
+    try:
+        sid = int(suggestion_id)
+    except (TypeError, ValueError):
+        return False
+    try:
+        ensure_tables()
+        with engine.begin() as conn:
+            result = conn.execute(sql_text(
+                "UPDATE initiative_suggestions SET status = :status, dismissed_at = :now "
+                "WHERE id = :id AND status = :current"
+            ), {
+                "status": STATUS_ACTIONED,
+                "now": time.time(),
+                "id": sid,
+                "current": STATUS_NEW,
+            })
+            return bool(result.rowcount)
+    except Exception:
+        logger.debug("suggestion_store: could not action suggestion", exc_info=True)
+        return False
 
 
 def dismiss(suggestion_id: Any) -> bool:

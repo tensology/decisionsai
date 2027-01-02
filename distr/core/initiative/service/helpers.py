@@ -601,6 +601,10 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
         return
 
     item = inbox[0]
+    if not store.can_record_suggestion(settings):
+        return
+    if not str(item.get("text") or "").strip():
+        return
     store.add(
         kind=item.get("kind"),
         text=item.get("text"),

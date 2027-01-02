@@ -406,6 +406,10 @@ def run_proactive_value_cycle(
 
     recorded: list[dict[str, Any]] = []
     for item in inbox:
+        if not suggestion_store.can_record_suggestion(cfg):
+            break
+        if not str(item.get("text") or "").strip():
+            continue
         row_id = suggestion_store.add(
             kind=item["kind"],
             text=item["text"],

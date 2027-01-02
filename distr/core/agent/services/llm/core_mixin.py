@@ -412,6 +412,8 @@ class LLMSharedMixin(
                             metadata["active_project_id"] = int(chat.project_id)
                 except Exception:
                     logger.debug("Agent work-intake project lookup failed", exc_info=True)
+            from distr.core.work_intake.conversation import attach_conversation_context
+
             intake = WorkIntake(
                 source=source,
                 user_text=clean,
@@ -419,6 +421,7 @@ class LLMSharedMixin(
                 project_hint=project_hint,
                 metadata=metadata,
             )
+            attach_conversation_context(intake, chat_id=chat_id)
             decision = get_work_intake_service().ingest(intake)
             if not decision.handled:
                 return False

@@ -1689,6 +1689,8 @@ class TelegramMessagesMixin:
                 WorkIntakeAttachment(kind="image", path=path, name=Path(path).name)
                 for path in dict.fromkeys(image_paths) if path not in downloaded_files
             )
+            from distr.core.work_intake.conversation import attach_conversation_context
+
             intake = WorkIntake(
                 source="telegram",
                 user_text=combined if input_type != "voice" else "",
@@ -1701,6 +1703,10 @@ class TelegramMessagesMixin:
                     "input_type": input_type,
                     "source_message_ids": list(dict.fromkeys(source_message_ids)),
                 },
+            )
+            attach_conversation_context(
+                intake,
+                chat_id=getattr(self, "_telegram_batch_thread_id", None),
             )
             # Bind the original per-message text before ingest persists its decision.
             telegram_source["intake_uid"] = intake.intake_uid

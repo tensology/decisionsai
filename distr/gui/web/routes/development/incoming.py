@@ -1162,7 +1162,7 @@ def register_routes(router, templates):
                         root.params = _json.dumps(params)
                         db.commit()
                 mark_development_thread(int(chat_id))
-                suggestion_store.dismiss(suggestion_id)
+                suggestion_store.action(suggestion_id)
                 return {
                     "success": True,
                     "chat_id": int(chat_id),
@@ -1213,7 +1213,7 @@ def register_routes(router, templates):
                         agent = primary_agent(db)
                         if agent and agent.main_chat_id:
                             target_chat_id = int(agent.main_chat_id)
-                suggestion_store.dismiss(suggestion_id)
+                suggestion_store.action(suggestion_id)
                 dispatched = False
                 try:
                     if target_chat_id:
