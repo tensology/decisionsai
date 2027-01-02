@@ -937,6 +937,14 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
     try:
         raw = path.read_bytes()
         packet = json.loads(raw)
+        if isinstance(packet, dict) and packet.get("schema_version") == "run_evidence_v1":
+            _require(packet.get("ticket_id") == ticket_id,
+                     "The evidence packet belongs to a different ticket, board or project.")
+            from .run_evidence import inspect_run_evidence_packet
+
+            inspected = inspect_run_evidence_packet(packet, ticket_id=ticket_id)
+            inspected["packet_sha256"] = hashlib.sha256(raw).hexdigest()
+            return inspected
         _require(isinstance(packet, dict) and packet.get("ticket_id") == ticket_id and
                  (board_id is None or packet.get("board_id") == board_id) and
                  (project_id is None or packet.get("project_id") == project_id),
@@ -1129,6 +1137,15 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
         return True
     result = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
     if result is None:
+        from .run_evidence import ensure_canonical_evidence_packet, ticket_is_protected_closeout
+
+        if not ticket_is_protected_closeout(ticket):
+            built = ensure_canonical_evidence_packet(
+                ticket_id, ticket=ticket, board_id=board_id, project_id=project_id,
+            )
+            if built is not None:
+                result = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
+    if result is None:
         from distr.core.intent_scope import requests_read_only_run
 
         # Missing metadata is not evidence that implementation work is read-only.
@@ -1189,6 +1206,8 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
                         raise
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise ValidationBlocked(f"Accepted failure still requires trusted launch and scoped action evidence: {exc}") from exc
+    if result.get("packet_kind") == "run_evidence" and lane in _QA_NAMES and result["state"] == "ready_for_qa":
+        return True
     replay_local = lane in _QA_NAMES and result.get("local_candidate_replay") is True
     if result["state"] in {"ready_for_qa", "accepted"} or result["stopped_at"] == "G5" or replay_local:
         from distr.core.kanban.closeout import rerun_closeout
