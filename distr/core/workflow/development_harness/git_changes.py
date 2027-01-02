@@ -109,6 +109,10 @@ def _audit_only_request(prompt: str, *, bounded_automation: str | None = None) -
     text = re.sub(r"\s+", " ", str(prompt or "").split('\n\nRetained proposal conversation evidence', 1)[0]).strip().lower()
     if re.search(r'\b(?:audit[ -]only|review[ -]only|strictly read[ -]only)\b', text):
         return True
+    if re.search(r'\b(?:health[ -]?check|quote health|daily quote)\b', text) and not re.search(
+        r'\b(?:fix|implement|change|deploy|edit)\b', text
+    ):
+        return True
     # Operational work that starts with "Review" but then files tickets or takes
     # action is not an audit-only / plan-locked turn.
     if re.search(

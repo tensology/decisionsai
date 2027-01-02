@@ -129,6 +129,7 @@ class VerificationReceipts:
         self.checks: dict[str, dict] = {}
         self.history: list[dict] = []
         text = verification_instruction(instruction).lower()
+        health_check = bool(re.search(r'\b(?:health[ -]?check|quote health|daily quote)\b', text))
         self.required = [name for name, pattern in (
             ('tests', r'\b(?:tests?|pytest|regressions?)\b'),
             ('acceptance', r'\b(?:check|confirm|verify)\b[^.\n]*\bacceptance criteri(?:on|a)\b'),
@@ -139,6 +140,9 @@ class VerificationReceipts:
             ('typecheck', r'\b(?:typecheck|typescript checks?|type checks?)\b'),
             ('browser', r'\b(?:playwright|e2e|browser\s+(?:check|tests?|spec)s?|run\s+(?:the\s+|a\s+)?browser(?:\s+check)?)\b'),
         ) if re.search(pattern, text)]
+        if health_check:
+            # A daily health check can produce HTTP/page checks, not a UI code review.
+            self.required = [name for name in self.required if name != 'browser']
 
     @staticmethod
     def categories(key: str) -> set[str]:

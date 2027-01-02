@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
 from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
 from distr.core.db.time import utc_now_naive
@@ -262,9 +263,15 @@ def check_worker_heartbeats():
                 from distr.core.db.kanban import ProjectExecutionSession
                 from distr.core.workflow.run_control import utc_now_naive as _now
                 from distr.core.workflow.stall_recovery import (
+                    AUTO_STALL_RECOVERY_SOAK_ENV,
                     auto_stall_recovery_enabled,
                     handle_stalled_run,
+                    record_stall_soak_observation,
                 )
+                if str(os.environ.get(AUTO_STALL_RECOVERY_SOAK_ENV, "") or "").strip().lower() in {
+                    "1", "true", "yes", "on",
+                }:
+                    record_stall_soak_observation(run_id=int(run.id), unsafe=False)
 
                 now_dt = _now()
                 stale_sessions = (
@@ -359,3 +366,9 @@ def check_worker_heartbeats():
                 )
     if changed:
         increment_workflow_updated()
+    try:
+        from distr.core.automation.store import reconcile_stale_automation_runs
+
+        reconcile_stale_automation_runs()
+    except Exception:
+        logging.getLogger(__name__).warning("Stale automation reconciliation failed", exc_info=True)

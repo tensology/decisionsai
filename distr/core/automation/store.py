@@ -807,7 +807,7 @@ def sync_finished_development_automation_run(chat_id: int) -> int:
 
 def sync_development_automation_run_results(session, active_rows) -> int:
     """Apply terminal results only to their linked Automation run rows."""
-    terminal = {"completed", "failed", "cancelled", "stopped", "skipped"}
+    terminal = {"completed", "failed", "cancelled", "stopped", "skipped", "blocked"}
     synced = 0
     for row in active_rows:
         data = json_config(row.run_data)
@@ -1059,12 +1059,16 @@ def reconcile_stale_automation_runs(
             .all()
         )
         for row in stuck:
-            started = row.started_at or row.created_at
+            started = row.started_at
             if started is None or started <= cutoff:
                 row.status = "failed"
                 row.completed_at = ref
-                if not row.error:
-                    row.error = "Marked failed by stale automation reconciliation (stuck in running)."
+                data = json_config(row.run_data)
+                if not str(data.get("error") or data.get("summary") or "").strip():
+                    data["error"] = "Marked failed by stale automation reconciliation (stuck in running)."
+                    data["summary"] = data["error"]
+                    data["message"] = data["error"]
+                    row.run_data = json.dumps(data, ensure_ascii=False, default=str)
                 reconciled.append(int(row.id))
         if reconciled and session is None:
             db.commit()

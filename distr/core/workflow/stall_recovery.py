@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -77,10 +78,67 @@ _NON_RECOVERABLE_FAILURE_RE = re.compile(
 )
 
 
-def auto_stall_recovery_enabled() -> bool:
-    """Return True when autonomous orchestrator stall recovery is enabled via env."""
-    raw = str(os.environ.get(AUTO_STALL_RECOVERY_ENV, "") or "").strip().lower()
+AUTO_STALL_RECOVERY_SOAK_ENV = "DECISIONS_AUTO_STALL_RECOVERY_SOAK"
+AUTO_STALL_RECOVERY_FORCE_ENV = "DECISIONS_AUTO_STALL_RECOVERY_FORCE"
+SOAK_MIN_OBSERVATIONS = 5
+
+
+def _env_flag(name: str) -> bool:
+    raw = str(os.environ.get(name, "") or "").strip().lower()
     return raw in {"1", "true", "yes", "on"}
+
+
+def soak_ledger_path() -> Path:
+    override = str(os.environ.get("DECISIONS_H1_SOAK_PATH") or "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".decisions" / "h1_stall_soak.json"
+
+
+def record_stall_soak_observation(*, run_id: int, unsafe: bool = False) -> dict[str, Any]:
+    """Record one stall observation for the H1 soak. Never retries work."""
+    path = soak_ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    observations = int(data.get("observations") or 0) + 1
+    unsafe_count = int(data.get("unsafe") or 0) + (1 if unsafe else 0)
+    payload = {
+        "observations": observations,
+        "unsafe": unsafe_count,
+        "last_run_id": int(run_id),
+        "complete": observations >= SOAK_MIN_OBSERVATIONS and unsafe_count == 0,
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
+
+
+def soak_complete() -> bool:
+    """True when the soak ledger has enough safe observations."""
+    path = soak_ledger_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except Exception:
+        return False
+    return bool(isinstance(data, dict) and data.get("complete"))
+
+
+def auto_stall_recovery_enabled() -> bool:
+    """Return True when autonomous stall recovery may retry work.
+
+    Default stays off. ``DECISIONS_AUTO_STALL_RECOVERY=1`` records soak
+    observations and still refuses autonomous retries until the soak is
+    complete, unless ``DECISIONS_AUTO_STALL_RECOVERY_FORCE=1`` is set.
+    """
+    if _env_flag(AUTO_STALL_RECOVERY_FORCE_ENV):
+        return True
+    if not _env_flag(AUTO_STALL_RECOVERY_ENV):
+        return False
+    return soak_complete()
 
 
 def _has_human_gate(data: dict[str, Any]) -> bool:

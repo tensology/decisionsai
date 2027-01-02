@@ -110,6 +110,7 @@ def test_h1_env_flag_off_keeps_readonly_stall_behavior(isolated_db, temp_git_rep
 
 def test_h1_autonomous_stall_retry_idempotency_reslice_and_escalation(isolated_db, temp_git_repo, monkeypatch):
     monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY", "1")
+    monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY_FORCE", "1")
     sf = isolated_db["session_factory"]
     run_id, step_id, sess1_id, project_id = _seed_stalled_run(sf, temp_git_repo)
 
@@ -182,6 +183,7 @@ def test_h1_autonomous_stall_retry_idempotency_reslice_and_escalation(isolated_d
 
 def test_h1_never_auto_approves_start_or_route_approval(isolated_db, temp_git_repo, monkeypatch):
     monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY", "1")
+    monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY_FORCE", "1")
     sf = isolated_db["session_factory"]
     run_id, _, _, _ = _seed_stalled_run(
         sf,
@@ -203,6 +205,7 @@ def test_h1_never_auto_approves_start_or_route_approval(isolated_db, temp_git_re
 def test_h1_retry_steer_includes_last_activity_and_stall_type(isolated_db, temp_git_repo, monkeypatch):
     """VNX worker_heartbeat pattern: feed last activity + stall type into retry steer."""
     monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY", "1")
+    monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY_FORCE", "1")
     sf = isolated_db["session_factory"]
     run_id, step_id, sess_id, _ = _seed_stalled_run(sf, temp_git_repo, age_seconds=420)
     stale_ts = utc_now_naive() - timedelta(seconds=420)
@@ -237,6 +240,7 @@ def test_h1_incident_classification_routes_h5_and_h9_outside_retry_ladder(isolat
     from distr.core.workflow.stall_recovery import classify_incident, handle_failed_step
 
     monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY", "1")
+    monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY_FORCE", "1")
 
     h5 = classify_incident("Step rejected: missing required handoff field completion_manifest")
     assert h5["incident_class"] == "missing_handoff_field"
@@ -297,6 +301,7 @@ def test_h1_failed_step_uses_retry_then_reslice_then_escalate(isolated_db, temp_
     from distr.core.workflow.stall_recovery import handle_failed_step
 
     monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY", "1")
+    monkeypatch.setenv("DECISIONS_AUTO_STALL_RECOVERY_FORCE", "1")
     sf = isolated_db["session_factory"]
     run_id, step_id, _, _ = _seed_stalled_run(sf, temp_git_repo, age_seconds=5)
 
