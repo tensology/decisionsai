@@ -64,6 +64,10 @@ _HONEST_RE = re.compile(
     r")"
 )
 _ALL_COUNT_RE = re.compile(r"(?i)\b(?:all|every)\s+(\d+)\b")
+_STAGED_CLAIM_RE = re.compile(
+    r"(?i)\b(?:staged|staging complete|has been staged|i(?:'ve| have) staged)\b"
+)
+_STAGE_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 
 
 def _audit_path() -> Path:
@@ -165,6 +169,28 @@ def evaluate_claim_against_receipts(
     queued = [item for item in items if item.status == STATUS_QUEUED]
     if queued and _claims_completion(text):
         return UNBACKED_SEND_FALLBACK, "queued_claimed_sent"
+
+    if _STAGED_CLAIM_RE.search(text):
+        staged_ids: set[str] = set()
+        saw_receipt = False
+        for item in items:
+            receipt_ids = item.evidence.get("ids") or []
+            if "STAGE_RECEIPT" in (item.result or ""):
+                saw_receipt = True
+                staged_ids.update(str(x) for x in receipt_ids)
+        claimed_keys = set(_STAGE_KEY_RE.findall(text))
+        if not saw_receipt or (claimed_keys and not (claimed_keys & staged_ids) and not staged_ids):
+            return (
+                "That Jira/ticket staging step did not produce a stage receipt, so I cannot say it was staged.",
+                "staged_without_receipt",
+            )
+        if claimed_keys and staged_ids and not claimed_keys.issubset(staged_ids) and not any(
+            key in staged_ids for key in claimed_keys
+        ):
+            return (
+                "That Jira/ticket staging step did not produce a stage receipt, so I cannot say it was staged.",
+                "staged_key_mismatch",
+            )
 
     claimed_all = _claimed_all_count(text)
     if claimed_all:

@@ -35,8 +35,8 @@ def _prebuilt_voice_note_path(data) -> str | None:
     return None
 
 
-def _ack_send_to_telegram(data, *, ok: bool, message: str) -> None:
-    """Record delivery success or failure for a waiting voice-note tool."""
+def _ack_send_to_telegram(data, *, ok: bool, message: str, message_id: str | int | None = None, file_path: str | None = None) -> None:
+    """Record delivery success or failure for a waiting Telegram tool."""
     if not isinstance(data, dict):
         return
     ack_id = data.get("ack_id")
@@ -45,9 +45,25 @@ def _ack_send_to_telegram(data, *, ok: bool, message: str) -> None:
     try:
         from distr.core.actions.ipc_ack import write_ack
 
-        write_ack(str(ack_id), {"ok": bool(ok), "message": str(message or "")})
+        payload = {"ok": bool(ok), "message": str(message or "")}
+        if message_id not in (None, ""):
+            payload["message_id"] = str(message_id)
+        if file_path:
+            payload["file_path"] = str(file_path)
+        write_ack(str(ack_id), payload)
     except Exception:
         logger.debug("[Telegram] Failed writing delivery ack", exc_info=True)
+
+
+def _telegram_delivery_message_id(manager) -> str:
+    """Best-effort Telegram message id from the manager after a send."""
+    if manager is None:
+        return ""
+    for attr in ("last_sent_message_id", "last_telegram_message_id", "_last_sent_message_id"):
+        value = getattr(manager, attr, None)
+        if value not in (None, ""):
+            return str(value)
+    return ""
 
 
 class EventsTelegramMixin:
@@ -726,14 +742,16 @@ class EventsTelegramMixin:
                 _ack_send_to_telegram(data, ok=False, message="Voice note audio file was missing at delivery time")
                 return False
 
+            ack_id = str(data.get("ack_id") or "").strip()
             sent = self.telegram_manager.send_to_telegram(
                 text=text_to_send,
                 audio_file_path=audio_path,
                 screenshot_path=screenshot_path,
                 reply_markup=data.get("reply_markup"),
-                interaction_token=data.get("interaction_token"),
+                interaction_token=data.get("interaction_token") or (f"ack:{ack_id}" if ack_id else None),
             )
             delivered = sent is not False
+            message_id = _telegram_delivery_message_id(self.telegram_manager)
             if delivered:
                 self._record_telegram_direct_intake_response(
                     text_to_send or data.get("text") or data.get("voice_note_message") or ""
@@ -752,6 +770,7 @@ class EventsTelegramMixin:
                 data,
                 ok=delivered,
                 message="Telegram delivery succeeded" if delivered else "Telegram rejected the outbound payload",
+                message_id=message_id or None,
             )
             return delivered
 
@@ -1227,12 +1246,15 @@ class EventsTelegramMixin:
             try:
                 if not os.path.exists(file_path) or os.path.getsize(file_path) <= 0:
                     logger.warning("[EVENT QUEUE] Skipping empty or missing Telegram file: %s", file_path)
+                    _ack_send_to_telegram(data, ok=False, message="Telegram file was missing or empty", file_path=file_path)
                     return
             except OSError:
                 logger.warning("[EVENT QUEUE] Skipping unreadable Telegram file: %s", file_path)
+                _ack_send_to_telegram(data, ok=False, message="Telegram file was unreadable", file_path=file_path)
                 return
             if not explicit_artifact_intent:
                 logger.info("[EVENT QUEUE] Skipping unsolicited Telegram file: %s", file_path)
+                _ack_send_to_telegram(data, ok=False, message="Unsolicited Telegram file send was skipped", file_path=file_path)
                 return
             if not connected:
                 logger.warning("[EVENT QUEUE] Telegram not connected; queuing outbound file for reconnect")
@@ -1260,18 +1282,35 @@ class EventsTelegramMixin:
             ))
             if not decision.should_send:
                 logger.info("[EVENT QUEUE] Engagement policy suppressed Telegram file: %s", decision.suppress_reason)
+                _ack_send_to_telegram(
+                    data,
+                    ok=False,
+                    message=f"Engagement policy suppressed file delivery: {decision.suppress_reason}",
+                    file_path=file_path,
+                )
                 return
             caption = decision.final_text or caption
 
+            ack_id = str(data.get("ack_id") or "").strip()
+            token = f"ack:{ack_id}" if ack_id else None
             if file_type == 'image':
-                self.telegram_manager.send_to_telegram(text=caption, screenshot_path=file_path)
+                sent = self.telegram_manager.send_to_telegram(text=caption, screenshot_path=file_path, interaction_token=token)
             elif file_type == 'audio':
-                self.telegram_manager.send_to_telegram(text=caption, audio_file_path=file_path)
+                sent = self.telegram_manager.send_to_telegram(text=caption, audio_file_path=file_path, interaction_token=token)
             elif file_type == 'video':
-                self.telegram_manager.send_to_telegram(text=caption, video_path=file_path)
+                sent = self.telegram_manager.send_to_telegram(text=caption, video_path=file_path, interaction_token=token)
             else:
-                self.telegram_manager.send_to_telegram(text=caption, document_path=file_path)
+                sent = self.telegram_manager.send_to_telegram(text=caption, document_path=file_path, interaction_token=token)
+            delivered = sent is not False
+            _ack_send_to_telegram(
+                data,
+                ok=delivered,
+                message="Telegram file delivery succeeded" if delivered else "Telegram rejected the outbound file",
+                message_id=_telegram_delivery_message_id(self.telegram_manager) or None,
+                file_path=file_path,
+            )
             logger.info(f"[EVENT QUEUE] ✅ Sent {file_type} to Telegram: {file_name}")
         else:
             logger.warning(f"[EVENT QUEUE] ⚠️ Cannot send file - has_manager={has_tm}, connected={connected}, file_path={file_path}")
+            _ack_send_to_telegram(data, ok=False, message="Telegram manager or file path missing", file_path=file_path)
 

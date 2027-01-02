@@ -47,6 +47,7 @@ _QUEUED_DELIVERY_TOOLS = frozenset(
         "send_file_to_telegram",
         "send_message_to_telegram",
         "send_to_telegram",
+        "send_voice_note_to_telegram",
     }
 )
 
@@ -88,6 +89,13 @@ _CREATED_OF_RE = re.compile(
 )
 _EVENT_ID_RE = re.compile(r"\b(?:id|event_id|message_id|file_id)\s*[:=]\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
 _MESSAGE_ID_JSON_KEYS = ("id", "message_id", "file_id", "event_id")
+_STAGE_RECEIPT_RE = re.compile(
+    r"STAGE_RECEIPT\s+staged=(true|false)\s+keys=([^\s]*)\s+ticket_ids=([^\s]*)\s+count=(\d+)",
+    re.IGNORECASE,
+)
+_STRUCTURED_SEND_RE = re.compile(
+    r"(?i)\b(?:file sent|voice note sent)\b.*\bmessage_id=([A-Za-z0-9_.:-]+)"
+)
 
 _QUEUED_TEXT_RE = re.compile(
     r"(?i)\b(?:"
@@ -181,6 +189,13 @@ def extract_receipt_ids(result: str) -> list[str]:
     """Collect confirmation ids advertised in a tool result."""
     text = str(result or "")
     ids = [m.group(1) for m in _EVENT_ID_RE.finditer(text)]
+    structured_send = _STRUCTURED_SEND_RE.search(text)
+    if structured_send:
+        ids.append(structured_send.group(1))
+    stage = _STAGE_RECEIPT_RE.search(text)
+    if stage and stage.group(1).lower() == "true":
+        ids.extend([part for part in (stage.group(2) or "").split(",") if part])
+        ids.extend([part for part in (stage.group(3) or "").split(",") if part])
     try:
         payload = json.loads(text)
     except (TypeError, ValueError, json.JSONDecodeError):
@@ -287,6 +302,16 @@ def classify_tool_outcome(
             failed=failed,
             evidence=evidence,
             reason="partial_marker",
+        )
+
+    stage = _STAGE_RECEIPT_RE.search(text)
+    if stage and stage.group(1).lower() != "true":
+        return ToolOutcome(
+            status=STATUS_FAILED,
+            tool_name=name,
+            result=text,
+            evidence=evidence,
+            reason="stage_receipt_empty",
         )
 
     queued_tool = name in _QUEUED_DELIVERY_TOOLS

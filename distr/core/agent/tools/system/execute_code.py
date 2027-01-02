@@ -553,7 +553,54 @@ Corrected code:"""
             # NOTE: Removed TTS status message - tools should only communicate on completion or failure
             # Users don't want intermediate "Ok, generating code quickly..." messages sent to Telegram
             
-            # Create execution environment with common imports
+            from distr.core.agent.tools.system.execute_code_runner import (
+                DEFAULT_EXECUTE_CODE_TIMEOUT_S,
+                run_code_in_subprocess,
+            )
+
+            try:
+                ran = run_code_in_subprocess(
+                    code,
+                    timeout_s=DEFAULT_EXECUTE_CODE_TIMEOUT_S,
+                    extras={
+                        "dropped_files": dropped_files if dropped_files else [],
+                        "last_dropped_file": last_dropped_file,
+                        "last_dropped_files": last_dropped_files,
+                    },
+                )
+            except TimeoutError as exc:
+                return f"Error: {exc}"
+
+            stdout_output = ran.get("stdout") or ""
+            stderr_output = ran.get("stderr") or ""
+            if ran.get("returncode"):
+                error_text = (stderr_output or stdout_output or "code execution failed").strip()
+                return f"Error executing code: {error_text}"
+
+            result_parts = []
+            if stdout_output:
+                result_parts.append(f"Output:\n{stdout_output}")
+            if stderr_output:
+                result_parts.append(f"Warnings/Errors:\n{stderr_output}")
+            result_value = ran.get("result")
+            if result_value is not None:
+                result_parts.append(f"Result: {result_value}")
+            if result_parts:
+                result = "\n\n".join(result_parts)
+                if 'Result:' in result and ('/' in result or '\\' in result):
+                    path_match = re.search(r'Result:\s*([^\n]+)', result)
+                    if path_match:
+                        potential_path = os.path.expanduser(path_match.group(1).strip())
+                        if os.path.exists(potential_path) and os.path.isfile(potential_path):
+                            hint = _maybe_telegram_action_required(potential_path, hint_telegram_send)
+                            if hint:
+                                result += hint
+                return result
+            return "Code executed successfully (no output)"
+
+            # Unreachable legacy in-process exec retained below only if the
+            # subprocess runner is unavailable. Kept so later error handlers
+            # in this method still parse.
             exec_globals = {
                 '__builtins__': __builtins__,
                 '__name__': '__main__',

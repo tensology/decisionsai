@@ -135,7 +135,8 @@ class SendFileToTelegramTool(BaseTool):
         if not found_files:
             return None
         
-        # If multiple matches, prefer exact filename matches
+        # Require an exact filename match. A partial/keyword hit must not send a
+        # different temp image than the one requested.
         exact_matches = [f for f in found_files if os.path.basename(f).lower() == file_name.lower()]
         if exact_matches:
             # Prefer files in Downloads or Desktop
@@ -144,9 +145,7 @@ class SendFileToTelegramTool(BaseTool):
                     if preferred_dir in match:
                         return match
             return exact_matches[0]
-        
-        # Return first match if no exact match
-        return found_files[0]
+        return None
     
     def _search_file_by_keywords(self, keywords: list, search_dirs: list) -> Optional[str]:
         """
@@ -479,17 +478,51 @@ class SendFileToTelegramTool(BaseTool):
                     self._chat_manager.llm_service._tts_service._telegram_file_sent = True
                     logger.info(f"SendFileToTelegramTool: Set _telegram_file_sent=True on TTS service instance")
             
-            # Send via event queue
+            requested_path = os.path.realpath(expanded_file_path) if file_path_provided else ""
+            resolved_path = os.path.realpath(file_path)
+            if requested_path and resolved_path != requested_path:
+                return (
+                    f"Error: Refusing to send a different file than requested. "
+                    f"requested={requested_path} resolved={resolved_path}"
+                )
+            if file_name and os.path.basename(resolved_path).lower() != os.path.basename(file_name).lower():
+                return (
+                    f"Error: Resolved file {os.path.basename(resolved_path)!r} does not match "
+                    f"requested name {file_name!r}."
+                )
+
+            # Send via event queue and wait for a delivery ack before reporting success.
             if self._event_queue:
+                from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+
+                ack_id = new_ack_id()
                 self._event_queue.put(('send_file_to_telegram', {
-                    'file_path': file_path,
-                    'file_name': os.path.basename(file_path),
+                    'file_path': resolved_path,
+                    'file_name': os.path.basename(resolved_path),
                     'file_type': file_type,
                     # Only true for Telegram-sourced / explicit ask — never for blind auto-chain.
                     'explicit_artifact_intent': bool(explicit_artifact_intent),
+                    'ack_id': ack_id,
                 }))
-                
-                return f"Found and sending {file_type}: {os.path.basename(file_path)} ({file_size_mb:.2f} MB)"
+                ack = wait_for_ack(ack_id, timeout_s=45.0)
+                if not ack:
+                    return "Error sending file: Telegram delivery was not confirmed."
+                if not ack.get("ok"):
+                    detail = str(ack.get("message") or "Telegram delivery failed.")
+                    return f"Error sending file: {detail}"
+                acked_path = os.path.realpath(str(ack.get("file_path") or resolved_path))
+                if acked_path != resolved_path:
+                    return (
+                        f"Error: Telegram acked a different file than requested. "
+                        f"requested={resolved_path} acked={acked_path}"
+                    )
+                message_id = str(ack.get("message_id") or "").strip()
+                if not message_id:
+                    return "Error sending file: Telegram delivery ack had no message_id."
+                return (
+                    f"File sent: {os.path.basename(resolved_path)} "
+                    f"(path={resolved_path}; message_id={message_id}; file_id={message_id})"
+                )
             else:
                 return "Error: Event queue not available. Cannot send file to Telegram."
                 

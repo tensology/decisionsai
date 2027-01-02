@@ -18,15 +18,27 @@ def test_send_file_to_telegram_allows_explicit_desktop_ask_even_with_caption(tmp
     tool = SendFileToTelegramTool()
     tool._event_queue = eq
 
-    result = tool._run(
-        file_path=str(img),
-        text="Here is the updated gym render.",
-        last_user_message="okay do that and then send it to me on telegram",
-    )
-    assert "Found and sending" in result
+    import distr.core.actions.ipc_ack as ipc_ack
+
+    original = ipc_ack.wait_for_ack
+    ipc_ack.wait_for_ack = lambda *_a, **_k: {
+        "ok": True,
+        "message_id": "12",
+        "file_path": str(img.resolve()),
+    }
+    try:
+        result = tool._run(
+            file_path=str(img),
+            text="Here is the updated gym render.",
+            last_user_message="okay do that and then send it to me on telegram",
+        )
+    finally:
+        ipc_ack.wait_for_ack = original
+    assert "File sent" in result
+    assert "message_id=12" in result
     evt, payload = eq.get_nowait()
     assert evt == "send_file_to_telegram"
-    assert payload["file_path"] == str(img)
+    assert payload["file_path"] == str(img.resolve())
     assert payload["explicit_artifact_intent"] is True
 
 

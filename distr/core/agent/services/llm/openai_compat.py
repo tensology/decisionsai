@@ -1058,6 +1058,9 @@ class OpenAICompatibleLLMService(
                             pass
                 else:
                     follow_up_content = ""
+            if self._cancelled or my_generation != self._response_generation:
+                self._telegram_fallback_text = None
+                full_content = follow_up_content = ""
             if self.event_queue:
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return

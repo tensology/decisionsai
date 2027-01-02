@@ -492,6 +492,8 @@ class BaseLLMService(LLMSharedMixin, LLMService):
             redact_filesystem_paths_for_conversation,
         )
 
+        if getattr(self, "_cancelled", False) and getattr(self, "_is_telegram_request", False):
+            return
         from distr.core.agent.claim_receipt_guard import rewrite_assistant_reply
 
         content = rewrite_assistant_reply(content or "", getattr(self, "_messages", None))

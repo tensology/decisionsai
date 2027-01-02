@@ -17,7 +17,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,7 @@ class ReadLoopGuard:
     seen_result_tokens: set[str] = field(default_factory=set)
     started_monotonic: float = field(default_factory=time.monotonic)
     reason: str = ""
+    clock: Callable[[], float] = time.monotonic
 
     @classmethod
     def for_chat(cls) -> "ReadLoopGuard":
@@ -156,7 +157,7 @@ class ReadLoopGuard:
             self.consecutive_no_gain = 0
             self.repeats.clear()
             self.nudged = False
-            self.started_monotonic = time.monotonic()
+            self.started_monotonic = self.clock()
             return ""
         self.consecutive_reads += 1
         self.total_reads += 1
@@ -203,14 +204,14 @@ class ReadLoopGuard:
         else:
             self.consecutive_no_gain = 0
             if str(tool_name or "").strip().lower() in _PROGRESS_RESET_READ_TOOLS:
-                self.started_monotonic = time.monotonic()
+                self.started_monotonic = self.clock()
         return ""
 
     def check_silent_budget(self, *, now_monotonic: float | None = None) -> str:
         """Return 'silent_budget' when silent tool work exceeds the voice latency budget."""
         if self.silent_budget_sec is None or self.total_reads < 1 or self.silent_budget_tripped:
             return ""
-        now = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        now = self.clock() if now_monotonic is None else float(now_monotonic)
         elapsed = now - self.started_monotonic
         if elapsed >= self.silent_budget_sec:
             self.silent_budget_tripped = True

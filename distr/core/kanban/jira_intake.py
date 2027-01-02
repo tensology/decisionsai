@@ -383,7 +383,14 @@ def stage_jira_intake_batch(
     from distr.core.kanban.ticket_policy import resolve_ticket_complexity
 
     if not drafts:
-        return {"created": [], "skipped": [], "board_id": int(board_id)}
+        receipt = build_stage_receipt([])
+        return {
+            "created": [],
+            "skipped": [],
+            "board_id": int(board_id),
+            "receipt": receipt,
+            "staged": False,
+        }
     if len(drafts) > 25:
         raise ValueError("A Jira intake batch may contain at most 25 items")
 
@@ -504,7 +511,39 @@ def stage_jira_intake_batch(
                     logger.exception("Could not record Jira lifecycle for ticket %s", row.get("ticket_id"))
         except Exception:
             logger.exception("Could not record Jira lifecycle batch")
-    return {"created": created, "skipped": skipped, "board_id": int(board_id)}
+    receipt = build_stage_receipt(created)
+    return {
+        "created": created,
+        "skipped": skipped,
+        "board_id": int(board_id),
+        "receipt": receipt,
+        "staged": bool(receipt.get("staged")),
+    }
+
+
+def build_stage_receipt(created: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Return a structured staging receipt. Empty created means nothing was staged."""
+    rows = [row for row in (created or []) if isinstance(row, dict) and row.get("id")]
+    keys = [
+        str(row.get("external_id") or row.get("key") or "").strip()
+        for row in rows
+        if str(row.get("external_id") or row.get("key") or "").strip()
+    ]
+    ticket_ids = [int(row["id"]) for row in rows]
+    return {
+        "staged": bool(ticket_ids),
+        "ticket_ids": ticket_ids,
+        "keys": keys,
+        "count": len(ticket_ids),
+    }
+
+
+def format_stage_receipt(receipt: dict[str, Any] | None) -> str:
+    data = receipt if isinstance(receipt, dict) else {}
+    keys = ",".join(str(k) for k in (data.get("keys") or []) if k)
+    ids = ",".join(str(i) for i in (data.get("ticket_ids") or []) if i)
+    staged = "true" if data.get("staged") else "false"
+    return f"STAGE_RECEIPT staged={staged} keys={keys} ticket_ids={ids} count={int(data.get('count') or 0)}"
 
 
 def attach_intake_files(
@@ -1064,6 +1103,7 @@ def run_jira_morning_intake(
         "batch_token": batch.get("token"),
         "notified": notified,
         "reason": "ok",
+        "stage_receipt_text": format_stage_receipt(staged.get("receipt")),
     }
 
 

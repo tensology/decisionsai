@@ -205,11 +205,14 @@ def test_voice_note_tool_reports_success_only_after_delivery_ack(monkeypatch):
 
     def responder():
         _event, payload = queued.get(timeout=2)
-        write_ack(payload.get("ack_id"), {"ok": True, "message": "Telegram delivery succeeded"})
+        write_ack(
+            payload.get("ack_id"),
+            {"ok": True, "message": "Telegram delivery succeeded", "message_id": "4242"},
+        )
 
     thread = threading.Thread(target=responder, daemon=True)
     thread.start()
     result = SendVoiceNoteToTelegramTool(event_queue=queued)._run("Hello from the summary")
     thread.join(timeout=2)
 
-    assert result == "Voice note sent: 'Hello from the summary'"
+    assert result == "Voice note sent: 'Hello from the summary' (message_id=4242)"

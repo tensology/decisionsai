@@ -997,6 +997,10 @@ def load_tools(chat_manager=None, filter_methods: Optional[List[str]] = None, us
                 specialized_tools.append(tool)
                 logger.debug(f"Loaded {tool_name}: {tool.name}")
             except Exception as e:
+                missing = str(e).lower()
+                if isinstance(e, ModuleNotFoundError) or "pyautogui" in missing or "no module named" in missing:
+                    logger.warning("Skipping optional tool %s: %s", tool_name, e)
+                    continue
                 logger.error(f"FAILED to load {tool_name}: {e}", exc_info=True)
                 import traceback
                 traceback.print_exc()

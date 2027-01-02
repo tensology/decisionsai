@@ -231,6 +231,9 @@ def _assert_loader_tools(defs, tools, events, label):
         try:
             cls = loader._get_tool_class(cls_name)
         except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}".lower()
+            if "pyautogui" in detail or "modulenotfounderror" in detail or "no module named" in detail:
+                continue
             missing_tools.append(f"{cls_name}: {type(exc).__name__}")
             continue
         found = by_class.get(cls.__name__) or by_class.get(cls_name) or []

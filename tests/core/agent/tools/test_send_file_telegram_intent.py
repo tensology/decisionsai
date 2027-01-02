@@ -39,28 +39,46 @@ def test_desktop_file_path_without_ask_is_refused(sample_file):
 def test_explicit_ask_stamps_artifact_intent(sample_file):
     events = queue.Queue()
     tool = SendFileToTelegramTool(event_queue=events)
-    out = tool._run(
-        file_path=str(sample_file),
-        last_user_message="send this png to telegram",
-        text="send this png to telegram",
-    )
-    assert "sending" in out.lower()
+    def _ack_ok(*_args, **_kwargs):
+        return {"ok": True, "message_id": "99", "file_path": str(sample_file)}
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr("distr.core.actions.ipc_ack.wait_for_ack", _ack_ok)
+    try:
+        out = tool._run(
+            file_path=str(sample_file),
+            last_user_message="send this png to telegram",
+            text="send this png to telegram",
+        )
+    finally:
+        monkeypatch.undo()
+    assert "file sent" in out.lower()
+    assert "message_id=99" in out
     kind, payload = events.get_nowait()
     assert kind == "send_file_to_telegram"
     assert payload["explicit_artifact_intent"] is True
-    assert payload["file_path"] == str(sample_file)
+    assert payload["file_path"] == str(sample_file.resolve())
+    assert payload["ack_id"]
 
 
 def test_telegram_sourced_auto_chain_stamps_intent(sample_file):
     events = queue.Queue()
     tool = SendFileToTelegramTool(event_queue=events)
-    out = tool._run(
-        file_path=str(sample_file),
-        is_telegram_request=True,
-        auto_chained=True,
-        last_user_message="create a png summary",
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(
+        "distr.core.actions.ipc_ack.wait_for_ack",
+        lambda *_a, **_k: {"ok": True, "message_id": "77", "file_path": str(sample_file)},
     )
-    assert "sending" in out.lower()
+    try:
+        out = tool._run(
+            file_path=str(sample_file),
+            is_telegram_request=True,
+            auto_chained=True,
+            last_user_message="create a png summary",
+        )
+    finally:
+        monkeypatch.undo()
+    assert "file sent" in out.lower()
     kind, payload = events.get_nowait()
     assert kind == "send_file_to_telegram"
     assert payload["explicit_artifact_intent"] is True

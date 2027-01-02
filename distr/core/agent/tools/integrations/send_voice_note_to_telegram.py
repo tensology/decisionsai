@@ -152,7 +152,10 @@ class SendVoiceNoteToTelegramTool(BaseTool):
                         pass
                 detail = str(ack.get("message") or "Telegram delivery failed.")
                 return f"Error sending voice note: {detail}"
-            return f"Voice note sent: '{message}'"
+            message_id = str(ack.get("message_id") or "").strip()
+            if not message_id:
+                return "Error sending voice note: Telegram delivery ack had no message_id."
+            return f"Voice note sent: '{message}' (message_id={message_id})"
             
         except Exception as e:
             return f"Error sending voice note: {str(e)}"

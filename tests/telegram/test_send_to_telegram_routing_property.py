@@ -211,7 +211,7 @@ def test_voice_note_tool_never_reports_success_unless_delivery_succeeded(ack_ok,
             return None
         _event, payload = queued.get(timeout=1)
         assert payload.get("ack_id") == ack_id
-        return {"ok": ack_ok, "message": "delivery result"}
+        return {"ok": ack_ok, "message": "delivery result", "message_id": "4242"}
 
     with patch("distr.core.settings.load_settings_from_db", lambda: {"tts_provider": "kokoro"}), patch(
         "distr.core.agent.services.tts.registry.tts_registry.get", lambda _provider: descriptor

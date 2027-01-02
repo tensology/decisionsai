@@ -104,6 +104,9 @@ class TelegramMixin:
         """
         import threading
 
+        if getattr(self, "_cancelled", False):
+            self._telegram_fallback_text = None
+            return
         if not getattr(self, '_is_telegram_request', False) or not self.event_queue:
             return
 

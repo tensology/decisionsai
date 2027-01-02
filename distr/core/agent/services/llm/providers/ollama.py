@@ -856,11 +856,17 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
 
         except asyncio.CancelledError:
             logger.info("LLM: cancelled after %.3fs", time.time() - start_time)
-            if current_chat_id and full_response:
+            if (
+                current_chat_id
+                and full_response
+                and not getattr(self, "_cancelled", False)
+                and not getattr(self, "_is_telegram_request", False)
+            ):
                 try:
                     self.chat_manager.add_assistant_message(current_chat_id, full_response.strip())
                 except Exception:
                     pass
+            self._telegram_fallback_text = None
             self._emit_interruption_cleanup()
             return
         except Exception as e:

@@ -289,6 +289,7 @@ class EverydayDSTSandbox:
         self.messages.append({"role": "user", "content": decorated})
         owner = SimpleNamespace(chat_manager=None, _messages=self.messages)
         guard = ReadLoopGuard.for_chat()
+        guard.clock = self.clock.now
         guard.started_monotonic = self.clock.now()
         tg_service = _SandboxTelegramService(
             is_telegram=(surface == "telegram"),

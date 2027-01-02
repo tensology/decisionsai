@@ -74,14 +74,22 @@ Still fragile, and covered here:
 
 ## Remaining risk (still able to report false success)
 
-- `distr/core/agent/tools/integrations/send_file_to_telegram.py` returns `Found and sending ...` after queueing and can still pick a searched file that is not the requested path. This slice classifies that as `queued` and rewrites a bare "Sent."
+Closed in the follow-up slice:
+
+- `send_file_to_telegram` now requires an exact requested path/name, waits for a delivery ack, and returns `message_id`.
+- Voice-note success includes Telegram `message_id`.
+- Jira staging emits `STAGE_RECEIPT`; a staged claim without that receipt is rewritten.
+- Cancelled Telegram turns do not persist or emit a fallback reply.
+- `execute_code` runs in a killable subprocess with a wall-clock limit.
+- Claim rewrite now consumes structured send and stage receipts, not regex alone.
+- DST `telegram_edited_image_sent` failed because the sandbox mixed a virtual clock with `time.monotonic()` after `vision_analyzer` progress reset. The guard now uses the sandbox clock.
+- Optional GUI tools that fail to import (`pyautogui` / missing display deps) are skipped instead of failing tool wiring.
+
+Still open:
+
 - `distr/app/events_telegram_mixin.py` still has remote-worker empty-text handling; PR `#10` stopped voice notes from taking that path, but other empty-text events can still no-op.
-- Voice-note success text still has no Telegram `message_id` in the tool result, even after the ack. The ack is the receipt; a structured id would be stronger.
-- Jira/kanban announcement paths can still speak a staging step without a stage receipt (`distr/core/kanban/jira_intake.py`, ticket tools).
-- Cancelled Telegram generation can still persist a fallback (`providers/ollama.py` CancelledError handler; `openai_compat.py` cancelled branch).
-- Python cannot kill a timed-out worker thread. The turn reports timeout, but the scan may continue in the background.
 - Live lookup still depends on `web_search` actually being offered (`distr/core/agent/tool_intents.py`, `action_claim_guard.lookup_tool_available`). If the tool is absent, the guard stays silent.
-- Claim rewrite is regex-based. A novel phrasing of false success can still slip through until receipts are structured rather than parsed from prose.
+- A novel completion phrasing that avoids the claim regex and never names a receipt id can still slip through.
 
 ## Main-chat Flash escalation
 

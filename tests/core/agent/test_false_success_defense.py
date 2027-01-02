@@ -35,10 +35,16 @@ def test_acked_voice_note_success_stays_completed() -> None:
     # PR #10 made send_voice_note_to_telegram wait for a delivery ack before
     # returning this success text. Unconfirmed delivery now returns an Error.
     outcome = classify_tool_outcome(
-        "Voice note sent: 'hello'",
+        "Voice note sent: 'hello' (message_id=4242)",
         tool_name="send_voice_note_to_telegram",
     )
     assert outcome.status == "completed"
+    assert outcome.has_receipt is True
+    bare = classify_tool_outcome(
+        "Voice note sent: 'hello'",
+        tool_name="send_voice_note_to_telegram",
+    )
+    assert bare.status == "queued"
     assert classify_tool_result_status(
         "Error sending voice note: Telegram delivery was not confirmed."
     ) == "failed"

@@ -1382,6 +1382,23 @@ class TelegramWebSocketManager(
 
             if msg_type == "message_sent":
                 logger.info("[Telegram WebSocket] Server confirmed message sent")
+                telegram_message_id = data.get("telegram_message_id")
+                if telegram_message_id not in (None, ""):
+                    self.last_sent_message_id = telegram_message_id
+                if client_message_id.startswith("ack:"):
+                    try:
+                        from distr.core.actions.ipc_ack import write_ack
+
+                        write_ack(
+                            client_message_id[4:],
+                            {
+                                "ok": True,
+                                "message": "Telegram delivery succeeded",
+                                "message_id": str(telegram_message_id or ""),
+                            },
+                        )
+                    except Exception:
+                        logger.debug("Could not write Telegram ack receipt", exc_info=True)
                 if client_message_id.startswith("oc-card:"):
                     try:
                         from distr.core.initiative.outcome_flow import record_card_message
