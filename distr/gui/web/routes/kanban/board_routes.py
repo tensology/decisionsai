@@ -521,15 +521,32 @@ def register_board_routes(router: APIRouter) -> None:
                 valid_data = func.iif(func.json_valid(payload), payload, "{}")
                 waiting_runs = s.query(
                     AutoWorkflowRun.ticket_id,
+                    AutoWorkflowRun.status,
+                    AutoWorkflowRun.run_data,
                     func.json_extract(valid_data, "$.waiting_kind"),
                     func.json_extract(valid_data, "$.incomplete_report.state"),
                 ).filter(
-                    AutoWorkflowRun.id.in_(latest), AutoWorkflowRun.status == "waiting",
+                    AutoWorkflowRun.id.in_(latest),
+                    AutoWorkflowRun.status.in_(["waiting", "running"]),
                     or_(AutoWorkflowRun.board_id == board_id, AutoWorkflowRun.board_id.is_(None)),
                 ).all()
-                waiting_approvals = {
-                    ticket_id for ticket_id, kind, _ in waiting_runs if kind in {"run_briefing", "step_review"}
-                }
+                from distr.core.workflow.checkpoint_gate import checkpoint_gate_awaiting_approval, parse_run_data
+
+                waiting_approvals = set()
+                interrupted_candidates = []
+                for ticket_id, run_status, raw_data, kind, incomplete_state in waiting_runs:
+                    data = parse_run_data(raw_data)
+                    gate_waiting = checkpoint_gate_awaiting_approval(run_status, data)
+                    if (str(run_status or "").lower() == "waiting" or gate_waiting) and (
+                        kind in {"run_briefing", "step_review"} or gate_waiting
+                    ):
+                        waiting_approvals.add(ticket_id)
+                    interrupted_candidates.append((ticket_id, kind, incomplete_state, run_status, gate_waiting))
+                waiting_runs = [
+                    (ticket_id, kind, state)
+                    for ticket_id, kind, state, run_status, gate_waiting in interrupted_candidates
+                    if str(run_status or "").lower() == "waiting" or gate_waiting
+                ]
                 interrupted_runs = {
                     ticket_id for ticket_id, kind, state in waiting_runs
                     if kind == "restart_recovery" and state == "interrupted"

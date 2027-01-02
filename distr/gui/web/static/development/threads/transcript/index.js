@@ -20,7 +20,7 @@ import {
     separateStructuredProgress,
 } from './response-formatter.js?v=20261231-phase2';
 import { renderUnifiedExecutionRailHtml } from './execution-rail.js?v=20261231-experience1';
-import { executionStatus, executionLabel, workflowSteps, executionOutcome, executionRecoverySummary, uniqueExecutionEvents } from './execution-state.js?v=20261231-phase4';
+import { checkpointGateAwaitingApproval, executionStatus, executionLabel, presentedRunStatus, workflowSteps, executionOutcome, executionRecoverySummary, uniqueExecutionEvents } from './execution-state.js?v=20261231-phase4';
 import { renderSwarmDeckHtml } from './swarm-deck.js?v=20261231-phase4';
 // Owns threads transcript rendering, interactions, and private view state.
 export function createThreadsTranscript({ context, actions, el, token }) {
@@ -1734,7 +1734,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             : [{ id: event.step_id || 1, name: event.step_name || event.phase || 'Step', position: 0 }];
         const statusSteps = workflowStepStatuses(namedSteps, run, event);
         const count = statusSteps.length;
-        const runStatus = String(run?.status || event.status || (mode === 'done' ? 'completed' : 'running')).toLowerCase();
+        const runStatus = String(presentedRunStatus(run || {}, run?.status || event.status || (mode === 'done' ? 'completed' : 'running'))).toLowerCase();
+        const gateWait = checkpointGateAwaitingApproval(run || {});
         const workingIndex = statusSteps.findIndex(step => String(step.id) === String(run?.current_step_id || event.step_id)) >= 0
             ? statusSteps.findIndex(step => String(step.id) === String(run?.current_step_id || event.step_id))
             : statusSteps.findIndex(step => ['running', 'waiting', 'failed'].includes(step.status));
@@ -1800,6 +1801,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             }
             if (message) return message;
             if (type) return `${type.charAt(0).toUpperCase()}${type.slice(1)}.`;
+            if (gateWait) return 'Awaiting approval';
             return ['running', 'queued'].includes(runStatus) ? 'Working on this step...' : 'Ready.';
         };
         const outputFor = (step) => {
@@ -1849,7 +1851,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                         <span class="wf-vstep-row">
                             ${verticalStepGlyph(st)}
                             <span class="wf-vstep-title">${actions.escapeHtml(step.name || `Step ${index + 1}`)}</span>
-                            <span class="wf-vstep-state">${actions.escapeHtml(st === 'pending' ? 'Not recorded' : executionLabel(st))}${step.attempts > 1 ? ` · attempt ${step.attempts}` : ''}</span>${stepTime ? `<time class="wf-vstep-time" datetime="${actions.escapeHtml(stepActivity.at)}">${actions.escapeHtml(stepTime)}</time>` : ''}
+                            <span class="wf-vstep-state">${actions.escapeHtml(st === 'pending' ? 'Not recorded' : (st === 'waiting' || gateWait && isActive ? 'Awaiting gate' : executionLabel(st)))}${step.attempts > 1 ? ` · attempt ${step.attempts}` : ''}</span>${stepTime && !gateWait ? `<time class="wf-vstep-time" datetime="${actions.escapeHtml(stepActivity.at)}">${actions.escapeHtml(stepTime)}</time>` : ''}
                         </span>
                         ${subline ? `<span class="wf-vstep-detail">${actions.escapeHtml(subline)}</span>` : ''}
                     </button>
@@ -1863,8 +1865,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const actionable = interactionActions.filter((action) => action !== 'feedback');
         const restarting = ['waiting', 'paused'].includes(runStatus)
             && (run?.waiting_kind === 'restart_recovery' || interaction?.kind === 'restart_recovery');
-        const needsApproval = actionable.includes('approve') || interaction?.kind === 'provider_preflight';
-        const runBadge = restarting ? 'Interrupted' : needsApproval ? 'Approval required' : actions.statusLabel(runStatus);
+        const needsApproval = gateWait || actionable.includes('approve') || interaction?.kind === 'provider_preflight';
+        const runBadge = restarting ? 'Interrupted' : needsApproval ? 'Awaiting approval' : actions.statusLabel(runStatus);
         const checkpointTitle = {
             resolving: 'Applying checkpoint decision',
             unconfirmed: 'Checkpoint decision unconfirmed',
@@ -1895,10 +1897,17 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const briefing = interaction?.briefing
             ? `<div class="message-markdown thread-workflow-briefing">${assistantMarkdown(interaction.briefing.replace(/\n(?=\*\*)/g, '\n\n'))}</div>`
             : '';
-        const checkpoint = ['waiting', 'paused'].includes(runStatus)
+        const decision = run?.approval_decision && typeof run.approval_decision === 'object' ? run.approval_decision : null;
+        const decisionHtml = decision
+            ? `<div class="message-markdown thread-workflow-briefing"><strong>${actions.escapeHtml(decision.title || 'Awaiting approval')}</strong>${decision.about_to_do ? `<p>${actions.escapeHtml(decision.about_to_do)}</p>` : ''}${decision.recommendation ? `<p>${actions.escapeHtml(decision.recommendation)}</p>` : ''}</div>`
+            : '';
+        const fallbackActions = !actionable.length && gateWait
+            ? `<div class="thread-workflow-checkpoint-actions"><button type="button" class="thread-workflow-checkpoint-action primary" data-workflow-gate-continue="${actions.escapeHtml(runId)}">Go</button><button type="button" class="thread-workflow-checkpoint-action" data-workflow-gate-continue="${actions.escapeHtml(runId)}">Approve</button><button type="button" class="thread-workflow-checkpoint-action danger" data-workflow-gate-reject="${actions.escapeHtml(runId)}">Reject</button></div>`
+            : '';
+        const checkpoint = ['waiting', 'paused'].includes(runStatus) || gateWait
             ? `<section class="thread-workflow-checkpoint" aria-label="${checkpointTitle}">
-                <div><strong>${checkpointTitle}</strong>${briefing}${checkpointNotice ? `<p>${actions.escapeHtml(checkpointNotice)}</p>` : ''}${approvalWhyHtml}</div>
-                ${actionable.length ? `<div class="thread-workflow-checkpoint-actions">${actionable.map((action, index) => `<button type="button" class="thread-workflow-checkpoint-action${index === 0 && action !== 'stop' ? ' primary' : ''}${action === 'stop' ? ' danger' : ''}" data-workflow-interaction-token="${actions.escapeHtml(interaction.token)}" data-workflow-interaction-action="${actions.escapeHtml(action)}">${actions.escapeHtml(action === 'approve' ? (budgetApproval ? 'Raise budget and continue' : 'Approve and continue') : actions.actionLabel(action, interaction.kind))}</button>`).join('')}</div>` : ''}
+                <div><strong>${checkpointTitle}</strong>${briefing || decisionHtml}${checkpointNotice ? `<p>${actions.escapeHtml(checkpointNotice)}</p>` : ''}${approvalWhyHtml}</div>
+                ${actionable.length ? `<div class="thread-workflow-checkpoint-actions">${actionable.map((action, index) => `<button type="button" class="thread-workflow-checkpoint-action${index === 0 && action !== 'stop' ? ' primary' : ''}${action === 'stop' ? ' danger' : ''}" data-workflow-interaction-token="${actions.escapeHtml(interaction.token)}" data-workflow-interaction-action="${actions.escapeHtml(action)}">${actions.escapeHtml(action === 'approve' ? (budgetApproval ? 'Raise budget and continue' : (interaction.kind === 'run_briefing' ? 'Go' : 'Approve')) : action === 'stop' ? 'Reject' : actions.actionLabel(action, interaction.kind))}</button>`).join('')}</div>` : fallbackActions}
             </section>`
             : '';
         const viewMode = workflowViewModes.get(activityKey(`workflow-mode:${runId}`)) || readThreadWorkflowView();
@@ -1914,8 +1923,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             activeStepId: statusSteps[activeIndex]?.id,
             idPrefix: ringPrefix,
             escapeHtml: actions.escapeHtml,
-            statusLabel: actions.statusLabel,
-            coreLabel: needsApproval ? 'Approval' : runStatus === 'running' ? 'Running' : runBadge,
+            statusLabel: (status) => ['waiting', 'paused', 'gate', 'awaiting_gate'].includes(String(status || '').toLowerCase()) ? 'Awaiting gate' : actions.statusLabel(status),
+            coreLabel: needsApproval || gateWait ? 'Awaiting gate' : runStatus === 'running' ? 'Running' : runBadge,
             coreCaption: count === 1 ? 'step' : 'steps',
             mapRole: 'list',
             ariaLabel: `${title} step loop`,
@@ -1938,7 +1947,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             ${unscopedRows ? `<details class="execution-other-activity" data-activity-key="${actions.escapeHtml(activityKey(`workflow-events:${runId}`))}"><summary>Run activity <span class="turn-activity-count">${events.filter(item => !eventStep(item)).length} actions</span></summary><div class="turn-event-stream">${unscopedRows}</div></details>` : ''}
             ${workerHtml(unscopedWorkers)}${result}
         </div>`;
-        const end = run?.completed_at ? serverDate(run.completed_at).getTime() : ['running','waiting','stopping'].includes(outcome.status) ? Date.now() : NaN;
+        const end = run?.completed_at ? serverDate(run.completed_at).getTime() : gateWait ? NaN : ['running','waiting','stopping'].includes(outcome.status) ? Date.now() : NaN;
         const seconds = run?.started_at ? Math.max(0, Math.round((end - serverDate(run.started_at).getTime()) / 1000)) : 0;
         const heading = outcome.status === 'running' ? (run?.current_step_name || statusSteps[activeIndex]?.name || title) : outcome.label;
         const rail = renderUnifiedExecutionRailHtml({
@@ -2006,6 +2015,28 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                     if (button.isConnected) {
                         button.disabled = false;
                         button.textContent = label;
+                    }
+                });
+            });
+            runner.querySelectorAll('[data-workflow-gate-continue], [data-workflow-gate-reject]').forEach((button) => {
+                if (button.dataset.bound) return;
+                button.dataset.bound = '1';
+                button.addEventListener('click', async () => {
+                    const runId = button.dataset.workflowGateContinue || button.dataset.workflowGateReject;
+                    const workflowId = context.currentWorkflow?.id || context.currentWorkflowRun?.workflow_id;
+                    if (!runId || !workflowId) return;
+                    const reject = Boolean(button.dataset.workflowGateReject);
+                    button.disabled = true;
+                    try {
+                        if (reject) {
+                            await actions.api(`/workflows/${workflowId}/cancel-run/${runId}`, { method: 'POST', body: {} });
+                        } else {
+                            await actions.api(`/workflows/${workflowId}/runs/${runId}/continue`, { method: 'POST', body: { input: 'approve' } });
+                        }
+                        if (typeof actions.refreshShell === 'function') await actions.refreshShell({ preserveConversation: false });
+                    } catch (error) {
+                        actions.toast?.(error.message || 'Could not resolve the checkpoint.', 'error');
+                        if (button.isConnected) button.disabled = false;
                     }
                 });
             });
@@ -2243,9 +2274,12 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const run = context.currentRun || {};
         const runStatus = String(run.status || '').toLowerCase();
         const proactiveSummary = run.origin === 'proactive_orchestrator' ? String(run.summary || '').trim() : '';
-        const runActive = ['running', 'waiting', 'stopping'].includes(executionStatus(runStatus));
+        const presentedStatus = presentedRunStatus(run, runStatus);
+        const runActive = ['running', 'waiting', 'stopping'].includes(executionStatus(presentedStatus));
         const activeEvents = uniqueExecutionEvents([...(Array.isArray(active?.events) ? active.events : []), ...liveLegacyActivityEvents(chat)]);
         const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
+        const pendingApprovals = activeEvents.filter(event => event?.metadata?.approval_request?.status === 'pending');
+        const gateWait = checkpointGateAwaitingApproval(run);
         if (!runActive) {
             if (streamText && !hasPersistedReplyForLatestUser(chat)) {
                 return `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(streamText)}</div></div></article>`;
@@ -2296,6 +2330,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             : currentTurnAction(latest, label, detail);
         const draft = String(streamText || run.streamed_output || '').trim();
         const deMashedDraft = separateStructuredProgress(draft, { isLive: true });
+        const progressEntries = Array.isArray(deMashedDraft.progress) ? deMashedDraft.progress : [];
         const stop = proactiveSummary && run.can_stop
             ? '<button type="button" class="header-button danger proactive-turn-stop" data-stop-proactive-turn>Stop</button>'
             : '';
@@ -2311,11 +2346,11 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         );
         const railHtml = liveWorkflowRunnerHtml() ? '' : renderUnifiedExecutionRailHtml({
             key: activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`),
-            title: executionStatus(runStatus) === 'running' ? currentLabel : executionLabel(runStatus),
-            subtitle: executionStatus(runStatus) === 'running' ? currentDetail : '',
-            status: executionStatus(runStatus),
+            title: executionStatus(presentedStatus) === 'running' ? currentLabel : executionLabel(presentedStatus),
+            subtitle: executionStatus(presentedStatus) === 'running' ? currentDetail : '',
+            status: executionStatus(presentedStatus),
             steps,
-            elapsedText,
+            elapsedText: gateWait ? '' : elapsedText,
             eventRowsHtml: eventRows,
             eventCount: activeEvents.length,
             subagents,
@@ -2325,12 +2360,38 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             formatSeconds: actions.formatSeconds,
             activityKey,
         });
+        const approvalCards = pendingApprovals.map(event => approvalCardHtml(event.metadata.approval_request)).join('');
+        const gateCard = gateWait && !liveWorkflowRunnerHtml() ? gateApprovalFallbackHtml(run) : '';
+        const runnerLive = Boolean(liveWorkflowRunnerHtml());
+        const hasDraft = Boolean(draft || progressEntries.length);
+        const hasEvents = Boolean(eventRows || activeEvents.filter((event) => !event?.metadata?.approval_request).length);
+        const hasContent = Boolean(
+            hasDraft || currentCommand || hasEvents || subagents.length
+            || approvalCards || gateCard || stop || (!runnerLive && railHtml)
+        );
+        // Workflow Studio hides the execution rail while the step runner is live.
+        // An active run with no draft, progress, command, events, subagents, or
+        // approval card must not leave a bare avatar under the step card.
+        if (!hasContent) return '';
         return `<article class="studio-message active-turn" data-patch-key="active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">
             ${draft ? `<div class="active-turn-draft message-markdown" data-thread-stream>${renderProgressTimelineHtml(deMashedDraft.progress, { escapeHtml: actions.escapeHtml, key: activityKey('progress:live-stream') })}${assistantMarkdown(deMashedDraft.body)}</div>` : ''}
-            ${activeEvents.filter(event => event?.metadata?.approval_request?.status === 'pending').map(event => approvalCardHtml(event.metadata.approval_request)).join('')}
+            ${approvalCards}
+            ${gateCard}
             ${railHtml}
             ${stop}
         </div></article>`;
+    }
+
+    function gateApprovalFallbackHtml(run) {
+        const decision = run?.approval_decision && typeof run.approval_decision === 'object' ? run.approval_decision : {};
+        const title = decision.title || 'Awaiting approval';
+        const summary = decision.recommendation || decision.about_to_do || run?.waiting_prompt || 'This workflow is waiting for your approval.';
+        const runId = actions.workflowRunId?.(run) || run?.id || '';
+        return `<div class="turn-activity-block dev-approval-card status-pending" data-workflow-gate-card role="group" aria-label="Approval request">
+            <div class="dev-approval-head"><strong>${actions.escapeHtml(title)}</strong><span class="dev-approval-status">Awaiting approval</span></div>
+            <p class="dev-approval-summary">${actions.escapeHtml(summary)}</p>
+            <div class="dev-approval-actions"><button type="button" class="dev-approval-approve" data-workflow-gate-continue="${actions.escapeHtml(String(runId))}">Go</button><button type="button" class="dev-approval-approve" data-workflow-gate-continue="${actions.escapeHtml(String(runId))}">Approve</button><button type="button" class="dev-approval-deny" data-workflow-gate-reject="${actions.escapeHtml(String(runId))}">Reject</button></div>
+        </div>`;
     }
 
     function syncDurableTurnActivity() {
@@ -2463,6 +2524,28 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         list.classList.remove('hidden');
         actions.bindConversationActions(list, messages);
         bindWorkflowStepRails(list);
+        list.querySelectorAll('[data-workflow-gate-continue], [data-workflow-gate-reject]').forEach((button) => {
+            if (button.dataset.bound) return;
+            button.dataset.bound = '1';
+            button.addEventListener('click', async () => {
+                const runId = button.dataset.workflowGateContinue || button.dataset.workflowGateReject;
+                const workflowId = context.currentWorkflow?.id || context.currentWorkflowRun?.workflow_id;
+                if (!runId || !workflowId) return;
+                const reject = Boolean(button.dataset.workflowGateReject);
+                button.disabled = true;
+                try {
+                    if (reject) {
+                        await actions.api(`/workflows/${workflowId}/cancel-run/${runId}`, { method: 'POST', body: {} });
+                    } else {
+                        await actions.api(`/workflows/${workflowId}/runs/${runId}/continue`, { method: 'POST', body: { input: 'approve' } });
+                    }
+                    if (typeof actions.refreshShell === 'function') await actions.refreshShell({ preserveConversation: false });
+                } catch (error) {
+                    actions.toast?.(error.message || 'Could not resolve the checkpoint.', 'error');
+                    if (button.isConnected) button.disabled = false;
+                }
+            });
+        });
         window.requestAnimationFrame(updateScrollBottomButton);
         const workflowRunId = actions.workflowRunId?.(context.currentWorkflowRun);
         const focusedRunner = () => workflowRunId && list.querySelector(

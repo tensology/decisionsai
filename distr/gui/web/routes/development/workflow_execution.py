@@ -711,6 +711,15 @@ def register_routes(router, templates):
                 ).first()
                 if not run:
                     return JSONResponse(_workflow_error_payload("Run not found", "continue"), status_code=404)
+                from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+                try:
+                    gate_data = json.loads(run.run_data or "{}")
+                except (TypeError, ValueError):
+                    gate_data = {}
+                if run_is_waiting_for_approval(run, gate_data):
+                    repair_run_checkpoint_waiting(run, gate_data)
+                    db.commit()
                 if run.status != "waiting":
                     return JSONResponse(
                         _workflow_error_payload(f"Run is not waiting (status: {run.status})", "continue"),

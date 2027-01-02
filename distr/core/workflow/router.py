@@ -1577,6 +1577,14 @@ class StepRouter:
             ).first()
             if not run:
                 return {"action": "end_run", "status": "failed", "error": "Run not found"}
+            from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+            try:
+                gate_preview = json.loads(run.run_data or "{}")
+            except Exception:
+                gate_preview = {}
+            if run_is_waiting_for_approval(run, gate_preview):
+                repair_run_checkpoint_waiting(run, gate_preview)
             if run.status != "waiting":
                 return {"action": "end_run", "status": "failed",
                         "error": f"Run is not waiting (status: {run.status})"}

@@ -138,8 +138,24 @@ def _expire_stale_interactions(conn, *, now: float) -> None:
 
 def _checkpoint_scope(conn, run_id: int, *, require_waiting=True) -> dict:
     run = conn.execute(text('SELECT * FROM auto_workflow_runs WHERE id=:id'),{'id':int(run_id)}).mappings().first()
-    if not run or (require_waiting and str(run['status'] or '').lower()!='waiting'):
+    if not run:
         raise ValueError('The workflow checkpoint is no longer waiting.')
+    try:
+        gate_data = json.loads(run['run_data'] or '{}')
+        if not isinstance(gate_data, dict):
+            gate_data = {}
+    except (TypeError, ValueError):
+        gate_data = {}
+    from distr.core.workflow.checkpoint_gate import checkpoint_gate_awaiting_approval
+
+    stored_status = str(run['status'] or '').lower()
+    gate_waiting = checkpoint_gate_awaiting_approval(stored_status, gate_data)
+    if require_waiting and stored_status != 'waiting' and not gate_waiting:
+        raise ValueError('The workflow checkpoint is no longer waiting.')
+    if gate_waiting and stored_status != 'waiting':
+        conn.execute(text("UPDATE auto_workflow_runs SET status='waiting' WHERE id=:id AND status!='waiting'"),
+                     {'id': int(run_id)})
+        run = conn.execute(text('SELECT * FROM auto_workflow_runs WHERE id=:id'), {'id': int(run_id)}).mappings().first()
     workflow = conn.execute(text('SELECT id FROM auto_workflows WHERE id=:id'),{'id':run['workflow_id']}).first()
     if not workflow:
         raise ValueError('The workflow checkpoint owner no longer exists.')
@@ -321,7 +337,7 @@ def reissue_workflow_interaction(
     )
 
     _ensure_table()
-    with engine.connect() as conn:
+    with engine.begin() as conn:
         run = conn.execute(
             text(
                 "SELECT id, workflow_id, current_step_id, status, run_data "
@@ -333,12 +349,24 @@ def reissue_workflow_interaction(
             return {"error": "Workflow run does not exist", "status_code": 404}
         if workflow_id is not None and int(run["workflow_id"]) != int(workflow_id):
             return {"error": "Workflow run does not belong to this workflow", "status_code": 404}
-        if str(run.get("status") or "").lower() != "waiting":
-            return {"error": "Workflow run is not waiting for a response", "status_code": 409}
         try:
             run_data = json.loads(run.get("run_data") or "{}") or {}
         except (TypeError, json.JSONDecodeError):
             run_data = {}
+        from distr.core.workflow.checkpoint_gate import (
+            checkpoint_gate_awaiting_approval,
+            restore_waiting_kind,
+        )
+
+        run_data = restore_waiting_kind(run_data if isinstance(run_data, dict) else {})
+        stored_status = str(run.get("status") or "").lower()
+        if stored_status != "waiting" and not checkpoint_gate_awaiting_approval(stored_status, run_data):
+            return {"error": "Workflow run is not waiting for a response", "status_code": 409}
+        if stored_status != "waiting":
+            conn.execute(
+                text("UPDATE auto_workflow_runs SET status='waiting', run_data=:data WHERE id=:run_id"),
+                {"run_id": int(run_id), "data": json.dumps(run_data)},
+            )
         waiting_kind = str(run_data.get("waiting_kind") or "feedback").strip() or "feedback"
         prompt = str(run_data.get("waiting_prompt") or "").strip()
         if waiting_kind in {"run_briefing", "step_review"}:
@@ -680,16 +708,35 @@ def _restart_checkpoint_reasons(conn, run_id: int) -> tuple[str, str]:
 def development_pending_interactions(*, run_id: int | None, development_chat_id: int | None) -> list[dict[str, Any]]:
     """Expose a saved restart as a scoped checkpoint in the owning Development thread."""
     filters = dict(run_id=run_id, development_chat_id=development_chat_id, include_decisions=True)
-    pending = pending_interactions(**filters)
     if run_id is None or development_chat_id is None:
-        return pending
+        return pending_interactions(**filters)
     from distr.core.db import get_session
     from distr.core.db.workflow import AutoWorkflowRun
     from distr.core.workflow.dispatcher import restart_owner_block_reason, restart_resume_block_reason
+    from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
 
     with get_session() as db:
         run = db.get(AutoWorkflowRun, run_id)
-        if run is None or run.status != "waiting" or run.completed_at is not None or run.chat_id is None:
+        if run is not None and run.completed_at is None:
+            try:
+                preview = json.loads(run.run_data or "{}")
+            except ValueError:
+                preview = {}
+            if run_is_waiting_for_approval(run, preview):
+                repair_run_checkpoint_waiting(run, preview)
+                db.commit()
+    pending = pending_interactions(**filters)
+
+    with get_session() as db:
+        run = db.get(AutoWorkflowRun, run_id)
+        if run is None or run.completed_at is not None or run.chat_id is None:
+            return pending
+        run_data_preview = {}
+        try:
+            run_data_preview = json.loads(run.run_data or "{}")
+        except ValueError:
+            run_data_preview = {}
+        if not run_is_waiting_for_approval(run, run_data_preview):
             return pending
         try:
             data = json.loads(run.run_data or "{}")
@@ -1085,7 +1132,15 @@ def _apply_standard_workflow_interaction(
         if item["kind"] == "restart_recovery" and action == "continue" and not response_text:
             feedback = ""
         options = {"literal_feedback": True} if action == "feedback" else {}
-        result = continue_waiting_step(int(item["run_id"]), feedback, expected_checkpoint=checkpoint_scope, **options)
+        result = continue_waiting_step(
+            int(item["run_id"]),
+            feedback,
+            expected_checkpoint=checkpoint_scope,
+            confirmation_source=source,
+            confirmation_token=str(item.get("token") or ""),
+            confirmation_resolver_id=resolver_id,
+            **options,
+        )
     return result
 
 
@@ -1327,17 +1382,49 @@ def workflow_reply_message(result: dict[str, Any], *, voice: bool = False) -> st
 
 def record_run_briefing_confirmation(
     run_id: int, *, source: str = "continue_api", response_text: str = "", resolver_id: str = "",
+    token: str = "",
 ) -> int:
     """Mark the run's open run_briefing start-approval card as resolved by an explicit confirmation.
 
     The continue/confirm path starts the first step but previously left the
     start-approval card pending (later expired) with no resolved_action.
-    Returns the number of cards updated.
+    A web or Telegram resolve claims the card first (status=resolving); that
+    claimed token is a valid confirmation for the same caller.
+    Returns the number of cards updated or verified.
     """
     import time as _time
 
     _ensure_table()
+    claimed = str(token or "").strip()
     with engine.begin() as conn:
+        if claimed:
+            row = conn.execute(
+                text(
+                    "SELECT id, status FROM workflow_interactions "
+                    "WHERE token=:token AND run_id=:run_id AND kind='run_briefing' "
+                    "AND status IN ('resolving','pending','resolved')"
+                ),
+                {"token": claimed, "run_id": int(run_id)},
+            ).mappings().first()
+            if not row:
+                return 0
+            if row["status"] != "resolved":
+                conn.execute(
+                    text(
+                        "UPDATE workflow_interactions SET resolved_action=COALESCE(resolved_action, 'confirm'), "
+                        "response_source=COALESCE(NULLIF(response_source, ''), :source), "
+                        "response_text=COALESCE(NULLIF(response_text, ''), :response), "
+                        "resolver_id=COALESCE(NULLIF(resolver_id, ''), :resolver) "
+                        "WHERE id=:id"
+                    ),
+                    {
+                        "id": int(row["id"]),
+                        "source": str(source or "continue_api")[:64],
+                        "response": str(response_text or "")[:2000],
+                        "resolver": str(resolver_id or "")[:128],
+                    },
+                )
+            return 1
         result = conn.execute(
             text(
                 "UPDATE workflow_interactions SET status='resolved', resolved_action='confirm', "
@@ -1354,3 +1441,116 @@ def record_run_briefing_confirmation(
             },
         )
         return int(result.rowcount or 0)
+
+
+def confirm_run_briefing_and_mark_running(
+    run_id: int,
+    *,
+    source: str = "continue_api",
+    response_text: str = "",
+    resolver_id: str = "",
+    token: str = "",
+    expected_checkpoint: dict | None = None,
+) -> dict[str, Any]:
+    """Verify the start-approval card, then flip the run to running in one transaction.
+
+    Confirmation is checked before any status change. A failed confirmation leaves
+    the run waiting with waiting_kind intact so a fresh card can be issued.
+    """
+    import time as _time
+
+    _ensure_table()
+    claimed = str(token or "").strip()
+    with engine.begin() as conn:
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        run = conn.execute(
+            text("SELECT id, status, workflow_id, current_step_id, run_data FROM auto_workflow_runs WHERE id=:id"),
+            {"id": int(run_id)},
+        ).mappings().first()
+        if not run:
+            return {"error": "Run not found", "status_code": 404}
+        try:
+            run_data = json.loads(run["run_data"] or "{}") or {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            run_data = {}
+        if not isinstance(run_data, dict):
+            run_data = {}
+        status = str(run["status"] or "").lower()
+        waiting_kind = str(run_data.get("waiting_kind") or "").strip().lower()
+        first_step_id = int(run_data.get("pending_first_step_id") or run["current_step_id"] or 0)
+        if status == "running" and waiting_kind != "run_briefing":
+            return {
+                "success": True,
+                "already_started": True,
+                "step_id": first_step_id,
+                "workflow_id": int(run["workflow_id"]),
+            }
+        if expected_checkpoint is not None and status == "waiting":
+            try:
+                current = _checkpoint_scope(conn, int(run_id), require_waiting=True)
+            except ValueError:
+                current = None
+            if current != expected_checkpoint:
+                return {
+                    "error": "The workflow checkpoint or its work scope changed. Review the current question.",
+                    "status_code": 409,
+                }
+        if status != "waiting" or waiting_kind != "run_briefing":
+            return {
+                "error": f"Run is not waiting (status: {run['status']})",
+                "status_code": 409,
+            }
+        if not first_step_id:
+            return {"error": "No first step configured for this run", "status_code": 409}
+
+        recorded = 0
+        if claimed:
+            row = conn.execute(
+                text(
+                    "SELECT id, status FROM workflow_interactions "
+                    "WHERE token=:token AND run_id=:run_id AND kind='run_briefing' "
+                    "AND status IN ('resolving','pending','resolved')"
+                ),
+                {"token": claimed, "run_id": int(run_id)},
+            ).mappings().first()
+            recorded = 1 if row else 0
+        else:
+            result = conn.execute(
+                text(
+                    "UPDATE workflow_interactions SET status='resolved', resolved_action='confirm', "
+                    "resolved_at=:now, response_source=:source, response_text=:response, resolver_id=:resolver "
+                    "WHERE run_id=:run_id AND kind='run_briefing' AND status IN ('pending','expired') "
+                    "AND resolved_action IS NULL"
+                ),
+                {
+                    "now": _time.time(),
+                    "source": str(source or "continue_api")[:64],
+                    "response": str(response_text or "")[:2000],
+                    "resolver": str(resolver_id or "")[:128],
+                    "run_id": int(run_id),
+                },
+            )
+            recorded = int(result.rowcount or 0)
+        if recorded < 1:
+            return {
+                "error": "Start approval card is missing or already resolved; refusing to start the first step.",
+                "status_code": 409,
+            }
+
+        run_data.pop("waiting_kind", None)
+        run_data.pop("pending_first_step_id", None)
+        updated = conn.execute(
+            text("UPDATE auto_workflow_runs SET status='running', run_data=:data WHERE id=:id AND status='waiting'"),
+            {"id": int(run_id), "data": json.dumps(run_data)},
+        )
+        if int(updated.rowcount or 0) != 1:
+            return {
+                "error": "Run is not waiting (status: %s)" % (status or "missing"),
+                "status_code": 409,
+            }
+        return {
+            "success": True,
+            "step_id": first_step_id,
+            "workflow_id": int(run["workflow_id"]),
+        }

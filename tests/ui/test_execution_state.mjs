@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executionStatus, workflowSteps, executionOutcome, executionRecoverySummary, uniqueExecutionEvents, createEventCursor } from '../../distr/gui/web/static/development/threads/transcript/execution-state.js';
+import { checkpointGateAwaitingApproval, executionStatus, presentedRunStatus, workflowSteps, executionOutcome, executionRecoverySummary, uniqueExecutionEvents, createEventCursor } from '../../distr/gui/web/static/development/threads/transcript/execution-state.js';
 import { renderSwarmDeckHtml } from '../../distr/gui/web/static/development/threads/transcript/swarm-deck.js';
 import { splitProgressUpdates, separateStructuredProgress, renderProgressTimelineHtml } from '../../distr/gui/web/static/development/threads/transcript/response-formatter.js';
 
@@ -125,4 +125,14 @@ test('worker disagreement, cancellation, integration failure, and fine-grained c
     assert.ok(html.includes('data-worker-flag="integration-failed"'));
     assert.ok(html.includes('data-file-peek-path="app.py"'));
     assert.ok(html.includes('pytest: failed'));
+});
+test('checkpoint gates stored as running present as waiting and mark the current step awaiting', () => {
+    const run = { status: 'running', waiting_kind: 'run_briefing', last_checkpoint_gate: 'run_briefing', pending_first_step_id: 1, current_step_id: 1 };
+    assert.equal(checkpointGateAwaitingApproval(run), true);
+    assert.equal(presentedRunStatus(run), 'waiting');
+    assert.deepEqual(workflowSteps(definitions, run).map(s => s.status), ['waiting', 'pending', 'pending']);
+    assert.equal(executionOutcome(run, workflowSteps(definitions, run)).status, 'waiting');
+    const resumed = { status: 'running', last_checkpoint_gate: 'run_briefing', current_step_id: 1 };
+    assert.equal(checkpointGateAwaitingApproval(resumed), false);
+    assert.equal(presentedRunStatus(resumed), 'running');
 });

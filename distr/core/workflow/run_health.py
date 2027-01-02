@@ -249,12 +249,24 @@ def check_worker_heartbeats():
     post_commit_events: list[tuple[int | None, str, str, dict]] = []
     with get_session() as db:
         for run in db.query(AutoWorkflowRun).filter(AutoWorkflowRun.status == "running").all():
+            # expire_on_commit=False keeps a stale "running" object if briefing
+            # committed waiting on another session after this query loaded the row.
+            db.refresh(run)
             try:
                 data = json.loads(run.run_data or "{}")
             except (ValueError, TypeError):
                 logging.getLogger(__name__).warning("Run %s has invalid metadata; heartbeat check skipped", run.id)
                 continue
             if not isinstance(data, dict):
+                continue
+            from distr.core.workflow.checkpoint_gate import (
+                checkpoint_gate_awaiting_approval,
+                repair_run_checkpoint_waiting,
+            )
+
+            if checkpoint_gate_awaiting_approval(run.status, data) or str(run.status or "").lower() != "running":
+                repair_run_checkpoint_waiting(run, data)
+                changed = True
                 continue
             health_report = run_health(db, run, data)
             health = health_report["worker_health"]
@@ -343,8 +355,19 @@ def check_worker_heartbeats():
             elif previous.get("state") != health["state"]:
                 logging.getLogger(__name__).info("Run %s worker heartbeat health: %s (age=%s seconds)",
                                                 run.id, health["state"], health["heartbeat_age_seconds"])
-                data["worker_health"] = health
-                run.run_data = json.dumps(data)
+                db.refresh(run)
+                try:
+                    latest = json.loads(run.run_data or "{}")
+                except (ValueError, TypeError):
+                    latest = data
+                if not isinstance(latest, dict):
+                    latest = data
+                if checkpoint_gate_awaiting_approval(run.status, latest) or str(run.status or "").lower() != "running":
+                    repair_run_checkpoint_waiting(run, latest)
+                    changed = True
+                    continue
+                latest["worker_health"] = health
+                run.run_data = json.dumps(latest)
                 changed = True
         if changed:
             db.commit()

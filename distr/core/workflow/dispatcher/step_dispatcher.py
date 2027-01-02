@@ -137,6 +137,33 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             with _d().get_session() as db:
                 step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == step_id).first()
                 run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
+                from distr.core.workflow.checkpoint_gate import (
+                    checkpoint_gate_awaiting_approval,
+                    repair_run_checkpoint_waiting,
+                )
+
+                gate_data = {}
+                if run is not None:
+                    try:
+                        gate_data = json.loads(run.run_data or "{}") or {}
+                    except Exception:
+                        gate_data = {}
+                    if checkpoint_gate_awaiting_approval(run.status, gate_data):
+                        repair_run_checkpoint_waiting(run, gate_data)
+                        db.commit()
+                        _d().logger.info(
+                            "run_in_workflow blocked dispatch while checkpoint gate is waiting: run_id=%s step_id=%s",
+                            run_id,
+                            step_id,
+                        )
+                        return {
+                            "success": True,
+                            "status": "waiting",
+                            "waiting_kind": str(gate_data.get("waiting_kind") or gate_data.get("last_checkpoint_gate") or ""),
+                            "run_id": run_id,
+                            "step_id": step_id,
+                            "message": "Run is waiting for checkpoint approval.",
+                        }
                 if not run or run.status not in ("running", "waiting"):
                     _d().logger.info(
                         "run_in_workflow blocked terminal run dispatch: run_id=%s step_id=%s status=%s",

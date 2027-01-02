@@ -1395,6 +1395,10 @@ def get_active_run(workflow_id: int) -> Optional[Dict[str, Any]]:
         if not run:
             return None
         run_data = _safe_json_loads(run.run_data) or {}
+        from distr.core.workflow.checkpoint_gate import presented_checkpoint_status, repair_run_checkpoint_waiting
+
+        run_data = repair_run_checkpoint_waiting(run, run_data)
+        presented_status = presented_checkpoint_status(run.status, run_data)
         step_name = None
         step_context = _workflow_step_visibility_context(None)
         if run.current_step_id is not None:
@@ -1405,7 +1409,7 @@ def get_active_run(workflow_id: int) -> Optional[Dict[str, Any]]:
         enriched = _enrich_run_record(db, run, run_data)
         return {
             "id": run.id,
-            "status": run.status,
+            "status": presented_status or run.status,
             "current_step_id": run.current_step_id,
             "current_step_name": step_name,
             "started_at": run.started_at.isoformat() if run.started_at else None,
@@ -1414,6 +1418,10 @@ def get_active_run(workflow_id: int) -> Optional[Dict[str, Any]]:
             **step_context,
             "phase": run_data.get("phase"),
             "waiting_kind": run_data.get("waiting_kind") or "",
+            "last_checkpoint_gate": run_data.get("last_checkpoint_gate") or "",
+            "pending_first_step_id": run_data.get("pending_first_step_id"),
+            "pending_next_step_id": run_data.get("pending_next_step_id"),
+            "approval_decision": run_data.get("approval_decision") or None,
         }
 
 
@@ -1774,6 +1782,12 @@ def continue_waiting_step(run_id: int, optional_input: str = "") -> Dict[str, An
         run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
         if not run:
             return {"error": "Run not found", "status_code": 404}
+        from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+        gate_preview = _safe_json_loads(run.run_data) or {}
+        if run_is_waiting_for_approval(run, gate_preview):
+            repair_run_checkpoint_waiting(run, gate_preview)
+            db.commit()
         if run.status != "waiting":
             return {"error": f"Run is not waiting (status: {run.status})", "status_code": 409}
         step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == run.current_step_id).first()

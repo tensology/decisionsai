@@ -174,7 +174,12 @@ def reconcile_work_status_item(
     ticket_missing = ticket is None
     lane = _norm((ticket or {}).get("lane") or (ticket or {}).get("lane_name"))
     ticket_status = _norm((ticket or {}).get("workflow_status"))
-    run_status = _norm((latest_run or {}).get("status"))
+    from distr.core.workflow.checkpoint_gate import presented_checkpoint_status
+
+    run_status = presented_checkpoint_status(
+        (latest_run or {}).get("status"),
+        latest_run or {},
+    )
     life_status = _norm(life.get("status"))
     thread_archived = bool((thread or {}).get("is_archived") or (ticket or {}).get("thread_archived"))
     board_archived = bool((ticket or {}).get("board_archived"))
@@ -349,11 +354,16 @@ def _ticket_snapshot(db, ticket) -> dict[str, Any] | None:
 def _run_snapshot(run) -> dict[str, Any] | None:
     if run is None:
         return None
+    from distr.core.workflow.checkpoint_gate import parse_run_data, presented_checkpoint_status
+
+    run_data = parse_run_data(getattr(run, "run_data", None))
     return {
         "id": int(run.id),
-        "status": run.status or "",
+        "status": presented_checkpoint_status(run.status, run_data) or (run.status or ""),
         "started_at": run.started_at,
         "completed_at": run.completed_at,
+        "waiting_kind": run_data.get("waiting_kind") or "",
+        "last_checkpoint_gate": run_data.get("last_checkpoint_gate") or "",
     }
 
 

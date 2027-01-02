@@ -1076,7 +1076,7 @@ def register_routes(router, templates):
             stop = exact_development_stop_target(state)
             turn_id = stop.get("turn_id") if stop else None
             steer = {"turn_id": turn_id} if turn_id and native_steering_available(chat_id, turn_id) else None
-            if state.get("direct") is False and state.get("status") == "waiting" and not state.get("completed_at"):
+            if state.get("direct") is False and str(state.get("status") or "").lower() == "waiting" and not state.get("completed_at"):
                 from distr.core.workflow.interactions import development_pending_interactions, telegram_checkpoint_delivery_status
 
                 pending = await asyncio.to_thread(

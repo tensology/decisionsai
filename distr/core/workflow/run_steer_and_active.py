@@ -406,6 +406,10 @@ def get_active_runs(limit: int = 50, workflow_id: Optional[int] = None) -> List[
         results = []
         for r in rows:
             run_data = _safe_json_loads(r.run_data) or {}
+            from distr.core.workflow.checkpoint_gate import presented_checkpoint_status, repair_run_checkpoint_waiting
+
+            run_data = repair_run_checkpoint_waiting(r, run_data)
+            presented_status = presented_checkpoint_status(r.status, run_data)
             enriched = _enrich_run_record(db, r, run_data)
             step = step_by_id.get(r.current_step_id)
             started_at_iso = r.started_at.isoformat() if r.started_at else None
@@ -417,7 +421,7 @@ def get_active_runs(limit: int = 50, workflow_id: Optional[int] = None) -> List[
             )
             if heartbeat_age_seconds is not None:
                 heartbeat["age_seconds"] = heartbeat_age_seconds
-            if r.status == "waiting":
+            if presented_status == "waiting":
                 activity_state = "waiting_for_user"
             elif heartbeat_age_seconds is None:
                 activity_state = "starting" if elapsed_seconds <= 30 else "no_heartbeat"
@@ -435,7 +439,7 @@ def get_active_runs(limit: int = 50, workflow_id: Optional[int] = None) -> List[
                 "workflow_id": r.workflow_id,
                 "chat_id": r.chat_id,
                 "workflow_name": workflow_name_by_id.get(r.workflow_id),
-                "status": r.status,
+                "status": presented_status or r.status,
                 "started_at": started_at_iso,
                 "elapsed_seconds": elapsed_seconds,
                 "current_step_id": r.current_step_id,
@@ -446,6 +450,9 @@ def get_active_runs(limit: int = 50, workflow_id: Optional[int] = None) -> List[
                 "ticket_title": run_data.get("ticket_title") or ticket_title_by_id.get(r.ticket_id),
                 "phase": run_data.get("phase"),
                 "waiting_kind": run_data.get("waiting_kind") or "",
+                "last_checkpoint_gate": run_data.get("last_checkpoint_gate") or "",
+                "pending_first_step_id": run_data.get("pending_first_step_id"),
+                "pending_next_step_id": run_data.get("pending_next_step_id"),
                 "approval_decision": run_data.get("approval_decision") or None,
                 "auto_queued_from_run_id": run_data.get("auto_queued_from_run_id"),
                 "recent_step_names": recent_steps_by_run.get(int(r.id), []),

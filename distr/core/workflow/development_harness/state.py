@@ -684,6 +684,13 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
             )
             if run is not None:
                 run_data = _json(run.run_data)
+                from distr.core.workflow.checkpoint_gate import (
+                    presented_checkpoint_status,
+                    repair_run_checkpoint_waiting,
+                )
+
+                run_data = repair_run_checkpoint_waiting(run, run_data)
+                presented_status = presented_checkpoint_status(run.status, run_data)
                 step = db.get(AutoWorkflowStep, int(run.current_step_id)) if run.current_step_id else None
                 result_packet = run_data.get("result_packet") if isinstance(run_data.get("result_packet"), dict) else {}
                 audit = result_packet.get("audit") if isinstance(result_packet.get("audit"), dict) else {}
@@ -704,12 +711,16 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
                     "step_results": _workflow_step_receipts(db, run.id),
                     "direct": False,
                     "workflow_id": int(run.workflow_id),
-                    "status": str(run.status or "queued"),
+                    "status": presented_status or str(run.status or "queued"),
                     "current_step_id": int(run.current_step_id) if run.current_step_id else None,
                     "current_step_name": str(step.name or "") if step is not None else "",
                     "started_at": run.started_at.isoformat() if run.started_at else None,
                     "completed_at": run.completed_at.isoformat() if run.completed_at else None,
                     "waiting_kind": str(run_data.get("waiting_kind") or ""),
+                    "last_checkpoint_gate": str(run_data.get("last_checkpoint_gate") or ""),
+                    "pending_first_step_id": run_data.get("pending_first_step_id"),
+                    "pending_next_step_id": run_data.get("pending_next_step_id"),
+                    "approval_decision": run_data.get("approval_decision") or None,
                     "summary": approved_workflow_stop_reason(run.status, run_data) or str(result_packet.get("summary") or ""),
                     "verification": audit,
                     "output_packet": result_packet,
@@ -744,7 +755,7 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
                             "step_id": int(latest.step_id),
                             "text": redact_text(latest.agent_response, limit=1600),
                         }
-                if run.status == "waiting" and run.completed_at is None:
+                if presented_status == "waiting" and run.completed_at is None:
                     from distr.core.chat_turns import redact_text
                     from distr.core.workflow.run_briefing import saved_review_prompt
 

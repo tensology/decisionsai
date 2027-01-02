@@ -173,9 +173,9 @@ def dispatch_work_item(
                 if ticket_id is not None:
                     from distr.core.work_intake.service import ticket_execution_precondition_error
                     resumed_from = queue_metadata.get("resumed_from_run_id")
-                    if not resumed_from and source_type == "ticket_group":
-                        # An explicit ticket-group launch is a deliberate retry request:
-                        # if the ticket's newest run ended failed or cancelled, release it.
+                    if not resumed_from and source_type in {"ticket_group", "ticket_send_to_workflow"}:
+                        # An explicit ticket-group launch or owner send-to-workflow is a
+                        # deliberate retry: if the newest run ended failed or cancelled, release it.
                         from distr.core.work_intake.service import latest_stopped_ticket_run_id
                         resumed_from = latest_stopped_ticket_run_id(db, ticket_id)
                     if resumed_from and not queued and source_type not in {"automation", "initiative"}:

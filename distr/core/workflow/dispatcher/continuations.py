@@ -30,6 +30,10 @@ def approve_pre_execution_step(
             run_data = json.loads(run.run_data or "{}") or {}
         except Exception:
             run_data = {}
+        from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+        if run_is_waiting_for_approval(run, run_data):
+            run_data = repair_run_checkpoint_waiting(run, run_data)
         if (
             run.status != "waiting"
             or str(run_data.get("waiting_kind") or "") != "pre_execution_approval"
@@ -65,6 +69,8 @@ def approve_pre_execution_step(
 
 def _handle_run_briefing_response(
     run_id: int, optional_input: str, *, expected_checkpoint: dict | None = None, literal_feedback: bool = False,
+    confirmation_source: str = "continue_api", confirmation_token: str = "",
+    confirmation_resolver_id: str = "workflow_continue",
 ) -> Dict[str, Any]:
     from distr.core.workflow.run_briefing import (
         build_run_briefing_message,
@@ -124,29 +130,16 @@ def _handle_run_briefing_response(
     if not first_step_id:
         return {"error": "No first step configured for this run", "status_code": 409}
 
-    with _d().get_session() as db:
-        from distr.core.workflow.interactions import guard_workflow_checkpoint
-        guard_workflow_checkpoint(db,run_id,expected_checkpoint)
-        run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
-        if run:
-            try:
-                run_data = json.loads(run.run_data or "{}") or {}
-            except Exception:
-                run_data = {}
-            run.status = "running"
-            run_data.pop("waiting_kind", None)
-            run_data.pop("pending_first_step_id", None)
-            run.run_data = json.dumps(run_data)
-            db.commit()
-
     try:
-        from distr.core.workflow.interactions import record_run_briefing_confirmation
+        from distr.core.workflow.interactions import confirm_run_briefing_and_mark_running
 
-        recorded = record_run_briefing_confirmation(
+        confirmed = confirm_run_briefing_and_mark_running(
             run_id,
-            source="continue_api",
+            source=confirmation_source or "continue_api",
             response_text=(optional_input or "").strip() or "confirmed",
-            resolver_id="workflow_continue",
+            resolver_id=confirmation_resolver_id or "workflow_continue",
+            token=confirmation_token or "",
+            expected_checkpoint=expected_checkpoint,
         )
     except Exception as exc:
         _d().logger.warning("Could not record run_briefing confirmation for run %s", run_id, exc_info=True)
@@ -154,11 +147,17 @@ def _handle_run_briefing_response(
             "error": f"Start approval could not be recorded: {exc}",
             "status_code": 409,
         }
-    if recorded < 1:
+    if confirmed.get("error"):
+        return confirmed
+    if confirmed.get("already_started"):
         return {
-            "error": "Start approval card is missing or already resolved; refusing to start the first step.",
-            "status_code": 409,
+            "success": True,
+            "action": "next_step",
+            "step_id": int(confirmed.get("step_id") or first_step_id),
+            "deduped": True,
         }
+    first_step_id = int(confirmed.get("step_id") or first_step_id)
+    workflow_id = int(confirmed.get("workflow_id") or workflow_id)
 
     os.environ["DECISIONS_WORKFLOW_ID"] = str(workflow_id)
     _d().record_workflow_chat_event(
@@ -624,6 +623,8 @@ def validate_continue_waiting_precheck(db, run) -> str | None:
 
 def continue_waiting_step(
     run_id: int, optional_input: str = "", *, expected_checkpoint: dict | None = None, literal_feedback: bool = False,
+    confirmation_source: str = "continue_api", confirmation_token: str = "",
+    confirmation_resolver_id: str = "workflow_continue",
 ) -> Dict[str, Any]:
     """Resume a workflow run that is in 'waiting' status."""
     waiting_kind = ""
@@ -632,6 +633,15 @@ def continue_waiting_step(
         run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
         if not run:
             return {"error": "Run not found", "status_code": 404}
+        from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+        try:
+            gate_preview = json.loads(run.run_data or "{}") if run.run_data else {}
+        except Exception:
+            gate_preview = {}
+        if run_is_waiting_for_approval(run, gate_preview):
+            repair_run_checkpoint_waiting(run, gate_preview)
+            db.commit()
         if run.status != "waiting":
             return {"error": f"Run is not waiting (status: {run.status})", "status_code": 409}
         if run.run_data:
@@ -657,6 +667,8 @@ def continue_waiting_step(
     if waiting_kind == "run_briefing":
         return _d()._handle_run_briefing_response(
             run_id, optional_input, expected_checkpoint=expected_checkpoint, literal_feedback=literal_feedback,
+            confirmation_source=confirmation_source, confirmation_token=confirmation_token,
+            confirmation_resolver_id=confirmation_resolver_id,
         )
     if waiting_kind == 'plan_prerequisites':
         from distr.core.planning.prerequisites import PlanPrerequisiteError, require_plan_prerequisites

@@ -3,6 +3,32 @@
 const RUNNING = new Set(['initializing', 'queued', 'running', 'active', 'in_progress', 'starting', 'working']);
 const SUCCESS = new Set(['completed', 'completed_noop', 'success', 'succeeded', 'done', 'passed']);
 const STOPPED = new Set(['cancelled', 'canceled', 'stopped']);
+const CHECKPOINT_GATES = new Set([
+    'run_briefing', 'step_review', 'approval', 'pre_execution_approval', 'route_approval',
+    'provider_preflight', 'verification_review', 'deploy_assist', 'start_approval',
+    'human_checkpoint', 'qualification_telegram_approval',
+]);
+const TERMINAL = new Set(['completed', 'completed_noop', 'failed', 'cancelled', 'canceled', 'stopped']);
+
+/** True when a live run is still sitting at a human checkpoint gate. */
+export function checkpointGateAwaitingApproval(run = {}) {
+    const status = String(run?.status || '').toLowerCase();
+    if (TERMINAL.has(status)) return false;
+    const kind = String(run?.waiting_kind || run?.run_data?.waiting_kind || '').toLowerCase();
+    const gate = String(run?.last_checkpoint_gate || run?.run_data?.last_checkpoint_gate || '').toLowerCase();
+    if (CHECKPOINT_GATES.has(kind)) return true;
+    const pending = run?.pending_first_step_id || run?.pending_next_step_id
+        || run?.run_data?.pending_first_step_id || run?.run_data?.pending_next_step_id;
+    return Boolean(pending && (CHECKPOINT_GATES.has(gate) || !kind || kind === gate));
+}
+
+/** Present gate-blocked runs as waiting even if the stored status is still running. */
+export function presentedRunStatus(run = {}, fallback = '') {
+    const status = String(run?.status || fallback || '').toLowerCase();
+    if (checkpointGateAwaitingApproval({ ...run, status })) return 'waiting';
+    return status;
+}
+
 export function executionStatus(value) {
     const status = String(value || '').toLowerCase();
     if (SUCCESS.has(status)) return 'done';
@@ -24,7 +50,7 @@ export function workflowSteps(steps, run = {}, event = {}) {
     const receipts = Array.isArray(run.step_results) ? run.step_results : [];
     const latest = new Map();
     for (const receipt of receipts) latest.set(String(receipt.step_id), receipt);
-    const state = executionStatus(run.status || event.status);
+    const state = executionStatus(presentedRunStatus(run, event.status) || event.status);
     const current = String(run.current_step_id || run.step_id || event.step_id || '');
     return steps.map((step) => {
         const receipt = latest.get(String(step.id));
@@ -47,7 +73,7 @@ export function uniqueExecutionEvents(events = []) {
 }
 
 export function executionOutcome(run = {}, steps = [], workers = []) {
-    const status = executionStatus(run.status);
+    const status = executionStatus(presentedRunStatus(run) || run.status);
     const workerList = Array.isArray(workers) ? workers : [];
     const failedWorkers = workerList.filter(w => executionStatus(w.status) === 'failed');
     const stoppedWorkers = workerList.filter(w => executionStatus(w.status) === 'stopped');

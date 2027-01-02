@@ -1,4 +1,4 @@
-import { executionOutcome, workflowSteps } from './threads/transcript/execution-state.js';
+import { checkpointGateAwaitingApproval, executionOutcome, presentedRunStatus, workflowSteps } from './threads/transcript/execution-state.js';
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
 import { createThreadLiveUpdates } from './threads/live.js?v=20261231-experience1';
 import { createThreadSession } from './threads/session.js?v=20261222-wave2';
@@ -220,7 +220,8 @@ function isActiveAgentRun(run) {
 }
 
 function isProcessingAgentRun(run) {
-    return Boolean(run && ['initializing', 'queued', 'running'].includes(String(run.status || '').toLowerCase()));
+    if (checkpointGateAwaitingApproval(run || {})) return false;
+    return Boolean(run && ['initializing', 'queued', 'running'].includes(String(presentedRunStatus(run) || run.status || '').toLowerCase()));
 }
 
 function threadIsProcessing(chat) {
@@ -308,6 +309,9 @@ function threadRowContentHtml(chat, pinned = false) {
 
 function statusLabel(status) {
     const value = String(status || 'ready').toLowerCase();
+    if (checkpointGateAwaitingApproval(state.currentRun || {}) && ['running', 'waiting', 'queued', 'initializing'].includes(value)) {
+        return 'Awaiting approval';
+    }
     if (value === 'waiting' && state.currentRun?.waiting_kind === 'ide_handoff') return 'Waiting for IDE';
     if (value === 'blocked' && state.currentRun?.waiting_kind === 'human_review') return 'Waiting for review';
     const labels = {
@@ -328,7 +332,7 @@ function statusLabel(status) {
 
 function setTaskState(status) {
     const node = el('task-state');
-    const value = String(status || 'ready').toLowerCase();
+    const value = String(presentedRunStatus(state.currentRun || {}, status) || status || 'ready').toLowerCase();
     node.className = `task-state ${value}`;
     node.classList.toggle('proactive-state', state.currentRun?.origin === 'proactive_orchestrator');
     node.classList.toggle('ide-waiting', value === 'waiting' && state.currentRun?.waiting_kind === 'ide_handoff');
@@ -336,7 +340,9 @@ function setTaskState(status) {
     const interrupted = value === 'waiting' && state.currentRun?.waiting_kind === 'restart_recovery';
     const outcome = executionOutcome(state.currentRun || {}, state.currentWorkflow ? workflowSteps(state.currentWorkflow.steps || [], state.currentRun || {}) : [], state.currentChat?.development_subagents || []);
     node.querySelector('b').textContent = outcome.status === 'partial' ? outcome.label :
-        interrupted ? 'Interrupted' : value === 'running' && state.currentRun?.work_mode === 'audit' ? 'Assessing' : statusLabel(value);
+        interrupted ? 'Interrupted'
+            : checkpointGateAwaitingApproval(state.currentRun || {}) ? 'Awaiting approval'
+            : value === 'running' && state.currentRun?.work_mode === 'audit' ? 'Assessing' : statusLabel(value);
     const stoppable = !interrupted && isActiveAgentRun(state.currentRun) && state.currentRun?.can_stop !== false;
     el('stop-run-button').classList.toggle('hidden', !stoppable);
     updateElapsedTime();
@@ -574,7 +580,7 @@ function syncHeader() {
     const chat = state.currentChat;
     const board = boardByKey(state.selectedBoardKey) || boardForProject(chat?.project_id || scopedDraftProjectId());
     const scopedDraft = isBoardScopedDraft();
-    const runStatus = String(state.currentRun?.status || 'ready').toLowerCase();
+    const runStatus = String(presentedRunStatus(state.currentRun || {}, state.currentRun?.status) || state.currentRun?.status || 'ready').toLowerCase();
     const mode = state.workspaceMode;
     const draftProject = scopedDraft && mode === 'chat' ? projectById(scopedDraftProjectId()) : null;
     const scopeLabel = draftProject && Number(board?.project_id) !== Number(draftProject.id)

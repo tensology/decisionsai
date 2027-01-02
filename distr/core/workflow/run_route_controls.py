@@ -281,6 +281,10 @@ def apply_run_route_approval(
         workflow_id = run.workflow_id
         ticket_id = run.ticket_id
         board_id = run.board_id
+        from distr.core.workflow.checkpoint_gate import repair_run_checkpoint_waiting, run_is_waiting_for_approval
+
+        if run_is_waiting_for_approval(run, run_data):
+            run_data = repair_run_checkpoint_waiting(run, run_data)
         waiting_kind = str(run_data.get("waiting_kind") or "")
         was_waiting = run.status == "waiting" and waiting_kind in {"route_approval", "provider_preflight"}
 

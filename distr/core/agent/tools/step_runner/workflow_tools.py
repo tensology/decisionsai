@@ -603,9 +603,12 @@ def _run_progress_item(db, run) -> dict[str, Any]:
         )
         if event is not None:
             heartbeat_at = event.created_at
+    from distr.core.workflow.checkpoint_gate import parse_run_data, presented_checkpoint_status
+
+    run_data = parse_run_data(getattr(run, "run_data", None))
     return {
         "label": f"{label} (run {run.id})",
-        "status": run.status or "",
+        "status": presented_checkpoint_status(run.status, run_data) or (run.status or ""),
         "started_at": run.started_at,
         "completed_at": run.completed_at,
         "created_at": run.started_at,

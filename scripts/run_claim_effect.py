@@ -26,6 +26,7 @@ PRE_PUSH_TARGETS = (
     "tests/properties/test_claim_effect_metamorphic.py",
     "tests/properties/test_claim_effect_stateful.py",
     "tests/properties/test_claim_effect_coverage.py",
+    "tests/properties/test_claim_effect_checkpoint_gate.py",
 )
 NIGHTLY_TARGETS = PRE_PUSH_TARGETS + ("tests/properties/test_claim_effect_nightly.py",)
 
@@ -40,6 +41,7 @@ DEV_PRE_PUSH_TARGETS = (
     "tests/properties/test_claim_effect_development_transport.py",
     "tests/properties/test_claim_effect_outcome_delivery.py",
     "tests/properties/test_claim_effect_evidence_rerun.py",
+    "tests/properties/test_claim_effect_checkpoint_gate.py",
 )
 DEV_NIGHTLY_TARGETS = DEV_PRE_PUSH_TARGETS + (
     "tests/properties/test_claim_effect_development_nightly.py",

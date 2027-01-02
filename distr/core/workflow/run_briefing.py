@@ -371,6 +371,10 @@ def enter_run_briefing_wait(run_id: int, first_step_id: int, *, expected_checkpo
         run_data["run_briefing_text"] = message
         run_data["pending_first_step_id"] = int(first_step_id)
         run.run_data = json.dumps(run_data)
+        if run.ticket_id:
+            ticket = db.query(KanbanTicket).filter(KanbanTicket.id == int(run.ticket_id)).first()
+            if ticket is not None:
+                ticket.workflow_status = "waiting"
         db.commit()
     try:
         from distr.core.kanban.ticket_workflow_engagement import notify_ticket_workflow_progress
@@ -441,6 +445,10 @@ def enter_step_review_wait(
         run.status = "waiting"
         run.current_step_id = int(step_id)
         step.status = "waiting"
+        if run.ticket_id:
+            ticket = db.query(KanbanTicket).filter(KanbanTicket.id == int(run.ticket_id)).first()
+            if ticket is not None and not passed:
+                ticket.workflow_status = "waiting"
         run_data["waiting_kind"] = "step_review"
         run_data["step_review_text"] = message
         run_data["step_review_passed"] = bool(passed)
