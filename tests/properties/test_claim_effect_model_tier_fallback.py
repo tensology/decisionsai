@@ -68,6 +68,7 @@ def test_blank_fallback_never_accepted_as_valid_config(tmp_path, monkeypatch, le
     assert route.get("fallback_backend")
     assert route.get("fallback_model")
     assert not route_is_blank({"backend": route["fallback_backend"], "model": route["fallback_model"]})
+    reset_model_availability_for_tests()
 
 
 @hyp_settings(**_HYP)
@@ -102,6 +103,7 @@ def test_model_not_found_falls_back_to_working_tier_never_blank(tmp_path, monkey
     mark_model_available("antigravity", "google/gemini-4-neon-medium", provider="google")
     restored = resolve_working_tier_route("high", _WORKING)
     assert restored["model"] == "google/gemini-4-neon-medium"
+    reset_model_availability_for_tests()
 
 
 @hyp_settings(**_HYP)
@@ -124,3 +126,4 @@ def test_high_falls_through_medium_to_low_when_needed(tmp_path, monkeypatch, dea
     assert fallback is not None
     assert fallback["model"]
     assert fallback["backend"]
+    reset_model_availability_for_tests()

@@ -28,6 +28,7 @@ These tests use Hypothesis to generate inputs and sequences of actions, then che
 | `test_claim_effect_model_tier_fallback.py` | A 404 / model-not-found on a tier falls back to the next working tier and never a blank route. |
 | `test_claim_effect_g1_evidence_packet.py` | G1 passes with a complete run evidence packet and blocks without one; protected tickets are not bypassed. |
 | `test_claim_effect_worktree_merge.py` | No workflow run reaches completed while its worktree stays unmerged. |
+| `test_claim_effect_development_transport.py` | Development CLI tiers, including Antigravity, use cli_harness; agy model ids never go to the Gemini API. |
 | `test_tool_context_status_and_work_ops.py` | Injected tool-context kwargs, get_project_status free-text inputs, status-versus-flight routing, reconciled work_ops in-flight views, and live-versus-stale project summaries. Pre-push uses a small Hypothesis budget; nightly raises it. |
 | `test_stale_owner_reconcile.py` | Development running badges require a live owner, the chat 580 stuck `development.execution` shape is interrupted after restart, and the reconciler is idempotent and never dispatches work. |
 | `test_resume_recovery.py` | Resume eligibility (gate, attempt cap, 6h window), quit leaves workflow runs resumable, crash resumes a thread once, and a swarm reruns only unfinished children. |

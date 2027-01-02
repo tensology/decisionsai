@@ -96,6 +96,12 @@ def _record_native_certification(request: TurnRequest, result: TurnResult, sessi
         logger.debug("Could not record native provider certification", exc_info=True)
 def native_turn_available(request: TurnRequest) -> bool:
     from distr.core.turn_runtime.model_registry import supports_native_provider
+
+    backend = str(getattr(request.route, "backend_id", "") or "").strip().lower()
+    # Antigravity/agy model ids are CLI-only. Never treat provider=google as a
+    # reason to send them through the native Gemini API.
+    if backend in {"antigravity", "agy", "antigravity_cli"}:
+        return False
     return bool(
         supports_native_provider(request.route.provider)
         and request.route.model
@@ -121,6 +127,9 @@ def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
         if not native_turn_available(request):
             raise ValueError("PMC builds require an available checked native runtime for the selected provider, model, and project.")
         return "native"
+    backend = str(getattr(request.route, "backend_id", "") or "").strip().lower()
+    if backend in {"antigravity", "agy", "antigravity_cli"}:
+        return "cli_harness"
     if requested == "native" and native_turn_available(request):
         return "native"
     return "cli_harness"
@@ -195,6 +204,7 @@ def _configured_provider_fallback(request: TurnRequest, error=None) -> TurnReque
                     backend=str(request.route.backend_id or ""),
                     model=str(request.route.model or ""),
                     provider=str(request.route.provider or ""),
+                    transport="native",
                     error=str(error),
                     status_code=404,
                 )

@@ -169,7 +169,9 @@ def _global_complexity_route(level: str, settings: dict[str, Any] | None = None)
     if fallback_route_backend == "kilocode":
         fallback_provider = "kilocode"
     if (not fallback_backend or not fallback_model) or (
-        fallback_model and model_is_unavailable(fallback_model, backend=fallback_backend, provider=fallback_provider)
+        fallback_model and model_is_unavailable(
+            fallback_model, backend=fallback_backend, provider=fallback_provider, transport="cli_harness"
+        )
     ):
         filled = default_fallback_for_tier(level, settings)
         if filled:
@@ -289,7 +291,9 @@ def resolve_ticket_cli_route(
     from distr.core.project_cli_backends.model_availability import model_is_unavailable
     from distr.core.kanban.tier_fallback import resolve_working_tier_route
 
-    if model and model_is_unavailable(model, backend=backend, provider=route.get("model_provider")):
+    if model and model_is_unavailable(
+        model, backend=backend, provider=route.get("model_provider"), transport="cli_harness"
+    ):
         working = resolve_working_tier_route(level, settings)
         if working.get("backend") and working.get("model"):
             backend = working["backend"]

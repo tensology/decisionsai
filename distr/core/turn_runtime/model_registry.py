@@ -75,6 +75,14 @@ def create_native_model_adapter(
             model=model, settings=settings, client=client, provider=normalized,
             reasoning_effort=reasoning_effort,
         ))
+    if normalized == "gemini":
+        from distr.core.project_cli_backends.agy_models import is_agy_cli_only_model
+
+        if is_agy_cli_only_model(model):
+            raise ValueError(
+                f"Antigravity CLI model id {model!r} cannot be sent to the Gemini API. "
+                "Run this route through the agy CLI backend."
+            )
     if supports_openai_compatible_provider(normalized):
         return RetryingModelAdapter(
             OpenAICompatibleModelAdapter(

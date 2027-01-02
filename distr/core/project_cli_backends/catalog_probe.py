@@ -535,7 +535,9 @@ def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dic
         model["backend_id"] = backend_id
         model_id = str(model.get("id") or "").strip()
         provider = str(model.get("provider") or "").strip()
-        if model_id and model_is_unavailable(model_id, backend=backend_id, provider=provider):
+        if model_id and model_is_unavailable(
+            model_id, backend=backend_id, provider=provider, transport="cli_harness"
+        ):
             model["available"] = False
             dropped.append(model_id)
             continue

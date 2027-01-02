@@ -1069,6 +1069,7 @@ async def run_project_task(
                     backend=backend_id,
                     model=selected_model or task.model,
                     provider=str(task.adapter_options.get("model_provider") or ""),
+                    transport="cli_harness",
                     error=str(result.error or result.output or ""),
                 )
             except Exception:

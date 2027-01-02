@@ -37,6 +37,7 @@ DEV_PRE_PUSH_TARGETS = (
     "tests/properties/test_claim_effect_model_tier_fallback.py",
     "tests/properties/test_claim_effect_g1_evidence_packet.py",
     "tests/properties/test_claim_effect_worktree_merge.py",
+    "tests/properties/test_claim_effect_development_transport.py",
 )
 DEV_NIGHTLY_TARGETS = DEV_PRE_PUSH_TARGETS + (
     "tests/properties/test_claim_effect_development_nightly.py",

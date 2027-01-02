@@ -441,9 +441,11 @@ async def _run_execution(
         fable_messages_route = (
             backend == "pi" and is_fable_52(model) and request.route.provider in {"anthropic", "openrouter"}
         )
+        from .local_workers import development_transport_for_backend
+
         runtime_id = select_turn_runtime_id(
             request,
-            runtime_id="cli_harness" if backend in {"pi", "cursor", "codex", "claude_code"} and not fable_messages_route else "",
+            runtime_id=development_transport_for_backend(backend, fable_messages_route=fable_messages_route),
         )
         runtime_metadata = _metadata_with_runtime_identity(
             metadata,

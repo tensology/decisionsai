@@ -57,7 +57,7 @@ def route_is_working(route: dict[str, Any] | None) -> bool:
     provider = _text(route.get("model_provider") or route.get("fallback_model_provider"))
     if model.lower() in {"auto"}:
         return bool(backend)
-    return not model_is_unavailable(model, backend=backend, provider=provider)
+    return not model_is_unavailable(model, backend=backend, provider=provider, transport="cli_harness")
 
 
 def next_working_tier_route(
@@ -138,7 +138,7 @@ def ensure_tier_fallbacks(settings: dict[str, Any] | None) -> dict[str, Any]:
             from distr.core.project_cli_backends.model_availability import model_is_unavailable
 
             provider = _text(out.get(f"project_cli_{level}_fallback_model_provider"))
-            if not model_is_unavailable(model, backend=backend, provider=provider):
+            if not model_is_unavailable(model, backend=backend, provider=provider, transport="cli_harness"):
                 continue
         filled = default_fallback_for_tier(level, out)
         if not filled:

@@ -63,6 +63,14 @@ class OpenAICompatibleModelAdapter:
             raise ValueError(f"Unsupported native model provider: {provider}")
         if not self.model or self.model == "auto":
             raise ValueError("Native model execution requires a concrete model.")
+        if self.provider == "gemini":
+            from distr.core.project_cli_backends.agy_models import is_agy_cli_only_model
+
+            if is_agy_cli_only_model(self.model):
+                raise ValueError(
+                    f"Antigravity CLI model id {self.model!r} cannot be sent to the Gemini API. "
+                    "Run this route through the agy CLI backend."
+                )
         key_name, base_url = _PROVIDERS[self.provider]
         api_key = "ollama" if key_name is None else str(settings.get(key_name) or "").strip()
         if not api_key:

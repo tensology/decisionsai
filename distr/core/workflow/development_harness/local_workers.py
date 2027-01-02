@@ -24,7 +24,38 @@ _FOLLOWUP_STARTUP_PROCESS = uuid.uuid4().hex
 _PROCESS_STARTED_AT = utc_now_naive()
 _NATIVE_STALE_SEEN: dict[str, float] = {}
 _NATIVE_STALE_GRACE_SECONDS = 20.0
-CLI_BACKENDS = {"pi", "cursor", "codex", "claude_code"}
+CLI_BACKENDS = {
+    "pi",
+    "cursor",
+    "codex",
+    "claude_code",
+    "antigravity",
+    "opencode",
+    "cline",
+    "warp",
+    "hermes_agent",
+}
+
+
+def is_cli_harness_backend(backend: str | None) -> bool:
+    """True when this Development tier must run through its CLI worker."""
+    value = str(backend or "").strip().lower()
+    if value in {"agy", "antigravity_cli"}:
+        return True
+    return value in CLI_BACKENDS
+
+
+def development_transport_for_backend(backend: str | None, *, fable_messages_route: bool = False) -> str:
+    """Return the Development transport that matches the tier backend.
+
+    CLI tiers, including Antigravity/agy, always use ``cli_harness``. Native is
+    reserved for non-CLI API routes. Pi Fable messages stay on the native path.
+    """
+    if fable_messages_route:
+        return "native"
+    if is_cli_harness_backend(backend):
+        return "cli_harness"
+    return "native"
 # Local Ollama workers appear beside Pi/Cursor/Codex. The picker source of truth
 # is the live installed catalog (ollama list /api/tags) — not a hard-coded list.
 # Optional label hints + legacy alias ids only; models are never pulled here.

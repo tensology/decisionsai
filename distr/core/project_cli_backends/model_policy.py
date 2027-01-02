@@ -60,6 +60,7 @@ async def run_with_retired_model_fallback(task, send, *, settings):
             backend=str(getattr(task, "backend_id", "") or "pi"),
             model=str(task.model or ""),
             provider=provider,
+            transport="cli_harness",
             error=str(result.error or "model not found"),
             status_code=404,
         )
