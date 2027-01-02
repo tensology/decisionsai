@@ -24,6 +24,47 @@ _HISTORY_LOCATOR_RE = re.compile(
 )
 _AUTH_METHOD_UNRESOLVED_PHRASE = "could not resolve authentication method"
 _SESSION_POINTER_KEYS = ("cli_session_id", "provider_session_id", "resume_session_id", "backend_session_id")
+_STARTUP_CLEANUP_PID: int | None = None
+
+
+def startup_cleanup_already_ran() -> bool:
+    """True when this process already reconciled interrupted runs."""
+    return _STARTUP_CLEANUP_PID == os.getpid()
+
+
+def mark_startup_cleanup_ran() -> None:
+    """Record that this process finished its one startup reconciliation."""
+    global _STARTUP_CLEANUP_PID
+    _STARTUP_CLEANUP_PID = os.getpid()
+
+
+def live_workflow_workers_present() -> bool:
+    """True when a running execution session still has a fresh heartbeat."""
+    from datetime import timedelta
+
+    from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+    from distr.core.workflow.run_health import HEARTBEAT_TIMEOUT_SECONDS
+
+    now = _d().utc_now_naive()
+    fresh_after = now - timedelta(seconds=max(5, int(HEARTBEAT_TIMEOUT_SECONDS)))
+    with _d().get_session() as db:
+        sessions = (
+            db.query(ProjectExecutionSession)
+            .filter(ProjectExecutionSession.status.in_(("queued", "running", "waiting")))
+            .filter(ProjectExecutionSession.completed_at.is_(None))
+            .all()
+        )
+        for session in sessions:
+            latest = (
+                db.query(ProjectExecutionEvent)
+                .filter(ProjectExecutionEvent.session_id == int(session.id))
+                .order_by(ProjectExecutionEvent.id.desc())
+                .first()
+            )
+            stamp = getattr(latest, "created_at", None) or session.updated_at or session.started_at
+            if stamp is not None and stamp >= fresh_after:
+                return True
+    return False
 
 
 def is_unresumable_conversation_error(err_text: str | None) -> bool:

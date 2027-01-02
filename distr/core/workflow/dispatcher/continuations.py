@@ -142,14 +142,23 @@ def _handle_run_briefing_response(
     try:
         from distr.core.workflow.interactions import record_run_briefing_confirmation
 
-        record_run_briefing_confirmation(
+        recorded = record_run_briefing_confirmation(
             run_id,
             source="continue_api",
             response_text=(optional_input or "").strip() or "confirmed",
             resolver_id="workflow_continue",
         )
-    except Exception:
+    except Exception as exc:
         _d().logger.warning("Could not record run_briefing confirmation for run %s", run_id, exc_info=True)
+        return {
+            "error": f"Start approval could not be recorded: {exc}",
+            "status_code": 409,
+        }
+    if recorded < 1:
+        return {
+            "error": "Start approval card is missing or already resolved; refusing to start the first step.",
+            "status_code": 409,
+        }
 
     os.environ["DECISIONS_WORKFLOW_ID"] = str(workflow_id)
     _d().record_workflow_chat_event(
@@ -1516,6 +1525,32 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                             if has_canonical_contract(ticket):
                                 raise ValidationBlocked("P0: The linked worker did not move the ticket to In Progress.")
                             move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
+                        if has_canonical_contract(ticket):
+                            from distr.core.db.kanban import ProjectExecutionSession
+                            from distr.core.kanban.canonical_packet import refresh_packet
+
+                            latest_session = (
+                                db.query(ProjectExecutionSession)
+                                .filter(ProjectExecutionSession.run_id == int(run.id))
+                                .order_by(ProjectExecutionSession.id.desc())
+                                .first()
+                            )
+                            if latest_session is None:
+                                raise ValidationBlocked(
+                                    "G1: Implementation close-out requires a canonical evidence packet."
+                                )
+                            try:
+                                refreshed = refresh_packet(db, latest_session, finished=True)
+                            except ValidationBlocked:
+                                raise
+                            except Exception as exc:
+                                raise ValidationBlocked(
+                                    f"G1: Canonical evidence packet lookup failed ({type(exc).__name__})."
+                                ) from exc
+                            if not refreshed:
+                                raise ValidationBlocked(
+                                    "G1: Implementation close-out requires a canonical evidence packet."
+                                )
                         _record_workflow_qa_evidence_packet(
                             db,
                             ticket,
@@ -1795,7 +1830,8 @@ def _verify_independent_qa_evidence(db, run, run_data: dict[str, Any]) -> dict[s
         if val_rec is not None and str(val_rec.verdict or "").strip().lower() != "pass":
             return None
     except Exception:
-        pass
+        # Fail closed: a lookup error is not evidence that validation passed.
+        return None
 
     # Check latest execution session for the review step and overall run tail.
     review_session = (

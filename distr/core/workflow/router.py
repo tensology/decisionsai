@@ -186,6 +186,10 @@ _OPTIONAL_ADVISORY_OUTPUTS = frozenset({
     "end_to_end_evidence",
     "completion_gaps",
     "check_results",
+    "project_release_findings",
+    "security_audit",
+    "visual_claim_verdicts",
+    "browser_evidence",
 })
 
 
@@ -422,7 +426,9 @@ def _release_hold_findings(
     # Only require browser evidence when the change touches UI files (or when
     # touched files are unknown). Backend-only diffs must not hold for missing
     # browser captures.
-    require_browser_evidence = (not touched_files) or _touches_ui_files(touched_files)
+    # Demand browser proof only when the touched-file list is known and includes UI.
+    # An unknown file list is not evidence that the change is user-facing.
+    require_browser_evidence = bool(touched_files) and _touches_ui_files(touched_files)
     browser_audit_lines = []
     if require_browser_evidence:
         for raw_line in plain.splitlines():

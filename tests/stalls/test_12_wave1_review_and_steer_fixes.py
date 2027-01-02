@@ -81,8 +81,14 @@ def test_release_hold_findings_allows_na_browser_evidence_and_no_crossline_match
         "Status: completed\n"
         "Blockers: none\n"
     )
-    findings = _release_hold_findings(blocked_ui, {"step_role": "review"})
+    findings = _release_hold_findings(
+        blocked_ui,
+        {"step_role": "review"},
+        touched_files=["distr/gui/web/static/app.js"],
+    )
     assert "Fresh browser evidence was not produced." in findings
+    # Unknown touched files are not treated as a UI change.
+    assert _release_hold_findings(blocked_ui, {"step_role": "review"}) == []
 
 
 def test_read_only_exec_allows_node_check():

@@ -675,7 +675,13 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         def _run_startup_housekeeping():
             try:
                 from distr.core.workflow.dispatcher import _cleanup_orphaned_runs_on_startup
-                _cleanup_orphaned_runs_on_startup()
+                from distr.core.workflow.dispatcher.recovery import (
+                    mark_startup_cleanup_ran,
+                    startup_cleanup_already_ran,
+                )
+                if not startup_cleanup_already_ran():
+                    _cleanup_orphaned_runs_on_startup()
+                    mark_startup_cleanup_ran()
             except Exception as _cleanup_err:
                 logger.warning("Orphaned workflow run cleanup failed: %s", _cleanup_err)
 

@@ -154,7 +154,7 @@ def record_incomplete(db, run, state, reason):
     if stop_details:
         state = stop_details.get("run_status") or state
         evidence.update({key: stop_details.get(key) or value for key, value in evidence.items()})
-    if state != "interrupted" and previous.get("state") == state and previous.get("audit_count") == len(audit):
+    if previous.get("state") == state and previous.get("audit_count") == len(audit):
         return None
     stopped_at = run.completed_at or utc_now_naive()
     observed_rounds = evidence.pop("tool_rounds_observed", 0)
@@ -169,6 +169,8 @@ def record_incomplete(db, run, state, reason):
         "cancel_source": data.get("cancel_source", "unknown") if state == "cancelled" else None,
         "run_id": run.id, "workflow_id": run.workflow_id, "chat_id": run.chat_id,
         "ticket_id": run.ticket_id, "board_id": run.board_id, "checkpoint_step_id": run.current_step_id,
+        "ticket_title": str(data.get("ticket_title") or "").strip(),
+        "project_name": str(data.get("project_name") or "").strip(),
         "last_step_result": {"step_id": latest.step_id, "status": latest.status} if latest else None,
         "stopped_at": stopped_at.isoformat(), "audit_count": len(audit),
         "elapsed_seconds": max(0, round((stopped_at - run.started_at).total_seconds())) if run.started_at else None,
@@ -431,10 +433,21 @@ def publish_incomplete(report):
     safe = redact_stop_report(report)
     safe.setdefault("source", "background:run_control")
     persist_stop_packet(safe)
+    ticket_title = str(safe.get("ticket_title") or "").strip()
+    project_name = str(safe.get("project_name") or "").strip()
     run_label = (f"Run #{safe['run_id']}" if safe.get("run_id") else
                  f"Execution #{safe['execution_session_id']}" if safe.get("execution_session_id") else
                  f"Conversation #{safe.get('chat_id', 'unknown')}")
-    ticket_label = f" on ticket #{safe['ticket_id']}" if safe.get("ticket_id") else ""
+    if ticket_title:
+        ticket_label = f" on {ticket_title}"
+        if safe.get("ticket_id"):
+            ticket_label += f" (ticket #{safe['ticket_id']})"
+    elif safe.get("ticket_id"):
+        ticket_label = f" on ticket #{safe['ticket_id']}"
+    else:
+        ticket_label = ""
+    if project_name:
+        run_label = f"{project_name} {run_label}"
     checkpoint = safe.get("checkpoint_step_id")
     reason = redact_text(safe["reason"], limit=500)
     last_file = safe["last_file"] or "unavailable"

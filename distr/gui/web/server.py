@@ -1507,9 +1507,21 @@ def create_app() -> FastAPI:
 
         try:
             from distr.core.workflow.dispatcher import _cleanup_orphaned_runs_on_startup
+            from distr.core.workflow.dispatcher.recovery import (
+                mark_startup_cleanup_ran,
+                startup_cleanup_already_ran,
+            )
             from distr.core.workflow.interactions import recover_interrupted_checkpoint_decisions
 
-            _cleanup_orphaned_runs_on_startup()
+            from distr.core.workflow.dispatcher.recovery import live_workflow_workers_present
+
+            if startup_cleanup_already_ran():
+                pass
+            elif live_workflow_workers_present():
+                logger.info("Skipping restart recovery: workflow workers are still alive.")
+            else:
+                _cleanup_orphaned_runs_on_startup()
+                mark_startup_cleanup_ran()
             unconfirmed, checkpoint_steps = recover_interrupted_checkpoint_decisions()
             from distr.core.workflow.dispatcher import _auto_resume_interrupted_runs
             _auto_resume_interrupted_runs(unconfirmed_checkpoint_steps=unconfirmed, checkpoint_steps=checkpoint_steps)

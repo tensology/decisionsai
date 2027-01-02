@@ -1116,8 +1116,10 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
                     raise ValidationBlocked(f"Trust verification blocked completion: {detail}")
     except ValidationBlocked:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        raise ValidationBlocked(
+            f"Trust Receipt verification could not be completed ({type(exc).__name__})."
+        ) from exc
     from .released_evidence import read_verified_release
 
     scope = {"board_id": board_id, "project_id": project_id}

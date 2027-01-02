@@ -1099,20 +1099,42 @@ def start_workflow_run(
         if ticket_id is not None:
             briefing_data["ticket_id"] = ticket_id
         if ticket_id and not normalized_metadata.get("skip_run_briefing"):
-            try:
-                from distr.core.workflow.run_briefing import enter_run_briefing_wait, human_checkpoint_enabled
+            from distr.core.workflow.run_briefing import enter_run_briefing_wait, human_checkpoint_enabled
 
-                if human_checkpoint_enabled(briefing_data):
+            if human_checkpoint_enabled(briefing_data):
+                try:
                     briefing_message = enter_run_briefing_wait(run_id, first_step_id)
-                    if briefing_message:
-                        return {
-                            "run_id": run_id,
-                            "status": "waiting",
-                            "waiting_kind": "run_briefing",
-                            "async": bool(dispatch_async),
-                        }
-            except Exception:
-                _d().logger.debug("start_workflow_run: run briefing gate failed", exc_info=True)
+                except Exception as exc:
+                    _d().logger.warning(
+                        "start_workflow_run: run briefing gate failed for run %s",
+                        run_id,
+                        exc_info=True,
+                    )
+                    return {
+                        "run_id": run_id,
+                        "status": "waiting",
+                        "waiting_kind": "run_briefing",
+                        "error": f"Start briefing could not be opened: {exc}",
+                        "async": bool(dispatch_async),
+                    }
+                if not briefing_message:
+                    _d().logger.warning(
+                        "start_workflow_run: run briefing produced no message for run %s; refusing to start",
+                        run_id,
+                    )
+                    return {
+                        "run_id": run_id,
+                        "status": "waiting",
+                        "waiting_kind": "run_briefing",
+                        "error": "Start briefing could not be opened.",
+                        "async": bool(dispatch_async),
+                    }
+                return {
+                    "run_id": run_id,
+                    "status": "waiting",
+                    "waiting_kind": "run_briefing",
+                    "async": bool(dispatch_async),
+                }
         return None
 
     def _initialize_then_continue() -> Dict[str, Any]:
