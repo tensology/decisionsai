@@ -316,13 +316,13 @@ export function createSidebar({ context, actions, el }) {
         });
         el('sidebar-rules-toggle').classList.toggle('active', ruleMode);
         el('sidebar-rules-toggle').setAttribute('aria-current', ruleMode ? 'page' : 'false');
-        el('sidebar-rule-count').textContent = String(context.automations.length);
+        const ruleCountEl = el('sidebar-rule-count');
+        if (ruleCountEl) ruleCountEl.textContent = String(context.automations.length);
         const incomingMode = context.workspaceMode === 'incoming';
         el('sidebar-incoming-toggle').classList.toggle('active', incomingMode);
         el('sidebar-incoming-toggle').setAttribute('aria-current', incomingMode ? 'page' : 'false');
-        el('sidebar-incoming-count').textContent = String(
-            actions.incomingProposalCount()
-        );
+        const incomingCountEl = el('sidebar-incoming-count');
+        if (incomingCountEl) incomingCountEl.textContent = String(actions.incomingProposalCount());
         const workflowMode = context.workspaceMode === 'workflows';
         el('sidebar-workflows-toggle')?.classList.toggle('active', workflowMode);
         el('sidebar-workflows-toggle')?.setAttribute('aria-current', workflowMode ? 'page' : 'false');

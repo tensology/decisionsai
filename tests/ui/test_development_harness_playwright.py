@@ -1984,6 +1984,8 @@ def test_sidebar_hover_highlights_the_complete_row_without_boxing_the_add_action
 
     group = page.locator("#sidebar-rules-toggle").locator("..")
     expect(page.locator("#sidebar-rule-add")).to_have_count(0)
+    expect(page.locator("#sidebar-rule-count")).to_have_count(0)
+    expect(page.locator("#sidebar-incoming-count")).to_have_count(0)
     page.locator("#sidebar-rules-toggle").hover()
 
     assert group.evaluate("node => getComputedStyle(node).backgroundColor") != "rgba(0, 0, 0, 0)"

@@ -921,11 +921,11 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         navigation.setVerticalSpacing(6)
         navigation.setColumnStretch(0, 1)
         navigation.setColumnStretch(1, 1)
-        for index, (label, icon_kind, badge_key, badge_bg, path) in enumerate((
-            ("Incoming", "incoming", "incoming", "#2563eb", "/development/incoming/"),
-            ("Automations", "automations", "automations", "#d97706", "/development/automations/"),
-            ("Terminals", "terminals", "terminals", "#059669", "/development/terminals/"),
-            ("Reports", "reports", "", "", "/development/reports/"),
+        for index, (label, icon_kind, path) in enumerate((
+            ("Incoming", "incoming", "/development/incoming/"),
+            ("Automations", "automations", "/development/automations/"),
+            ("Terminals", "terminals", "/development/terminals/"),
+            ("Reports", "reports", "/development/reports/"),
         )):
             button = QtWidgets.QPushButton()
             button.setObjectName("developmentDrawerNavigation")
@@ -941,22 +941,6 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
                 QtWidgets.QSizePolicy.Policy.Fixed,
             )
             button.clicked.connect(lambda _checked=False, target=path: self._open_path(target))
-            if badge_key:
-                row_layout = QtWidgets.QHBoxLayout(button)
-                row_layout.setContentsMargins(0, 0, 8, 0)
-                row_layout.addStretch(1)
-                badge = QtWidgets.QLabel("")
-                badge.setObjectName(f"developmentDrawerBadge_{badge_key}")
-                badge.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-                badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-                badge.setFixedHeight(18)
-                badge.setStyleSheet(
-                    f"background: {badge_bg}; color: #ffffff; border-radius: 9px;"
-                    "font-size: 11px; font-weight: 600; padding: 0 7px;"
-                )
-                badge.hide()
-                row_layout.addWidget(badge, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
-                self._nav_badges[badge_key] = badge
             navigation.addWidget(button, index // 2, index % 2)
             self.quick_actions[label] = button
         layout.addLayout(navigation)
