@@ -25,6 +25,31 @@ from distr.core.human_engagement import (
 logger = logging.getLogger(__name__)
 
 
+def _prebuilt_voice_note_path(data) -> str | None:
+    """Return an existing prebuilt voice-note audio path, if this event has one."""
+    if not isinstance(data, dict) or not data.get("is_voice_note"):
+        return None
+    path = data.get("audio_file_path")
+    if path and os.path.exists(str(path)):
+        return str(path)
+    return None
+
+
+def _ack_send_to_telegram(data, *, ok: bool, message: str) -> None:
+    """Record delivery success or failure for a waiting voice-note tool."""
+    if not isinstance(data, dict):
+        return
+    ack_id = data.get("ack_id")
+    if not ack_id:
+        return
+    try:
+        from distr.core.actions.ipc_ack import write_ack
+
+        write_ack(str(ack_id), {"ok": bool(ok), "message": str(message or "")})
+    except Exception:
+        logger.debug("[Telegram] Failed writing delivery ack", exc_info=True)
+
+
 class EventsTelegramMixin:
     # ------------------------------------------------------------------
     # Telegram transcription
@@ -172,8 +197,9 @@ class EventsTelegramMixin:
         is_done = data.get('is_done', False)
         provider = data.get('provider', '')
         analyzed_image_path = data.get('analyzed_image_path')
+        text_preview = str(text or "")[:50]
 
-        logger.info(f"[EVENT QUEUE] Received send_to_telegram event: text='{text[:50]}...', is_done={is_done}, provider={provider}, analyzed_image={analyzed_image_path}")
+        logger.info(f"[EVENT QUEUE] Received send_to_telegram event: text='{text_preview}...', is_done={is_done}, provider={provider}, analyzed_image={analyzed_image_path}")
 
         has_telegram_manager = hasattr(self, 'telegram_manager')
         telegram_connected = has_telegram_manager and self.telegram_manager.is_connected() if has_telegram_manager else False
@@ -190,7 +216,10 @@ class EventsTelegramMixin:
                 consume_pending=False,
             )
 
-        force_telegram = bool(data.get("force_telegram_delivery"))
+        # Explicit Telegram voice notes already have audio. Empty caption text
+        # must not send them down the remote-app path, which drops empty text.
+        explicit_voice_note = bool(_prebuilt_voice_note_path(data))
+        force_telegram = bool(data.get("force_telegram_delivery")) or explicit_voice_note
         explicit_text_notification = bool(
             data.get("explicit_notification_intent") and str(text or "").strip()
         )
@@ -221,10 +250,11 @@ class EventsTelegramMixin:
                     app_ref._send_to_remote_worker({**data, "remote_text_only": True} if remote_text_only else data, remote_ctx)
                 except Exception as e:
                     logger.error(f"Error in send_to_remote thread: {e}", exc_info=True)
+                    _ack_send_to_telegram(data, ok=False, message=f"Remote delivery failed: {e}")
 
             threading.Thread(target=send_to_remote_thread, daemon=True, name="SendToRemoteApp").start()
             return
-        if remote_ctx and not data.get("explicit_notification_intent"):
+        if remote_ctx and not data.get("explicit_notification_intent") and not explicit_voice_note:
             # Not delivered to the remote app: release its context as before.
             from distr.core.integrations.telegram.remote_tts_delivery import consume_remote_context
 
@@ -235,6 +265,7 @@ class EventsTelegramMixin:
                 voice_supported
                 or data.get('input_type') == 'text'
                 or explicit_text_notification
+                or explicit_voice_note
             )
             and has_telegram_manager
         ):
@@ -248,21 +279,29 @@ class EventsTelegramMixin:
                     app_ref._send_to_telegram_worker(data)
                 except Exception as e:
                     logger.error(f"Error in send_to_telegram thread: {e}", exc_info=True)
+                    _ack_send_to_telegram(data, ok=False, message=f"Telegram delivery failed: {e}")
 
             threading.Thread(target=send_to_telegram_thread, daemon=True, name="SendToTelegram").start()
         else:
             if data.get('input_type') == 'text' and not has_telegram_manager:
                 logger.warning("[EVENT QUEUE] ⚠️ Ignoring plain-text send_to_telegram (Telegram manager not available)")
+                _ack_send_to_telegram(data, ok=False, message="Telegram manager not available")
             elif (
                 not voice_supported
                 and data.get('input_type') != 'text'
                 and not explicit_text_notification
+                and not explicit_voice_note
             ):
                 logger.warning(f"[EVENT QUEUE] ⚠️ Ignoring send_to_telegram (provider={provider}, not a voice provider)")
+                _ack_send_to_telegram(data, ok=False, message=f"Provider {provider!r} cannot deliver this Telegram payload")
             elif not has_telegram_manager:
                 logger.warning("[EVENT QUEUE] ⚠️ Ignoring send_to_telegram (Telegram manager not available)")
+                _ack_send_to_telegram(data, ok=False, message="Telegram manager not available")
             elif not telegram_connected:
                 logger.warning(f"[EVENT QUEUE] ⚠️ Telegram unavailable for send_to_telegram (manager exists: {has_telegram_manager})")
+                _ack_send_to_telegram(data, ok=False, message="Telegram is not connected")
+            else:
+                _ack_send_to_telegram(data, ok=False, message="Telegram delivery was not started")
 
     def _evt_send_to_remote(self, data):
         """Deliver proactive or routed notifications to the remote web app with Ogg TTS."""
@@ -357,16 +396,23 @@ class EventsTelegramMixin:
 
         text = (data.get('text') or '').strip()
         if not text:
+            if _prebuilt_voice_note_path(data):
+                logger.info(
+                    "[REMOTE TTS] Empty-text voice note with prebuilt audio; delivering to Telegram (request_id=%s)",
+                    remote_ctx.get("request_id"),
+                )
+                return self._send_to_telegram_worker(data)
             logger.warning(
                 "[REMOTE TTS] Empty assistant text for remote response (request_id=%s)",
                 remote_ctx.get("request_id"),
             )
-            return
+            _ack_send_to_telegram(data, ok=False, message="Empty assistant text for remote response")
+            return False
 
         from distr.core.integrations.telegram.remote_tts_delivery import deliver_remote_with_retry
 
         self._record_remote_reply_context(data, text, channel="remote")
-        deliver_remote_with_retry(
+        delivered = deliver_remote_with_retry(
             self.telegram_manager,
             lambda: deliver_remote_tts(
                 self.telegram_manager,
@@ -381,6 +427,12 @@ class EventsTelegramMixin:
             ),
             str(remote_ctx.get("request_id") or ""),
         )
+        _ack_send_to_telegram(
+            data,
+            ok=bool(delivered),
+            message="Remote delivery succeeded" if delivered else "Remote delivery failed",
+        )
+        return bool(delivered)
 
     @staticmethod
     def _remote_open_pcm_stream(spoken_text: str):
@@ -601,7 +653,12 @@ class EventsTelegramMixin:
                     Path(screenshot_path_from_event) if screenshot_path_from_event and os.path.exists(screenshot_path_from_event) else None,
                     analyzed_image_path,
                 )
-                return
+                _ack_send_to_telegram(
+                    data,
+                    ok=False,
+                    message=f"Engagement policy suppressed delivery: {decision.suppress_reason}",
+                )
+                return False
             if decision.format == 'text' and decision.final_text:
                 text = decision.final_text
                 data['input_type'] = 'text'
@@ -653,31 +710,55 @@ class EventsTelegramMixin:
 
             if text_to_send and self._try_route_integration_text_reply(text_to_send, data):
                 self._telegram_cleanup_temp_files(audio_file, screenshot_file, analyzed_image_path)
-                return
+                _ack_send_to_telegram(data, ok=True, message="Routed text reply to the mapped integration")
+                return True
 
-            if not text_to_send and not audio_file and not screenshot_file:
+            audio_path = str(audio_file) if audio_file and audio_file.exists() else None
+            screenshot_path = str(screenshot_file) if screenshot_file and screenshot_file.exists() else None
+            if not text_to_send and not audio_path and not screenshot_path:
                 logger.info("[Telegram] Nothing to send after response preparation; skipping empty Telegram payload")
                 self._telegram_cleanup_temp_files(audio_file, screenshot_file, analyzed_image_path)
-                return
+                _ack_send_to_telegram(data, ok=False, message="Nothing to send after response preparation")
+                return False
+            if data.get("is_voice_note") and not audio_path:
+                logger.warning("[Telegram] Voice note audio was missing at delivery time")
+                self._telegram_cleanup_temp_files(audio_file, screenshot_file, analyzed_image_path)
+                _ack_send_to_telegram(data, ok=False, message="Voice note audio file was missing at delivery time")
+                return False
 
-            self.telegram_manager.send_to_telegram(
+            sent = self.telegram_manager.send_to_telegram(
                 text=text_to_send,
-                audio_file_path=str(audio_file) if audio_file and audio_file.exists() else None,
-                screenshot_path=str(screenshot_file) if screenshot_file and screenshot_file.exists() else None,
+                audio_file_path=audio_path,
+                screenshot_path=screenshot_path,
                 reply_markup=data.get("reply_markup"),
                 interaction_token=data.get("interaction_token"),
             )
-            self._record_telegram_direct_intake_response(
-                text_to_send or data.get("text") or data.get("voice_note_message") or ""
-            )
-            self._record_remote_reply_context(
+            delivered = sent is not False
+            if delivered:
+                self._record_telegram_direct_intake_response(
+                    text_to_send or data.get("text") or data.get("voice_note_message") or ""
+                )
+                self._record_remote_reply_context(
+                    data,
+                    text_to_send or data.get("text") or data.get("voice_note_message") or "",
+                    channel="telegram",
+                )
+            else:
+                logger.warning("[Telegram] Outbound send_to_telegram was rejected")
+
+            # Cleanup temp files
+            self._telegram_cleanup_temp_files(audio_file, screenshot_file, analyzed_image_path)
+            _ack_send_to_telegram(
                 data,
-                text_to_send or data.get("text") or data.get("voice_note_message") or "",
-                channel="telegram",
+                ok=delivered,
+                message="Telegram delivery succeeded" if delivered else "Telegram rejected the outbound payload",
             )
+            return delivered
 
         # Cleanup temp files
         self._telegram_cleanup_temp_files(audio_file, screenshot_file, analyzed_image_path)
+        _ack_send_to_telegram(data, ok=False, message="Telegram manager not available")
+        return False
 
     def _record_telegram_direct_intake_response(self, outbound_text: str) -> bool:
         """Close the durable intake loop for a normal Telegram agent answer."""
