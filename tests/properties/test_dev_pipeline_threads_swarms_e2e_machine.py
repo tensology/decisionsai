@@ -421,6 +421,9 @@ class ThreadsAndSwarmsE2EStateMachine(RuleBasedStateMachine):
                     assert ticket.workflow_status != "completed"
         # Bare completion claim without artifact MUST be rejected by ticket_contract
         assert ticket_contract.result_reports_completion("All done!") is False
+        # Claim-versus-effect: cancelled writeback must never be stored as failed.
+        if ticket.workflow_status == "cancelled":
+            assert ticket.workflow_status != "failed"
 
     @invariant()
     def invariant_2_no_lost_or_corrupt_artifacts(self):

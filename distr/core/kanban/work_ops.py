@@ -12,6 +12,7 @@ from typing import Any, Iterable
 
 from distr.core.work_status_reconcile import as_epoch as _as_epoch
 from distr.core.work_status_reconcile import format_age
+from distr.core.work_status_reconcile import is_provably_alive
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +222,27 @@ def reconcile_work_status_item(
     else:
         label = life_status or ticket_status or run_status or "unknown"
 
+    # created_at and lifecycle bookkeeping timestamps are not a live owner.
+    # A November ticket whose row was merely read must not look running.
+    proof = {
+        "pid": (latest_run or {}).get("pid") or (ticket or {}).get("pid") or life.get("pid"),
+        "job_queue_live": bool((latest_run or {}).get("job_queue_live") or life.get("job_queue_live")),
+        "active_turn": bool((thread or {}).get("active_turn") or life.get("active_turn")),
+        "process_live": bool((latest_run or {}).get("process_live") or life.get("process_live")),
+        "heartbeat_at": (latest_run or {}).get("heartbeat_at") or life.get("heartbeat_at"),
+        "last_activity_at": (latest_run or {}).get("last_activity_at")
+        or (latest_run or {}).get("started_at"),
+        "started_at": (latest_run or {}).get("started_at"),
+        "updated_at": (latest_run or {}).get("session_updated_at")
+        or (ticket or {}).get("modified_date"),
+        "modified_date": (ticket or {}).get("modified_date"),
+    }
+    alive = is_provably_alive(proof, now=current)
+    if label in {"running", "waiting"} and not alive:
+        label = "interrupted"
+    elif label == "queued" and not alive:
+        label = "stale"
+
     hidden_reason = ""
     if ticket_missing:
         hidden_reason = "deleted"
@@ -232,6 +254,8 @@ def reconcile_work_status_item(
         hidden_reason = "completed"
     elif failed and not include_failures:
         hidden_reason = "failed"
+    elif label in {"interrupted", "stale"} and not explicit_ticket:
+        hidden_reason = "stale"
     elif label not in {"running", "waiting", "queued"} and not explicit_ticket and not (include_failures and failed):
         hidden_reason = "not_in_flight"
 

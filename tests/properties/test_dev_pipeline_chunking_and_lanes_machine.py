@@ -520,6 +520,25 @@ class ChunkingAndLanesStateMachine(RuleBasedStateMachine):
         db_leases = self.env.lease_scheduler.active_board_leases(self.env.project_key)
         assert set(db_leases.keys()) == set(self.active_leases.keys())
 
+    @invariant()
+    def invariant_6_parent_does_not_complete_while_children_unresolved(self):
+        state = str(self.work_item.get("state") or "").strip().lower()
+        unresolved = [
+            chunk["id"]
+            for chunk in self.work_item["chunks"]
+            if str(chunk.get("status") or "") not in chunk_scheduler.PASSED_CHUNK_STATES
+            and str(chunk.get("status") or "") not in {"failed", "blocked"}
+        ]
+        if state in {"done", "completed", "passed"}:
+            assert not unresolved, f"Work item completed while chunks unresolved: {unresolved}"
+        dead = [
+            chunk["id"]
+            for chunk in self.work_item["chunks"]
+            if str(chunk.get("status") or "") in {"failed", "blocked"}
+        ]
+        if dead and state in {"done", "completed", "passed"}:
+            raise AssertionError(f"Dead chunk {dead} was not surfaced before parent completion")
+
 
 TestChunkingAndLanesStateMachine = ChunkingAndLanesStateMachine.TestCase
 TestChunkingAndLanesStateMachine.settings = hyp_settings(max_examples=18, stateful_step_count=14, deadline=None)

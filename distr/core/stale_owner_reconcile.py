@@ -167,6 +167,7 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
         "runs": 0,
         "sessions": 0,
         "automation_runs": 0,
+        "tickets": 0,
     }
     with get_session() as db:
         chats = db.query(Chat).filter(Chat.parent_id.is_(None)).all()
@@ -303,11 +304,34 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
             run.run_data = json.dumps(_stamp_reason(data, reason, when))
             changed["automation_runs"] += 1
 
+        from distr.core.db.kanban import KanbanTicket
+
+        changed["tickets"] = 0
+        for ticket in db.query(KanbanTicket).filter(
+            KanbanTicket.workflow_status.in_(("running", "waiting", "in_progress", "starting")),
+        ).all():
+            latest_run = (
+                db.query(AutoWorkflowRun)
+                .filter(AutoWorkflowRun.ticket_id == ticket.id)
+                .order_by(AutoWorkflowRun.id.desc())
+                .first()
+            )
+            proof = {
+                "active_turn": bool(latest_run and latest_run.chat_id and _active_turn(int(latest_run.chat_id))),
+                "started_at": getattr(latest_run, "started_at", None),
+                "updated_at": ticket.modified_date,
+                "modified_date": ticket.modified_date,
+            }
+            if not force and owner_is_live(proof, now=epoch):
+                continue
+            ticket.workflow_status = "interrupted"
+            changed["tickets"] += 1
+
         db.commit()
 
     total = sum(changed.values())
     logger.info(
-        "Stale owner reconcile (%s): finalized %d item(s) threads=%d turns=%d workflows=%d runs=%d sessions=%d automation_runs=%d",
+        "Stale owner reconcile (%s): finalized %d item(s) threads=%d turns=%d workflows=%d runs=%d sessions=%d automation_runs=%d tickets=%d",
         reason,
         total,
         changed["threads"],
@@ -316,6 +340,7 @@ def reconcile_stale_owners(*, reason: str = "periodic", now: datetime | None = N
         changed["runs"],
         changed["sessions"],
         changed["automation_runs"],
+        changed["tickets"],
     )
     return {"reason": reason, "finalized": total, **changed, "executed": False}
 

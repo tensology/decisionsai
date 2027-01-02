@@ -104,6 +104,7 @@ models/*
 distr/core/agent/models/
 
 .claim_effect_coverage.json
+.claim_effect_development_coverage.json
 
 # --- Dev scratch & utility scripts (local only) ---
 playground/
