@@ -1311,6 +1311,8 @@ def interface_thumbnails(workspace_id: int, folder: str, root_path: str = "") ->
                     env = scene_revision_envelope(scene_obj, screen_id=name, scene_path=scene_path.name)
                     if scene_obj.get("document", {}).get("renderer") == "measured-v1":
                         entry["renderer"] = "measured-v1"
+                        if scene_obj["document"].get("comparison") == "local-v1":
+                            entry["comparison"] = "local-v1"
                     entry["revision"] = env["revision"]
                     entry["digest"] = env["digest"]
                 except (OSError, ValueError, TypeError, json.JSONDecodeError):

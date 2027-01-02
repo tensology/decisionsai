@@ -2841,7 +2841,12 @@ export function createPlanConversation(host, root) {
                 if (page && layer === 'compare' && session.workspace.interface_thumbnails?.[screenKey]?.renderer === 'measured-v1') {
                     ifaceTools?.remove();
                     mountMeasuredCompare(preview, panel.querySelector('.plan-preview-toolbar .plan-design-viewport'),
-                        '/api'+path(session, '/interface-shots/'+encodeURIComponent(screenKey)), artboard);
+                        '/api'+path(session, '/interface-shots/'+encodeURIComponent(screenKey)), artboard, {
+                            screen: screenKey,
+                            widths: ['home', 'orders', 'checkout'].includes(screenKey)
+                                && session.workspace.interface_thumbnails[screenKey]?.comparison === 'local-v1'
+                                ? [1440, 1024, 1280, 390] : [1280, 390],
+                        });
                     return;
                 }
                 if (page && layer === 'compare') {

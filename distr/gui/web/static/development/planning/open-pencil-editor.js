@@ -34,6 +34,9 @@ export function rootFrame(scene) {
 export function artboardFor(scene, device = 'desktop') {
     const frames = framesOf(scene);
     if (!frames.length) return null;
+    if (device === 'tablet') {
+        return scene.document.pages.find(page => page.viewport === 1024 && page.state === 'populated')?.frames[0] || frames[0];
+    }
     if (device === 'phone') {
         const inlinePhone = frames.find(frame => frame.artboard === 'phone');
         if (inlinePhone) return inlinePhone;
@@ -589,6 +592,7 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
             <strong>Page editor</strong>
             <div class="ope-buttons" role="group" aria-label="Artboard">
                 <button type="button" data-ope-artboard="desktop" aria-pressed="true">Desktop</button>
+                ${scene.document.pages.some(page => page.viewport === 1024 && page.state === 'populated') ? '<button type="button" data-ope-artboard="tablet">Tablet</button>' : ''}
                 <button type="button" data-ope-artboard="phone" aria-pressed="false">Phone</button>
             </div>
             <div class="ope-buttons" role="group" aria-label="History">
@@ -761,6 +765,9 @@ export function mountOpenPencilEditor(surface, { scene, revision = 1, tokens = {
                 el.style.backgroundImage = 'url('+asset+')';
                 el.style.backgroundSize = node.repeat ? 'auto' : '100% 100%';
             }
+            if (node.gradient) el.style.backgroundImage = node.gradient;
+            if (node.shadow) el.style.boxShadow = node.shadow;
+            if (node.blur) el.style.backdropFilter = 'blur(' + node.blur + 'px)';
             node.borders?.forEach((b,j)=>el.style['border'+edges[j]]=b);
             if(label) Object.assign(label.style,{fontFamily:node.fontFamily || 'Arial',
                 fontWeight:node.fontWeight || 400,fontSize:(node.fontSize||14)+'px',

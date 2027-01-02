@@ -164,6 +164,11 @@ def retrieve_linked_revision(
     root = Path(str(project_root)).expanduser().resolve()
     scene_path = open_pencil_sync._scenes_dir(root) / f"{open_pencil_sync._validate_screen_id(screen_id)}.pen"
     scene = open_pencil_sync._read_pen_json(scene_path)
+    if (open_pencil_sync._scene_revision(scene), open_pencil_sync.scene_digest(scene)) != (expected_rev, expected_digest):
+        archived = scene_path.parent / "revisions" / screen_id / f"{expected_rev}.pen"
+        if archived.is_file() and archived.resolve().is_relative_to(scene_path.parent.resolve()):
+            scene = open_pencil_sync._read_pen_json(archived)
+            scene_path = archived
     actual_rev = open_pencil_sync._scene_revision(scene)
     actual_digest = open_pencil_sync.scene_digest(scene)
     if actual_rev != expected_rev or actual_digest != expected_digest:

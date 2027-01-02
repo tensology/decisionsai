@@ -1730,7 +1730,13 @@ def workspace_scene_html(workspace_id: int, screen_id: str, state=None, viewport
     else:
         theme_tokens, _ = _resolve_project_theme_tokens(project_root=root, project_id=project_id)
     envelope = scene_revision_envelope(scene, screen_id=sid, scene_path=scene_path.relative_to(root).as_posix())
+    result = {}
+    if scene.get("document", {}).get("comparison") == "local-v1":
+        from .scene_comparison import check_comparison
+        result["comparison_issue"] = check_comparison(workspace_id, sid, envelope["digest"], viewport, state)
+        result["widths"] = sorted({p["viewport"] for p in scene["document"]["pages"] if p.get("state") == "populated"}, reverse=True)
     return {
+        **result,
         "screen_id": sid,
         "revision": envelope["revision"],
         "digest": envelope["digest"],

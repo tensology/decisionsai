@@ -560,7 +560,7 @@ def register_routes(router, templates):
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/scene-evidence/{kind}")
     async def scene_evidence(workspace_id: int, screen_id: str, kind: str, digest: str, state: str, viewport: int):
         from distr.core.planning.open_pencil_sync import workspace_scene_document
-        if (kind not in {"original", "built"} or viewport not in {390, 1280}
+        if (kind not in {"original", "built"} or viewport not in {390, 1024, 1280, 1440}
                 or state not in {"populated", "empty", "loading", "failure", "denied", "missing"}):
             return Response(status_code=404)
         try:

@@ -1,5 +1,5 @@
 // Compare independent captures at native dimensions with the selected saved scene.
-export function mountMeasuredCompare(preview, controls, url, artboard) {
+export function mountMeasuredCompare(preview, controls, url, artboard, { screen = "orders", widths = [1280, 390] } = {}) {
     preview.innerHTML = `<section class="measured-compare">
         <header><select aria-label="Orders state">
         <option value="populated">Customer · Orders</option><option value="empty">Customer · Empty</option>
@@ -10,6 +10,18 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
         <button data-size>Actual size</button><small role="status"></small></header>
         <div class="measured-scroll"><div class="measured-sheet"></div></div></section>`;
     const root = preview.firstElementChild;
+    const select = root.querySelector('select');
+    select.setAttribute('aria-label', 'Render state');
+    if (screen === 'home' || screen === 'checkout') {
+        select.replaceChildren(new Option('Guest · ' + (screen === 'home' ? 'Home' : 'Checkout'), 'populated'));
+    }
+    if (widths.includes(1024)) {
+        const tablet = document.createElement('button');
+        tablet.type = 'button';
+        tablet.dataset.width = 'tablet';
+        tablet.textContent = 'Tablet';
+        controls.insertBefore(tablet, controls.querySelector('[data-width=phone]'));
+    }
     if (url.endsWith('/order-help')) {
         const select = root.querySelector('select');
         select.setAttribute('aria-label', 'Order help state');
@@ -21,7 +33,7 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
     const state = root.querySelector('select');
     const status = root.querySelector('small');
     const size = root.querySelector('[data-size]');
-    let mode = 'design', full = false, request, width, revision;
+    let mode = 'design', full = false, request, width, revision, issue;
     const fit = () => {
         const scale = full ? 1 : Math.min(1, sheet.parentElement.clientWidth/width);
         sheet.style.zoom = String(scale);
@@ -39,6 +51,13 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
         const visible = [...sheet.querySelectorAll('img')].filter(img => img.dataset.kind === mode || (mode === 'overlay' && img.dataset.kind === 'built'));
         if (visible.some(img => !img.complete)) status.textContent = 'Loading capture…';
         if (visible.some(img => img.dataset.failed)) status.textContent = 'Matching capture unavailable';
+        if (issue) status.textContent = 'Acceptance blocked · ' + issue;
+        else if (revision && widths.includes(1024)) {
+            const images = [...sheet.querySelectorAll('img')];
+            const failed = images.some(img => img.dataset.failed || (img.complete && !img.naturalWidth));
+            status.textContent += failed ? ' · Acceptance blocked · capture unavailable'
+                : images.length && images.every(img => img.complete) ? ' · Evidence verified' : ' · Checking captures';
+        }
         fit();
     };
     async function load() {
@@ -47,7 +66,9 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
         const timer = setTimeout(()=>ctrl.abort(),12000);
         sheet.replaceChildren();
         revision = null;
-        width = artboard.width==='phone' ? 390 : 1280;
+        issue = '';
+        width = artboard.width === 'phone' ? 390 : artboard.width === 'tablet' ? 1024 : widths[0];
+        if (state.value !== 'populated' && screen === 'orders' && width !== 390) width = 1280;
         for (const btn of controls.querySelectorAll('[data-width]')) btn.setAttribute('aria-pressed',String(btn.dataset.width===artboard.width));
         const params = '?viewport='+width+'&state='+state.value;
         show();
@@ -57,6 +78,7 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
             const data = await res.json();
             if (request!==ctrl || !root.isConnected) return;
             revision=data.revision;
+            issue=data.comparison_issue;
             sheet.style.width=width+'px';
             sheet.style.height=data.height+'px';
             const frame=document.createElement('iframe');
@@ -90,7 +112,7 @@ export function mountMeasuredCompare(preview, controls, url, artboard) {
             }
             show();
         } catch {
-            if (request===ctrl) status.textContent='Design unavailable. Reopen Compare to retry.';
+            if (request===ctrl) status.textContent='Acceptance blocked · matching design unavailable';
         } finally { clearTimeout(timer); }
     }
     for (const btn of controls.querySelectorAll('[data-width]')) btn.onclick=()=>{artboard.width=btn.dataset.width;load();};

@@ -27,6 +27,12 @@ def render(frame, *, svg=False):
         css += f'opacity:{float(node.get("opacity",1))};'
         if node.get("type") == "TEXT" and h > 1.8 * float(node.get("fontSize",14)):
             css += "white-space:normal;line-height:1.43;"
+        for field, prop in (("gradient", "background-image"), ("shadow", "box-shadow")):
+            style = value(node.get(field, ""))
+            if style:
+                css += f"{prop}:{style};"
+        if node.get("blur"):
+            css += f'backdrop-filter:blur({float(node["blur"])}px);'
         for edge, border in zip(('top','right','bottom','left'),node.get('borders',[])):
             css += f'border-{edge}:{value(border)};'
         if 'placeholder' in node:
