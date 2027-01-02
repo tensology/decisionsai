@@ -14,8 +14,8 @@ _RETIRED_MODELS: set[tuple[str, str]] = set()
 
 def is_retired_model_error(error: str, *, status_code=None) -> bool:
     text = str(error).strip()
-    if status_code == 410 or re.search(
-        r"\b(?:HTTP|status|Error code:)\s*410\b|\bmodel[ _-]+not[ _-]+found\b", text, re.I
+    if status_code in {404, 410} or re.search(
+        r"\b(?:HTTP|status|Error code:)\s*(?:404|410)\b|\bmodel[ _-]+not[ _-]+found\b", text, re.I
     ):
         return True
     # Pi can return the numeric HTTP code and the provider problem document
@@ -53,6 +53,23 @@ async def run_with_retired_model_fallback(task, send, *, settings):
             result = BackendTaskResult(False, "pi", "provider", error="HTTP 410" if status == 410 else "model not found")
         if result.success or not record_retired_model(provider, task.model, result.error):
             return result
+        from distr.core.project_cli_backends.model_availability import record_model_probe_result
+        from distr.core.kanban.tier_fallback import next_working_tier_route
+
+        record_model_probe_result(
+            backend=str(getattr(task, "backend_id", "") or "pi"),
+            model=str(task.model or ""),
+            provider=provider,
+            error=str(result.error or "model not found"),
+            status_code=404,
+        )
+        complexity = str(getattr(task, "complexity", "") or task.adapter_options.get("complexity") or "high")
+        tier_route = next_working_tier_route(complexity, settings, skip_model=str(task.model or ""))
+        if tier_route and tier_route.get("model"):
+            task.model = tier_route["model"]
+            if tier_route.get("model_provider"):
+                task.adapter_options["model_provider"] = tier_route["model_provider"]
+            continue
         try:
             route = _free_eligible_model(settings, prefer_local=True)
         except ValueError as exc:

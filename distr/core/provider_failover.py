@@ -129,6 +129,11 @@ _CATEGORY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "model is not supported",
         "model is unsupported",
         "not a chat model",
+        "model not found",
+        "model_not_found",
+        "http 404",
+        "status code 404",
+        "error code: 404",
     )),
     ("credits", (
         "status code: 402",
@@ -226,6 +231,8 @@ def classify_provider_error(error: BaseException | str | None) -> str | None:
         return None
     if any(marker in lowered for marker in _NON_ROUTE_MARKERS):
         return None
+    if status == 404:
+        return "unsupported_model"
     if status == 402:
         return "credits"
     if status == 429:

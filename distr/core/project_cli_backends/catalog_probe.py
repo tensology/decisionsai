@@ -527,14 +527,33 @@ def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dic
         )
     else:
         models, source, message = pi_cli_models(settings), "pi-models", ""
+    from distr.core.project_cli_backends.model_availability import model_is_unavailable
+
+    kept = []
+    dropped = []
     for model in models:
         model["backend_id"] = backend_id
+        model_id = str(model.get("id") or "").strip()
+        provider = str(model.get("provider") or "").strip()
+        if model_id and model_is_unavailable(model_id, backend=backend_id, provider=provider):
+            model["available"] = False
+            dropped.append(model_id)
+            continue
+        model["available"] = True
+        kept.append(model)
+    if dropped:
+        extra = "Unavailable after 404/model-not-found probe: " + ", ".join(dropped) + "."
+        message = f"{message} {extra}".strip() if message else extra
+        models = kept
+    else:
+        models = kept
     result = {
         "models": models,
         "source": source,
         "message": message,
         "kind": "cli",
         "supports_model_picker": True,
+        "unavailable_models": dropped,
     }
     with _MODEL_RESULT_CACHE_LOCK:
         _MODEL_RESULT_CACHE[cache_key] = (now, _clone_model_result(result))
@@ -646,6 +665,22 @@ def probe_cli_backend(backend_id: str, settings: dict | None = None) -> dict[str
     elif model_result.get("message"):
         next_step = str(model_result.get("message") or "")
     truth = backend_truth_contract(status, model_result)
+    from distr.core.project_cli_backends.model_availability import unavailable_models
+
+    dead = unavailable_models(backend=backend_id)
+    if dead:
+        names = ", ".join(sorted({str(row.get("model") or "") for row in dead if row.get("model")}))
+        dead_note = f"Unavailable model(s) after 404/model-not-found probe: {names}."
+        truth = dict(truth)
+        truth["unavailable_models"] = dead
+        truth["health_message"] = (
+            f"{truth.get('health_message') or ''} {dead_note}".strip()
+        )
+        if not next_step:
+            next_step = dead_note
+        import logging
+
+        logging.getLogger(__name__).warning("Catalog probe for %s: %s", backend_id, dead_note)
     return {
         "backend_id": backend_id,
         "backend_name": backend.name,
@@ -656,4 +691,5 @@ def probe_cli_backend(backend_id: str, settings: dict | None = None) -> dict[str
         "capabilities": backend_capability_contract(backend_id),
         "probe_commands": commands,
         "next_step": next_step,
+        "unavailable_models": dead,
     }

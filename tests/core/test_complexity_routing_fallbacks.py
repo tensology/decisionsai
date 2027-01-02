@@ -55,7 +55,9 @@ def test_empty_fallback_is_not_turned_into_default_pi(monkeypatch):
     route = resolve_ticket_cli_route(
         None, "low", settings={"project_cli_low_backend": "pi", "project_cli_low_model": "x/y:free"}
     )
-    assert "fallback_backend" not in route
+    # A blank fallback is rejected; the working low-tier route is the default.
+    assert route["fallback_backend"] == "pi"
+    assert route["fallback_model"] == "x/y:free"
 
 
 def test_unready_primary_keeps_configured_harness(monkeypatch):

@@ -179,10 +179,51 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
         )
     raise ValueError(f"Unknown Decisions turn runtime: {runtime_id}")
 def _configured_provider_fallback(request: TurnRequest, error=None) -> TurnRequest | None:
-    """Use the route's configured fallback, else the global provider failover order."""
+    """Use the route's configured fallback, else the next working tier, else provider failover."""
     options = dict(request.route.adapter_options)
     backend = str(options.get("fallback_backend") or "").strip().lower()
     model = str(options.get("fallback_model") or "").strip()
+    if error is not None:
+        try:
+            from distr.core.project_cli_backends.model_availability import (
+                is_model_not_found_error,
+                record_model_probe_result,
+            )
+
+            if is_model_not_found_error(error):
+                record_model_probe_result(
+                    backend=str(request.route.backend_id or ""),
+                    model=str(request.route.model or ""),
+                    provider=str(request.route.provider or ""),
+                    error=str(error),
+                    status_code=404,
+                )
+        except Exception:
+            pass
+    if not backend or not model:
+        try:
+            from distr.core.kanban.tier_fallback import next_working_tier_route
+            from distr.core.settings import load_settings_from_db
+
+            complexity = str(
+                request.metadata.get("complexity")
+                or options.get("complexity")
+                or "high"
+            )
+            tier_route = next_working_tier_route(
+                complexity,
+                load_settings_from_db(),
+                skip_model=str(request.route.model or ""),
+            )
+            if tier_route and tier_route.get("backend") and tier_route.get("model"):
+                backend = str(tier_route.get("backend") or "").strip().lower()
+                model = str(tier_route.get("model") or "").strip()
+                options["fallback_backend"] = backend
+                options["fallback_model"] = model
+                if tier_route.get("model_provider"):
+                    options["fallback_model_provider"] = tier_route["model_provider"]
+        except Exception:
+            pass
     if not backend or not model:
         return _provider_failover_request(request, error)
     provider = str(options.get("fallback_model_provider") or "").strip().lower()

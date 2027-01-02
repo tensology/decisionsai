@@ -69,13 +69,13 @@ def test_complexity_route_uses_global_settings_over_project_backend(monkeypatch)
 
     route = resolve_ticket_cli_route(project, "high")
 
-    assert route == {
-        "complexity": "high",
-        "backend": "codex",
-        "model": "gpt-5.3-codex",
-        "codex_reasoning_effort": "",
-        "codex_service_tier": "",
-    }
+    assert route["complexity"] == "high"
+    assert route["backend"] == "codex"
+    assert route["model"] == "gpt-5.3-codex"
+    assert route["codex_reasoning_effort"] == ""
+    assert route["codex_service_tier"] == ""
+    assert route["fallback_backend"]
+    assert route["fallback_model"]
 
 
 def test_complexity_route_maps_legacy_default_to_policy_backend(monkeypatch):
@@ -106,12 +106,13 @@ def test_complexity_route_executes_kilo_through_pi_with_provider_metadata(monkey
     )
     project = type("Project", (), {"coding_backend": "pi", "coding_backend_model": ""})()
 
-    assert resolve_ticket_cli_route(project, "medium") == {
-        "complexity": "medium",
-        "backend": "pi",
-        "model": "kilo-auto/free",
-        "model_provider": "kilocode",
-    }
+    route = resolve_ticket_cli_route(project, "medium")
+    assert route["complexity"] == "medium"
+    assert route["backend"] == "pi"
+    assert route["model"] == "kilo-auto/free"
+    assert route["model_provider"] == "kilocode"
+    assert route["fallback_backend"]
+    assert route["fallback_model"]
 
 
 def test_complexity_route_records_ide_fallback_without_replacing_the_primary(monkeypatch):

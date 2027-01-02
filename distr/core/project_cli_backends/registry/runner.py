@@ -1061,6 +1061,18 @@ async def run_project_task(
         else:
             result = await send_worker()
         result_returned = True
+        if result is not None and not result.success:
+            try:
+                from distr.core.project_cli_backends.model_availability import record_model_probe_result
+
+                record_model_probe_result(
+                    backend=backend_id,
+                    model=selected_model or task.model,
+                    provider=str(task.adapter_options.get("model_provider") or ""),
+                    error=str(result.error or result.output or ""),
+                )
+            except Exception:
+                logger.debug("Could not record model availability from CLI result", exc_info=True)
         if cancel_requested is not None and cancel_requested():
             raise TurnCancelled("Turn cancelled by the user.")
         if queued_workflow:
@@ -1390,6 +1402,26 @@ async def run_project_task(
         )
     except Exception:
         logger.debug("Could not record agent trace", exc_info=True)
+    if str(backend_id or "").strip().lower() == "pi":
+        try:
+            from distr.core.cost_ledger import record_usage
+
+            usage = result.usage if isinstance(result.usage, dict) else {}
+            record_usage(
+                run_id=int(run_id) if run_id is not None else None,
+                ticket_id=int(ticket_id) if ticket_id is not None else None,
+                project_id=int(task.project_id) if getattr(task, "project_id", None) is not None else None,
+                worker_id=str(getattr(task, "worker_id", "") or "") or None,
+                provider=str(task.adapter_options.get("model_provider") or "pi") or None,
+                model=str(selected_model or task.model or "") or None,
+                tokens_in=usage.get("tokens_in") or usage.get("prompt_tokens") or usage.get("input_tokens"),
+                tokens_out=usage.get("tokens_out") or usage.get("completion_tokens") or usage.get("output_tokens"),
+                tokens_total=usage.get("tokens_total") or usage.get("total_tokens"),
+                source="harness",
+                metadata={"origin": origin or "direct_pi", "backend": "pi"},
+            )
+        except Exception:
+            logger.debug("cost_ledger.record_usage failed for direct pi run", exc_info=True)
     return result
 
 

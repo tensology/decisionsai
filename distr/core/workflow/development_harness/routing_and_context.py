@@ -388,6 +388,20 @@ def _route(
         assessed.get("fallback_backend") or resolved.get("fallback_backend") or ""
     ).strip().lower()
     fallback_model = str(assessed.get("fallback_model") or resolved.get("fallback_model") or "").strip()
+    if not fallback_backend or not fallback_model:
+        try:
+            from distr.core.kanban.tier_fallback import default_fallback_for_tier
+            from distr.core.settings import load_settings_from_db
+
+            filled = default_fallback_for_tier(complexity, load_settings_from_db())
+            if filled:
+                fallback_backend = str(filled.get("backend") or "").strip().lower()
+                fallback_model = str(filled.get("model") or "").strip()
+                if filled.get("model_provider") and not assessed.get("fallback_model_provider"):
+                    assessed = dict(assessed)
+                    assessed["fallback_model_provider"] = filled["model_provider"]
+        except Exception:
+            logger.debug("Could not default a blank tier fallback", exc_info=True)
     if fallback_backend and fallback_model:
         adapter_options["fallback_backend"] = fallback_backend
         adapter_options["fallback_model"] = fallback_model

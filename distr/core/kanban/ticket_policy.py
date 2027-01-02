@@ -153,9 +153,12 @@ def _global_complexity_route(level: str, settings: dict[str, Any] | None = None)
         route["tier_auto"] = "1"
     if model_provider:
         route["model_provider"] = model_provider
-    # Only an explicitly configured fallback counts. ``normalize_backend_id("")``
-    # returns the default backend, which previously turned "no fallback" into
-    # a silent Pi/auto fallback.
+    # A blank fallback is never valid config. Default to the next working
+    # tier (high -> medium -> low) and log a warning. Do not invent a model id.
+    from distr.core.kanban.tier_fallback import default_fallback_for_tier, ensure_tier_fallbacks
+    from distr.core.project_cli_backends.model_availability import model_is_unavailable
+
+    settings = ensure_tier_fallbacks(settings)
     raw_fallback_backend = str(settings.get(f"project_cli_{level}_fallback_backend") or "").strip()
     fallback_route_backend = normalize_route_backend_id(raw_fallback_backend) if raw_fallback_backend else ""
     fallback_backend = "pi" if fallback_route_backend == "kilocode" else (
@@ -165,9 +168,17 @@ def _global_complexity_route(level: str, settings: dict[str, Any] | None = None)
     fallback_provider = str(settings.get(f"project_cli_{level}_fallback_model_provider") or "").strip().lower()
     if fallback_route_backend == "kilocode":
         fallback_provider = "kilocode"
-    if fallback_backend and not is_ide_backend(fallback_backend):
+    if (not fallback_backend or not fallback_model) or (
+        fallback_model and model_is_unavailable(fallback_model, backend=fallback_backend, provider=fallback_provider)
+    ):
+        filled = default_fallback_for_tier(level, settings)
+        if filled:
+            fallback_backend = str(filled.get("backend") or "").strip().lower()
+            fallback_model = str(filled.get("model") or "").strip()
+            fallback_provider = str(filled.get("model_provider") or "").strip().lower()
+    if fallback_backend and fallback_model and not is_ide_backend(fallback_backend):
         route["fallback_backend"] = fallback_backend
-        route["fallback_model"] = fallback_model or "auto"
+        route["fallback_model"] = fallback_model
         if fallback_provider:
             route["fallback_model_provider"] = fallback_provider
     if backend == "codex":
@@ -275,6 +286,20 @@ def resolve_ticket_cli_route(
 
     backend = route["backend"]
     model = route["model"]
+    from distr.core.project_cli_backends.model_availability import model_is_unavailable
+    from distr.core.kanban.tier_fallback import resolve_working_tier_route
+
+    if model and model_is_unavailable(model, backend=backend, provider=route.get("model_provider")):
+        working = resolve_working_tier_route(level, settings)
+        if working.get("backend") and working.get("model"):
+            backend = working["backend"]
+            model = working["model"]
+            route["backend"] = backend
+            route["model"] = model
+            if working.get("model_provider"):
+                route["model_provider"] = working["model_provider"]
+            else:
+                route.pop("model_provider", None)
     # Deterministic single configured harness: never rewrite on readiness miss.
     out: dict[str, str] = {"complexity": level, "backend": backend, "model": model}
     if route.get("tier_auto"):
@@ -283,9 +308,9 @@ def resolve_ticket_cli_route(
         out["model_provider"] = route["model_provider"]
     # Pass the configured fallback through so callers (run coordination plan,
     # step executor failover, Development harness) can use it.
-    if route.get("fallback_backend"):
+    if route.get("fallback_backend") and route.get("fallback_model"):
         out["fallback_backend"] = route["fallback_backend"]
-        out["fallback_model"] = route.get("fallback_model") or "auto"
+        out["fallback_model"] = route["fallback_model"]
         if route.get("fallback_model_provider"):
             out["fallback_model_provider"] = route["fallback_model_provider"]
     if backend == "codex":

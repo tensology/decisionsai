@@ -380,6 +380,12 @@ def load_settings_from_db() -> Dict[str, Any]:
 
         # Resolve retired skins and persist the migration once per process.
         merged_settings = _migrate_legacy_oracle_setting(merged_settings)
+        try:
+            from distr.core.kanban.tier_fallback import ensure_tier_fallbacks
+
+            merged_settings = ensure_tier_fallbacks(merged_settings)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not default blank tier fallbacks", exc_info=True)
 
         # Log EULA status for debugging
         if 'accepted_eula' in merged_settings:
@@ -409,6 +415,12 @@ def save_settings_to_db(settings: Dict[str, Any]) -> None:
     """
     try:
         from distr.core.utils import save_settings_to_db as core_save_settings
+        try:
+            from distr.core.kanban.tier_fallback import ensure_tier_fallbacks
+
+            settings = ensure_tier_fallbacks(settings)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not default blank tier fallbacks on save", exc_info=True)
         # Use the core utility to save settings
         core_save_settings(settings)
         invalidate_settings_wrapper_cache()

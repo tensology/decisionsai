@@ -264,6 +264,14 @@ def register_routes(router, templates):
                     settings[f"project_cli_{level}_fallback_model_provider"] = (
                         fallback_provider if fallback_backend else ""
                     )
+                    if not settings[f"project_cli_{level}_fallback_backend"] or not settings[f"project_cli_{level}_fallback_model"]:
+                        from distr.core.kanban.tier_fallback import default_fallback_for_tier
+
+                        filled = default_fallback_for_tier(level, settings)
+                        if filled:
+                            settings[f"project_cli_{level}_fallback_backend"] = filled.get("backend") or ""
+                            settings[f"project_cli_{level}_fallback_model"] = filled.get("model") or ""
+                            settings[f"project_cli_{level}_fallback_model_provider"] = filled.get("model_provider") or ""
                 if backend_id == "codex":
                     settings[f"project_cli_{level}_codex_intelligence"] = normalize_codex_intelligence(
                         row.get("codex_intelligence") or row.get("codex_reasoning_effort")
