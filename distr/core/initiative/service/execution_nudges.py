@@ -414,6 +414,7 @@ class InitiativeNudgeMixin:
                                 subject_type="ide_session",
                                 subject_id=str(work_key),
                                 state_fingerprint=f"{status}:{step_key}",
+                                initiative_context={"notice_key": key, "run_id": work_key},
                             )
                             sent_this_tick += 1
                             if sent_this_tick >= max_notices:
@@ -483,6 +484,7 @@ class InitiativeNudgeMixin:
                                 subject_type="workflow_run",
                                 subject_id=str(run.id),
                                 state_fingerprint=status,
+                                initiative_context={"notice_key": key, "run_id": run.id},
                             )
                             sent_this_tick += 1
                             if sent_this_tick >= max_notices:

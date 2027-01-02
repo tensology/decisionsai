@@ -111,3 +111,41 @@ def test_reconcile_never_leaves_unmerged_run_completed(tmp_path, status):
         data = json.loads(stored.run_data)
         assert data["worktree_status"] == "needs_merge"
         assert "needs_merge" in data["terminal_warning"]
+
+
+def test_run_464_shape_completed_worktree_never_merged_is_demoted(tmp_path):
+    """Run 464 shape: completed, worktree recorded, directory gone, change not on main."""
+    repo = _init_repo(tmp_path / "project")
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    missing_wt = tmp_path / "gone-worktree-464"
+    with Session() as db:
+        wf = AutoWorkflow(name="T3")
+        db.add(wf)
+        db.flush()
+        run = AutoWorkflowRun(
+            id=464,
+            workflow_id=wf.id,
+            status="completed",
+            run_data=json.dumps({
+                "worktree_isolated": True,
+                "git_worktree_path": str(missing_wt),
+                "worktree_source_folder": str(repo),
+                "worktree_status": "applied",
+                "worktree_base_sha": _git(repo, "rev-parse", "HEAD").strip(),
+                "worktree_applied_files": ["app.py"],
+            }),
+        )
+        db.add(run)
+        db.commit()
+        # Main still has the original file; the worktree change never landed.
+        assert (repo / "app.py").read_text(encoding="utf-8") == "value = 1\n"
+        report = reconcile_unmerged_completed_runs(db=db)
+        assert report["demoted"] == 1
+        stored = db.get(AutoWorkflowRun, 464)
+        assert stored.status == "blocked"
+        data = json.loads(stored.run_data)
+        assert data["worktree_status"] == "needs_merge"
+        assert "needs_merge" in data["terminal_warning"]
+

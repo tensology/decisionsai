@@ -253,6 +253,25 @@ def notify_owner(text: str, settings: dict[str, Any] | None = None, *, kind: str
     """
     settings = load_settings() if settings is None else settings
     body = humanize(text, max_len=1500)
+    from distr.core.initiative.outcome_delivery import already_delivered, outcome_key, record_delivered
+
+    delivery_key = outcome_key(
+        kind,
+        meta.get("progress_kind") or "",
+        meta.get("subject_id") or meta.get("ticket_id") or meta.get("run_id") or "",
+        body,
+    )
+    text_key = outcome_key("delivered_text", body)
+    notice_key = str(meta.get("notice_key") or "")
+    if (
+        already_delivered(delivery_key)
+        or already_delivered(text_key)
+        or (notice_key and already_delivered(f"notice:{notice_key}"))
+    ):
+        audit(kind, channel="log", chosen_channel=own_channel_choice(settings), delivered=False,
+              fallback="already delivered", text=body, status="already_delivered", **meta)
+        return {"channel": "log", "chosen_channel": own_channel_choice(settings), "delivered": False,
+                "fallback": "already delivered", "text": body, "already_delivered": True}
     chosen = own_channel_choice(settings)
     channel, delivered, fallback = chosen, False, None
     fallback_channel = "telegram" if telegram_allowed(settings) else "log"
@@ -300,11 +319,16 @@ def notify_owner(text: str, settings: dict[str, Any] | None = None, *, kind: str
         delivered = True  # the audit record below is the delivery
     audit(kind, channel=channel, chosen_channel=chosen, delivered=delivered, fallback=fallback, text=body,
           status="delivered" if delivered else "not_delivered", **meta)
+    if delivered:
+        record_delivered(delivery_key)
+        record_delivered(text_key)
+        if notice_key:
+            record_delivered(f"notice:{notice_key}")
     return {"channel": channel, "chosen_channel": chosen, "delivered": delivered, "fallback": fallback, "text": body}
 
 
 def route_own_update(text: str, settings: dict[str, Any], *, kind: str = "initiative_update",
-                     requires_response: bool = False) -> bool:
+                     requires_response: bool = False, notice_key: str = "", **meta: Any) -> bool:
     """Own outcomes: send a proactive progress update through the chosen channel.
 
     Returns True when handled here. Telegram, questions that need an answer and
@@ -318,7 +342,7 @@ def route_own_update(text: str, settings: dict[str, Any], *, kind: str = "initia
         audit("own_progress", channel="telegram", chosen_channel="telegram", delivered=None,
               text=humanize(text, max_len=1500), progress_kind=kind, status="handed_to_telegram_sender")
         return False
-    notify_owner(text, settings, kind="own_progress", progress_kind=kind)
+    notify_owner(text, settings, kind="own_progress", progress_kind=kind, notice_key=notice_key, **meta)
     return True
 
 

@@ -404,7 +404,15 @@ class InitiativeNotificationMixin:
             # voice or log). Telegram and questions keep using this sender.
             from distr.core.initiative.outcome_flow import route_own_update
 
-            if route_own_update(text, settings, kind=kind, requires_response=requires_response):
+            notice_key = str((initiative_context or {}).get("notice_key") or "")
+            if route_own_update(
+                text,
+                settings,
+                kind=kind,
+                requires_response=requires_response,
+                notice_key=notice_key,
+                subject_id=subject_id,
+            ):
                 return
         except Exception:
             logger.debug("InitiativeService: Own-outcomes update routing failed", exc_info=True)
@@ -617,8 +625,16 @@ class InitiativeNotificationMixin:
         )
 
     def _notice_allowed(self, key: str, *, repeat_after_s: float | None = None) -> bool:
+        from distr.core.initiative.outcome_delivery import already_delivered
+
         now = _svc().time.time()
         previous = self._execution_notice_cache.get(key)
+        durable_key = f"notice:{key}"
+        # Terminal outcomes stay delivered across restarts. Waiting/idle nudges
+        # may repeat only when the caller asked for a repeat interval.
+        if repeat_after_s is None and already_delivered(durable_key):
+            self._execution_notice_cache[key] = previous or now
+            return False
         if previous is None:
             self._execution_notice_cache[key] = now
             return True

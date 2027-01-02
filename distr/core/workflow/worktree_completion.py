@@ -27,15 +27,133 @@ def _run_data(raw: Any) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def recorded_worktree_path(run_data: dict[str, Any] | None) -> str:
+    """Return the recorded isolated worktree path from any known run_data key."""
+    data = run_data or {}
+    candidates = [
+        data.get("worktree_path"),
+        data.get("git_worktree_path"),
+        data.get("ticket_worktree_path"),
+    ]
+    wt_obj = data.get("worktree")
+    if isinstance(wt_obj, dict):
+        candidates.append(wt_obj.get("path"))
+    for raw in candidates:
+        path = str(raw or "").strip()
+        if path:
+            return path
+    return ""
+
+
+def _source_folder(run_data: dict[str, Any] | None) -> str:
+    data = run_data or {}
+    return str(
+        data.get("worktree_source_folder")
+        or data.get("project_folder")
+        or data.get("source_folder")
+        or ""
+    ).strip()
+
+
+def _git_output(folder: str, *args: str) -> str:
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["git", "-C", folder, *args],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except Exception:
+        return ""
+    if result.returncode != 0:
+        return ""
+    return (result.stdout or "").strip()
+
+
+def worktree_landed_on_main(run_data: dict[str, Any] | None) -> bool:
+    """True only when the recorded worktree change is present on the project main tree."""
+    data = run_data or {}
+    status = str(data.get("worktree_status") or "").strip().lower()
+    path = recorded_worktree_path(data)
+    source = _source_folder(data)
+    if status == "applied_empty":
+        return True
+    if path and Path(path).expanduser().is_dir():
+        # A successful apply removes the worktree. A surviving directory means
+        # the change never landed, even if the record says applied.
+        return False
+    applied_files = [str(item) for item in (data.get("worktree_applied_files") or []) if str(item).strip()]
+    base_sha = str(data.get("worktree_base_sha") or "").strip()
+    if status in APPLIED_STATUSES and applied_files and source and Path(source).expanduser().is_dir():
+        missing = [name for name in applied_files if not (Path(source).expanduser() / name).exists()]
+        if missing:
+            return False
+        if base_sha:
+            changed = False
+            for name in applied_files:
+                if _git_output(source, "diff", "--name-only", base_sha, "--", name) or _git_output(source, "diff", "--name-only", "--", name):
+                    changed = True
+                    break
+                status_line = _git_output(source, "status", "--porcelain", "--", name)
+                if status_line:
+                    changed = True
+                    break
+            return changed
+        return True
+    commit = str(data.get("worktree_commit") or data.get("worktree_head") or "").strip()
+    if commit and source and Path(source).expanduser().is_dir():
+        contained = _git_output(source, "merge-base", "--is-ancestor", commit, "HEAD")
+        # merge-base --is-ancestor prints nothing; success is returncode 0, which
+        # _git_output cannot distinguish from empty failure. Check explicitly.
+        import subprocess
+
+        try:
+            probe = subprocess.run(
+                ["git", "-C", source, "merge-base", "--is-ancestor", commit, "HEAD"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if probe.returncode == 0:
+                return True
+        except Exception:
+            pass
+        del contained
+    if status in APPLIED_STATUSES and path and source and Path(source).expanduser().is_dir():
+        listed = _git_output(source, "worktree", "list", "--porcelain")
+        if path in listed:
+            return False
+    if status in APPLIED_STATUSES and not path:
+        # Record claims applied, worktree is gone, and there is no contrary
+        # evidence. Treat as landed only when applied files were recorded or
+        # the apply was empty.
+        return bool(applied_files) or status == "applied_empty"
+    if status in APPLIED_STATUSES and path and not Path(path).expanduser().exists():
+        # Worktree directory is gone. If the record also stored applied files,
+        # those files must exist on main. Otherwise the apply cannot be proven.
+        return bool(applied_files)
+    return False
+
+
 def worktree_needs_merge(run_data: dict[str, Any] | None) -> bool:
     """True when this run used an isolated worktree that has not landed on main."""
     data = run_data or {}
-    path = str(data.get("worktree_path") or "").strip()
+    path = recorded_worktree_path(data)
     status = str(data.get("worktree_status") or "").strip().lower()
-    isolated = bool(data.get("worktree_isolated") or path)
+    isolated = bool(
+        data.get("worktree_isolated")
+        or path
+        or data.get("worktree_base_sha")
+        or data.get("worktree_commit")
+    )
     if not isolated:
         return False
-    if status in APPLIED_STATUSES:
+    if status == "removed_on_retry":
+        return False
+    if worktree_landed_on_main(data):
         return False
     return True
 
@@ -43,11 +161,15 @@ def worktree_needs_merge(run_data: dict[str, Any] | None) -> bool:
 def merge_run_worktree(run_data: dict[str, Any]) -> dict[str, Any]:
     """Apply the run worktree onto main. Never reports success when merge is skipped."""
     data = dict(run_data or {})
-    path = str(data.get("worktree_path") or "").strip()
-    source = str(data.get("worktree_source_folder") or "").strip()
+    path = recorded_worktree_path(data)
+    source = _source_folder(data)
     status = str(data.get("worktree_status") or "").strip().lower()
-    if status in APPLIED_STATUSES:
+    if worktree_landed_on_main(data):
         return {"ok": True, "run_data": data, "merged": True, "reason": ""}
+    if status in APPLIED_STATUSES and not path:
+        # Claimed applied, but the project tree does not contain the change.
+        status = "needs_merge"
+        data["worktree_status"] = "needs_merge"
     if not path and not data.get("worktree_isolated"):
         return {"ok": True, "run_data": data, "merged": True, "reason": ""}
     if not path or not source:
