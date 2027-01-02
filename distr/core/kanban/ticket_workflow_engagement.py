@@ -464,6 +464,11 @@ def build_run_done_message(
     warning_text = re.sub(r"\s+", " ", str(warning or "")).strip()
     if warning_text and ("loop" in warning_text.lower() or "repeated" in warning_text.lower()):
         base = "The workflow stopped because a routing rule repeated without a safe correction path."
+    elif "bookkeeping_error" in warning_text.lower():
+        base = (
+            f"The workflow steps for {_ticket_subject(ticket_title)} passed, "
+            f"but close-out bookkeeping did not finish. {warning_text}"
+        )
     elif warning_text:
         base = f"The workflow stopped before sign-off. {warning_text}"
     elif normalized == "completed":

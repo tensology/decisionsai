@@ -223,11 +223,17 @@ def initialize_packet(db, row):
         packet["previous_packet_recovery"] = recovery
     raw = json.dumps(packet, ensure_ascii=False).encode()
     if previous_raw is None:
-        try:
-            with path.open("xb") as stream:
-                stream.write(raw)
-        except FileExistsError as exc:
-            raise validation.CanonicalPacketConflict("A validation packet appeared during launch.") from exc
+        from .evidence_files import replace_evidence_bytes
+
+        if path.exists():
+            # A leftover packet from an earlier finished run must not block relaunch.
+            replace_evidence_bytes(path, raw)
+        else:
+            try:
+                with path.open("xb") as stream:
+                    stream.write(raw)
+            except FileExistsError:
+                replace_evidence_bytes(path, raw)
     elif not _replace_owned(path, raw, hashlib.sha256(previous_raw).hexdigest()):
         raise validation.CanonicalPacketConflict("The existing validation packet changed during launch.")
     inputs["canonical_packet"] = {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),

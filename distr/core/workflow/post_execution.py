@@ -15,6 +15,56 @@ from distr.core.workflow.runtime_contract import lock_step_result_run, should_pa
 from distr.core.workflow.chat_trace import record_workflow_chat_event
 from distr.gui.web.workflow_events import increment_workflow_updated
 logger = logging.getLogger(__name__)
+
+
+def run_steps_all_passed(run_id: int) -> bool:
+    """True when every workflow step on this run has a latest passed result."""
+    with get_session() as db:
+        run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
+        if run is None or not run.workflow_id:
+            return False
+        steps = (
+            db.query(AutoWorkflowStep)
+            .filter(AutoWorkflowStep.workflow_id == int(run.workflow_id))
+            .all()
+        )
+        if not steps:
+            return False
+        for step in steps:
+            latest = (
+                db.query(AutoWorkflowStepResult)
+                .filter(AutoWorkflowStepResult.run_id == int(run_id))
+                .filter(AutoWorkflowStepResult.step_id == int(step.id))
+                .order_by(AutoWorkflowStepResult.id.desc())
+                .first()
+            )
+            if latest is None or str(latest.status or "").strip().lower() != "passed":
+                return False
+        return True
+
+
+def finalize_routing_bookkeeping_error(run_id: int, step_id: int, error: Exception) -> None:
+    """Keep verified work out of a false failed state when close-out bookkeeping crashes."""
+    from distr.core.workflow.dispatcher import complete_run
+
+    reason = f"bookkeeping_error: routing failed after step {step_id}: {error}"
+    if run_steps_all_passed(int(run_id)):
+        with get_session() as db:
+            run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
+            if run is not None:
+                try:
+                    data = json.loads(run.run_data or "{}")
+                except (TypeError, ValueError):
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                data["bookkeeping_error"] = reason
+                data["terminal_warning"] = reason
+                run.run_data = json.dumps(data)
+                db.commit()
+        complete_run(int(run_id), "blocked")
+        return
+    complete_run(int(run_id), "failed")
 def _read_only_step_action(
     *,
     read_only: bool,
@@ -510,10 +560,9 @@ class PostExecutionMixin:
             except Exception as e:
                 logger.error("Routing failed after step %s: %s", step_id, e, exc_info=True)
                 try:
-                    from distr.core.workflow.dispatcher import complete_run
-                    complete_run(run_id, "failed")
+                    finalize_routing_bookkeeping_error(run_id, step_id, e)
                 except Exception:
-                    pass
+                    logger.debug("Could not record routing bookkeeping error for run %s", run_id, exc_info=True)
 
     def _append_workflow_step_audit(
         self,

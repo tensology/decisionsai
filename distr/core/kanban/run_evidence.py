@@ -205,7 +205,9 @@ def build_canonical_evidence_packet(
         if isinstance(existing, dict) and existing.get("schema_version") != RUN_EVIDENCE_SCHEMA:
             # A full independent packet already owns this ticket.
             return existing
-    path.write_bytes(raw)
+    from distr.core.kanban.evidence_files import replace_evidence_bytes
+
+    replace_evidence_bytes(path, raw)
     digest = hashlib.sha256(raw).hexdigest()
     packet["packet_sha256"] = digest
     logger.info("Built canonical run-evidence packet for ticket %s", ticket_id)

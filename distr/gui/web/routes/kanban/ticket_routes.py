@@ -724,6 +724,10 @@ def register_ticket_routes(router: APIRouter) -> None:
                         actor="system", reason="ticket_update", source="http_update",
                     )
                     update_notify = {"from_lane": old_name, "to_lane": new_lane.name}
+                    from distr.core.work_intake.service import reset_ticket_for_redispatch
+
+                    board = s.get(KanbanBoard, new_lane.board_id) if new_lane.board_id else None
+                    reset_ticket_for_redispatch(t, new_lane, board)
                 t.lane_id = payload.lane_id
             if payload.position is not None:
                 t.position = payload.position
@@ -929,6 +933,10 @@ def register_ticket_routes(router: APIRouter) -> None:
                     reason=payload.reason.strip() or ("board_move" if request_is_human_board_ui(request) else "http_move"),
                     source="http_move", publish_change=False,
                 )
+                from distr.core.work_intake.service import reset_ticket_for_redispatch
+
+                board = s.get(KanbanBoard, lane.board_id) if lane.board_id else None
+                reset_ticket_for_redispatch(t, lane, board)
             t.lane_id = payload.lane_id
             t.position = payload.position
             # Reorder siblings

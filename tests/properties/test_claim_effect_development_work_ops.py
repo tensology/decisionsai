@@ -25,6 +25,28 @@ def test_stale_running_ticket_is_hidden_from_the_default_in_flight_view():
     assert item is None
 
 
+def test_lane_move_timestamp_does_not_revive_dead_running_work():
+    now = time.time()
+    stale = now - 40 * 60
+    item = reconcile_work_status_item(
+        {"ticket_id": 4, "status": "executing", "created_at": stale, "updated_at": stale},
+        {
+            "id": 4,
+            "title": "Checkout",
+            "workflow_status": "running",
+            "lane": "In Progress",
+            "created_date": stale,
+            "modified_date": now,
+        },
+        {"status": "running", "started_at": stale, "completed_at": None},
+        now=now,
+        include_failures=True,
+        explicit_ticket=True,
+    )
+    assert item is not None
+    assert item["status"] != "running"
+
+
 def test_cancelled_ticket_is_never_labelled_failed():
     now = time.time()
     item = reconcile_work_status_item(

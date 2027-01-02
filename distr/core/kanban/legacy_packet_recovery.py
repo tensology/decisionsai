@@ -57,7 +57,11 @@ def authorize_legacy_packet_recovery(db, ticket, *, board_id, project_id, turn, 
         json.dump(record, output, sort_keys=True)
     temporary = Path(output.name)
     try:
-        os.link(temporary, target)
+        from .evidence_files import replace_evidence_bytes
+
+        if target.exists():
+            raise FileExistsError(str(target))
+        replace_evidence_bytes(target, temporary.read_bytes())
     except FileExistsError as exc:
         if target.is_symlink():
             raise CanonicalPacketConflict("The recovery authorization is not a regular record.") from exc

@@ -103,13 +103,18 @@ def record_verified_release(ticket, project, *, board_id, revision, target, note
             return existing
     path.parent.mkdir(parents=True, exist_ok=True)
     data = _canonical({"payload": payload, "signature": _signature(payload)}) + b"\n"
+    if path.exists() and not path.is_symlink():
+        from .evidence_files import archive_previous
+
+        archive_previous(path)
     with NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
         output.write(data)
     try:
-        os.link(temporary, path)
-    finally:
-        temporary.unlink()
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
     return payload
 
 

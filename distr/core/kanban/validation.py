@@ -1044,14 +1044,16 @@ def record_ticket_acceptance(ticket_id, *, board_id, project_id, source_chat_id,
         json.dump(record, scratch)
     temp = Path(scratch.name)
     try:
-        os.link(temp, _acceptance_path(directory, result))
-    except FileExistsError as exc:
-        existing = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
-        if existing and existing.get("acceptance", {}).get("turn_id") == turn.id and existing["acceptance"]["gate"] == gate:
-            return existing
-        raise ValidationBlocked("This packet already has an immutable acceptance record.") from exc
+        from .evidence_files import replace_evidence_bytes
+
+        target = _acceptance_path(directory, result)
+        if target.exists():
+            existing = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
+            if existing and existing.get("acceptance", {}).get("turn_id") == turn.id and existing["acceptance"]["gate"] == gate:
+                return existing
+        replace_evidence_bytes(target, temp.read_bytes())
     finally:
-        temp.unlink()
+        temp.unlink(missing_ok=True)
     return inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
 
 

@@ -1354,6 +1354,11 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 run_data["terminal_warning"] = merge_reason
                 run_data["needs_merge"] = True
             run.run_data = json.dumps(run_data)
+            if str(run_data.get("worktree_status") or "").strip().lower() in {"applied", "applied_empty"}:
+                # The merge already changed the project tree and removed the
+                # worktree. Commit that fact before later evidence writes so a
+                # rollback cannot leave the DB saying the worktree is still active.
+                db.commit()
         if packet:
             packet = _d()._finalize_result_packet_for_terminal_run(
                 packet,

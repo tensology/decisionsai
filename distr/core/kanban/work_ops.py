@@ -233,9 +233,7 @@ def reconcile_work_status_item(
         "last_activity_at": (latest_run or {}).get("last_activity_at")
         or (latest_run or {}).get("started_at"),
         "started_at": (latest_run or {}).get("started_at"),
-        "updated_at": (latest_run or {}).get("session_updated_at")
-        or (ticket or {}).get("modified_date"),
-        "modified_date": (ticket or {}).get("modified_date"),
+        "updated_at": (latest_run or {}).get("session_updated_at"),
     }
     alive = is_provably_alive(proof, now=current)
     if label in {"running", "waiting"} and not alive:

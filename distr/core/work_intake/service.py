@@ -566,6 +566,33 @@ def prepare_cancelled_ticket_retry(db, ticket_id: int, previous_run_id: int) -> 
     return True
 
 
+_START_LANE_NAMES = {"backlog", "to do", "todo", "scoped work", "queue", "queued"}
+
+
+def is_start_lane_name(name: str | None, board=None) -> bool:
+    """True for the lane a reopened ticket returns to before it can be dispatched again."""
+    lane_name = str(name or "").strip().lower()
+    if lane_name in _START_LANE_NAMES:
+        return True
+    source = str(getattr(board, "agent_source_lane", "") or "").strip().lower()
+    return bool(source and lane_name == source)
+
+
+def reset_ticket_for_redispatch(ticket, lane, board=None) -> bool:
+    """Clear a finished run's dispatch lock when the ticket is moved back to a start lane."""
+    if ticket is None or not is_start_lane_name(getattr(lane, "name", None), board):
+        return False
+    status = str(getattr(ticket, "workflow_status", "") or "").strip().lower()
+    notes = _request_notes(ticket)
+    had_dispatch = isinstance(notes.get("dispatch"), dict) and bool(notes.get("dispatch"))
+    if status not in {"completed", "failed", "cancelled", "canceled", "blocked"} and not had_dispatch:
+        return False
+    notes.pop("dispatch", None)
+    ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+    ticket.workflow_status = None
+    return True
+
+
 def closed_ticket_execution_error(ticket, lane, board, *, retrying_closed_run=False) -> str | None:
     from distr.core.kanban.lane_history import is_complete_lane_name
     from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
